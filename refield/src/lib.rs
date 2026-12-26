@@ -234,7 +234,8 @@
 //! ```
 //!
 //! The same attributes can be written per field. A field-level `name`, `with`, or `skip`
-//! **overrides** the struct-level default for that field:
+//! **overrides** the struct-level default for that field, and a `skip` field reads nothing, so no
+//! struct-level pattern applies to it:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -410,7 +411,8 @@
 //! method on the target struct instead of being pasted into the `refield!` call site. The
 //! expression therefore evaluates in the struct's **definition-site scope**: it can name the
 //! struct's generic parameters and lifetimes, private functions and constants of the defining
-//! module, and paths that are not imported where `refield!` is written.
+//! module, and paths that are not imported where `refield!` is written. It cannot capture locals
+//! of the call site.
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -778,6 +780,12 @@
 //! let target = refield!(Target { make_raw().., name: &String::from("written") });
 //! assert_eq!((target.id, target.name), (1, "written"));
 //! ```
+//!
+//! Lints treat explicit fields as code you wrote as well: `unused_parens` still sees a
+//! parenthesized value, and `#[expect(deprecated)]` on a field covers its name and its
+//! expression. The macro itself only allows `deprecated` for an automatic field whose target field
+//! is marked `#[deprecated]`, so a struct without deprecated fields can be built inside a
+//! `#[forbid(deprecated)]` scope.
 //!
 //! Because place expressions read fields directly, they support partial moves through references
 //! and boxes:
