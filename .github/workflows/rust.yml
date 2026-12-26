@@ -19,10 +19,36 @@ jobs:
     - uses: actions-rust-lang/setup-rust-toolchain@v1
       with:
         toolchain: stable
-    - uses: taiki-e/install-action@v2
+        target: thumbv7em-none-eabi
+        components: clippy, rustfmt
+    - name: Check formatting
+      run: cargo fmt --all --check
+    - name: Lint
+      run: cargo clippy --workspace --all-targets -- -D warnings
+    - name: Check the documentation
+      run: cargo doc --workspace --no-deps
+      env:
+        RUSTDOCFLAGS: -D warnings
+    - name: Test every crate
+      run: cargo test --workspace
+    # A separate workspace, so its dependencies are fetched on their own. The
+    # script runs offline.
+    - name: Fetch the edition cases' dependencies
+      run: cargo fetch --manifest-path tests/editions/Cargo.toml
+    - name: Test Rust 2021 and Rust 2024 callers
+      run: tests/editions/run.sh
+    - name: Build the runtime crate without std
+      run: cargo build -p refield --target thumbv7em-none-eabi
+
+  msrv:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    # Keep in step with `rust-version` in Cargo.toml.
+    - uses: actions-rust-lang/setup-rust-toolchain@v1
       with:
-        tool: cargo-hack
-    - name: Check all feature combinations
-      run: cargo hack check -p refield --feature-powerset
-    - name: Test all feature combinations
-      run: cargo hack test -p refield --feature-powerset
+        toolchain: "1.88"
+    - name: Test with the minimum supported Rust version
+      run: cargo test --workspace
