@@ -1576,7 +1576,7 @@
 //! ## Compatibility
 //!
 //! The runtime crate is `#![no_std]`; generated code refers only to `core` and to the `refield`
-//! crate's hidden support module. It works on stable Rust, from both edition 2021 and
+//! crate's hidden support module. It works on Rust 1.88 and later, from both edition 2021 and
 //! edition 2024 crates.
 //!
 //! [`refield!`] supports every struct shape above in `const` contexts, as long as the conversion

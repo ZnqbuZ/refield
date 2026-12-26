@@ -6,13 +6,12 @@ version.workspace = true
 # tail-expression temporary scopes, wherever the macro is expanded. Move to
 # 2024 once `super let` is stable.
 edition = "2021"
+rust-version.workspace = true
 license.workspace = true
 keywords.workspace = true
 categories.workspace = true
 description = "Cross-type struct update macros for Rust, with field renaming, conversions, and partial moves"
 readme = "../README.md"
-
-[lib]
 
 [dependencies]
 refield-macros = { workspace = true }
