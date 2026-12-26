@@ -18,4 +18,5 @@ keywords = ["struct", "projection", "spread", "macro", "derive"]
 categories = ["rust-patterns", "development-tools::procedural-macro-helpers"]
 
 [workspace.dependencies]
-refield-macros = { version = "0.2.0", path = "refield-macros" }
+# Exact, because the generated code uses private items of the runtime crate.
+refield-macros = { version = "=0.2.0", path = "refield-macros" }
