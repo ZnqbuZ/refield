@@ -2601,7 +2601,7 @@ fn conversion_panic_keeps_remaining_fields_in_declaration_order() {
 }
 
 // ---------------------------------------------------------------------------
-// 22. Cross-crate definition-site helpers and generic inference (§0.9 & §2.1)
+// 22. Cross-crate definition-site helpers and generic inference
 // ---------------------------------------------------------------------------
 
 // `normalize_host` and `default_retries` are private to `refield-test-models`;
@@ -2739,7 +2739,7 @@ fn default_and_with_rules_evaluate_as_configured() {
 }
 
 // ---------------------------------------------------------------------------
-// 24. `private_interfaces` / `private_bounds` under `deny` (Appendix #4)
+// 24. `private_interfaces` / `private_bounds` under `deny`
 // ---------------------------------------------------------------------------
 
 #[deny(private_interfaces, private_bounds)]
@@ -3204,7 +3204,7 @@ fn local_place_source_keeps_remaining_fields_until_the_local_drops() {
 }
 
 // ---------------------------------------------------------------------------
-// 29. Call-site local variable hygiene against macro temporaries (§0.11)
+// 29. Call-site local variable hygiene against macro temporaries
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -3664,7 +3664,7 @@ fn multi_segment_path_profile_works_end_to_end() {
 }
 
 // ---------------------------------------------------------------------------
-// 31. REVIEW2 #1: attributes are classified by parsed syntax
+// 31. Attributes are classified by parsed syntax
 // ---------------------------------------------------------------------------
 
 // `on` is a bare type name inside the `with` expression's generic arguments.
@@ -3737,7 +3737,7 @@ fn crate_argument_after_a_path_valued_with_is_honored() {
 }
 
 // ---------------------------------------------------------------------------
-// 32. REVIEW2 #2: closure signatures
+// 32. Closure signatures
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -3788,7 +3788,7 @@ fn closure_signatures_and_block_bodies_are_preserved() {
 }
 
 // ---------------------------------------------------------------------------
-// 33. REVIEW2 #3: no per-type fallback context macro
+// 33. A derive inside an annotated `impl` leaves the context of the block alone
 // ---------------------------------------------------------------------------
 
 // A local `#[derive(Refield)]` struct inside an annotated `impl` method used to
@@ -3902,7 +3902,7 @@ fn user_methods_named_like_generated_helpers_do_not_collide() {
 }
 
 // ---------------------------------------------------------------------------
-// 34. REVIEW2 #4: `?Sized` structs derive cleanly
+// 34. `?Sized` structs derive cleanly
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -3945,7 +3945,7 @@ fn unsized_type_parameters_derive_and_construct() {
 }
 
 // ---------------------------------------------------------------------------
-// 35. REVIEW2 #5: the `impl` block's `crate` is used inside the context macro
+// 35. The `impl` block's `crate` is used inside the context macro
 // ---------------------------------------------------------------------------
 
 mod impl_crate {
@@ -5267,7 +5267,6 @@ mod source_position {
 
 // ---------------------------------------------------------------------------
 // 46. `Drop` targets and sources, const generics, bounds, and projections
-//     (exploration dimensions D3, D4, D31, D34)
 // ---------------------------------------------------------------------------
 
 mod drop_and_const_generic_targets {
@@ -5443,7 +5442,7 @@ mod drop_and_const_generic_targets {
 
 // ---------------------------------------------------------------------------
 // 47. Borrowed value sources and attributed written fields keep their
-//     temporaries (D7, D14; Rust 2024 callers are covered by `tests/editions`)
+//     temporaries (Rust 2024 callers are covered by `tests/editions`)
 // ---------------------------------------------------------------------------
 
 mod borrowed_sources_and_prepared_temporaries {
@@ -5516,7 +5515,7 @@ mod borrowed_sources_and_prepared_temporaries {
 }
 
 // ---------------------------------------------------------------------------
-// 48. Cleanup when a written field or the source fails (D21-D24)
+// 48. Cleanup when a written field or the source fails
 // ---------------------------------------------------------------------------
 
 mod failure_cleanup {
@@ -5703,8 +5702,7 @@ mod failure_cleanup {
 }
 
 // ---------------------------------------------------------------------------
-// 49. Inference without an outer annotation and `Option` coercion (D9, D29,
-//     D30)
+// 49. Inference without an outer annotation and `Option` coercion
 // ---------------------------------------------------------------------------
 
 mod unannotated_inference {

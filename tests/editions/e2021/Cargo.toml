@@ -10,48 +10,48 @@ refield = { path = "../../../refield" }
 [lints.rust]
 # Negative cases are switched on with `--cfg` by `../run.sh`.
 unexpected_cfgs = { level = "warn", check-cfg = [
-    "cfg(d44)", "cfg(d45)", "cfg(d48)", "cfg(d51)", "cfg(d52)",
+    "cfg(field_allow)", "cfg(field_expect)", "cfg(source_field)", "cfg(all_written)", "cfg(deprecated_target)",
     "cfg(fields)", "cfg(misplaced)",
-    "cfg(d49_unknown)", "cfg(d49_duplicate)", "cfg(d49_type)", "cfg(d49_attr)",
+    "cfg(unknown)", "cfg(duplicate)", "cfg(wrong_type)", "cfg(malformed)",
     "cfg(missing)", "cfg(mismatch)", "cfg(behind)", "cfg(primitive)",
     "cfg(deprecated_place)", "cfg(unused_closure)",
 ] }
 
 [[bin]]
-name = "d06_d14_source_borrows_e2021"
-path = "../cases/d06_d14_source_borrows.rs"
+name = "source_borrows_e2021"
+path = "../cases/source_borrows.rs"
 
 [[bin]]
-name = "d07_prepare_tle_e2021"
-path = "../cases/d07_prepare_tle.rs"
+name = "attributed_fields_e2021"
+path = "../cases/attributed_fields.rs"
 
 [[bin]]
-name = "d15_d16_d51_tle_e2021"
-path = "../cases/d15_d16_d51_tle.rs"
+name = "temporaries_e2021"
+path = "../cases/temporaries.rs"
 
 [[bin]]
-name = "d17_d24_order_e2021"
-path = "../cases/d17_d24_order.rs"
+name = "evaluation_order_e2021"
+path = "../cases/evaluation_order.rs"
 
 [[bin]]
-name = "d25_d34_types_and_moves_e2021"
-path = "../cases/d25_d34_types_and_moves.rs"
+name = "types_and_moves_e2021"
+path = "../cases/types_and_moves.rs"
 
 [[bin]]
-name = "d35_d37_flow_const_async_e2021"
-path = "../cases/d35_d37_flow_const_async.rs"
+name = "control_flow_e2021"
+path = "../cases/control_flow.rs"
 
 [[bin]]
-name = "d44_d52_lints_e2021"
-path = "../cases/d44_d52_lints.rs"
+name = "lints_e2021"
+path = "../cases/lints.rs"
 
 [[bin]]
 name = "post_value_e2021"
 path = "../cases/post_value.rs"
 
 [[bin]]
-name = "d49_diagnostics_e2021"
-path = "../cases/d49_diagnostics.rs"
+name = "field_diagnostics_e2021"
+path = "../cases/field_diagnostics.rs"
 
 [[bin]]
 name = "source_diagnostics_e2021"

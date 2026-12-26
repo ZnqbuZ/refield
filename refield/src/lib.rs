@@ -1280,11 +1280,11 @@
 //! type system or turned into a compile error — never applied silently to the wrong type.
 //!
 //! The lexical context applies to the whole method body, including nested unannotated `impl`
-//! blocks. That is deliberate: §3.3 of the review requires an inherited candidate to be *checked*
-//! rather than rejected outright, so an unannotated `impl Trait for Outer` nested in a
-//! `#[refieldable] impl Outer` still works while `Self` is `Outer`. When the nested block's `Self`
-//! names a different type, `refield!(Self { ... })` requests a schema identity from that type, and
-//! the identity method only exists on the type the schema was derived for:
+//! blocks. That is deliberate: an inherited candidate is *checked* rather than rejected outright,
+//! so an unannotated `impl Trait for Outer` nested in a `#[refieldable] impl Outer` still works
+//! while `Self` is `Outer`. When the nested block's `Self` names a different type,
+//! `refield!(Self { ... })` requests a schema identity from that type, and the identity method
+//! only exists on the type the schema was derived for:
 //!
 //! ```compile_fail,E0599
 //! use refield::{Refield, refield, refieldable};

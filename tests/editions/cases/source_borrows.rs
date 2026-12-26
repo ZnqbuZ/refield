@@ -1,6 +1,6 @@
-//! D6 / D14: a value source that borrows a temporary, written first. The
-//! source is bound by a `let`, so the borrowed temporary is extended to the
-//! end of the expansion in every edition.
+//! A value source that borrows a temporary, written first. The source is bound
+//! by a `let`, so the borrowed temporary is extended to the end of the
+//! expansion in every edition.
 #![allow(dead_code)]
 use refield::{Refield, refield};
 
@@ -34,5 +34,5 @@ fn main() {
     assert_eq!((t.a, t.b), (1, 2));
     let t = refield!(Target { borrowed_s!().., spare: String::new() });
     assert_eq!((t.a, t.b), (1, 2));
-    println!("d06_d14 ok");
+    println!("source_borrows ok");
 }

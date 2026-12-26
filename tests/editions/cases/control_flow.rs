@@ -1,5 +1,4 @@
-//! D35 / D36 / D37: control flow, `await`, and `const fn` with sources written
-//! first or last.
+//! Control flow, `await`, and `const fn` with sources written first or last.
 #![allow(dead_code)]
 use refield::{Refield, refield};
 
@@ -82,5 +81,5 @@ fn main() {
     assert_eq!(first_over(2), Pair { a: 3, b: 0 });
     assert_eq!((PLACE, VALUE, BACK), (Pair { a: 15, b: 6 }, Pair { a: 20, b: 2 }, Pair { a: 8, b: 8 }));
     assert_eq!(block_on(assert_send(build())), Pair { a: 1, b: 30 });
-    println!("d35_d37 ok");
+    println!("control_flow ok");
 }

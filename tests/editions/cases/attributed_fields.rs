@@ -1,5 +1,5 @@
-//! D7: written fields carrying attributes go through the `Prepare` carrier;
-//! the source and the written fields' temporaries still live as without it.
+//! Written fields carrying attributes go through the `Prepare` carrier; the
+//! source and the written fields' temporaries still live as without it.
 #![allow(dead_code)]
 use refield::{Refield, refield};
 
@@ -20,7 +20,7 @@ fn raw() -> Raw {
 }
 
 fn main() {
-    // The Round 6 `s1_ref_block_with_prepare` source, written first.
+    // A block that borrows a temporary, written first.
     let t = refield!(View { { &raw() }.., #[cfg(all())] id: 7 });
     assert_eq!((t.id, t.text), (7, "raw"));
 
@@ -33,5 +33,5 @@ fn main() {
     let d = refield!(View { raw().., #[cfg(all())] text: { &String::from("d") } });
     assert_eq!((a.text, b.text, c.text, d.text), ("a", "b", "c", "d"));
     assert_eq!(refield!(View { raw().., #[cfg(all())] text: &String::from("ee") }).text.len(), 2);
-    println!("d07 ok");
+    println!("attributed_fields ok");
 }

@@ -1,6 +1,5 @@
-//! D17 / D20 / D21 / D22 / D23 / D24: evaluation and drop order for every
-//! source position, on success, on a panicking written field, and on a
-//! failing source.
+//! Evaluation and drop order for every source position, on success, on a
+//! panicking written field, and on a failing source.
 #![allow(dead_code)]
 use std::cell::RefCell;
 use refield::{Refield, refield};
@@ -93,7 +92,7 @@ fn back_place_panics(place: Raw) -> Target {
 fn main() {
     std::panic::set_hook(Box::new(|_| note("<panic>")));
 
-    // D17 / D20: a value written first runs first; the remainder drops after
+    // A value written first runs first; the remainder drops after
     // the construction, at the end of the expansion.
     let t = refield!(Target { raw().., x: written("written x", "drop x"), y: written("written y", "drop y") });
     note("after");
@@ -119,7 +118,7 @@ fn main() {
     drop(place.spare);
     take_log();
 
-    // D21 / D22: a panicking written field drops everything evaluated so far
+    // A panicking written field drops everything evaluated so far
     // in reverse order, then the source remainder; no `Target` is built.
     let result = std::panic::catch_unwind(|| {
         refield!(Target { raw().., x: written("written x", "drop x"), y: boom() })
@@ -143,7 +142,7 @@ fn main() {
         ]
     );
 
-    // D23 / D24: a failing source evaluates nothing else and builds nothing.
+    // A failing source evaluates nothing else and builds nothing.
     assert!(failing_source().is_err());
     assert_eq!(take_log(), ["source fails"]);
 
@@ -154,5 +153,5 @@ fn main() {
         take_log(),
         ["source", "written x", "written y panics", "<panic>", "drop x", "drop a", "drop b", "drop spare"]
     );
-    println!("d17_d24 ok");
+    println!("evaluation_order ok");
 }

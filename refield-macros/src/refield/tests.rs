@@ -647,7 +647,7 @@ fn call_accepts_associated_types_with_schema() {
 }
 
 // -----------------------------------------------------------------------
-// REVIEW2 #6 & #7: one rule per profile attribute, one shared schema model
+// One rule per profile attribute
 // -----------------------------------------------------------------------
 
 #[test]
@@ -778,7 +778,7 @@ fn schema_field_parses_back_into_the_shared_model() {
 }
 
 // -----------------------------------------------------------------------
-// REVIEW2 #8: aliases skip the carrier, `impl` blocks keep it
+// Aliases skip the carrier, `impl` blocks keep it
 // -----------------------------------------------------------------------
 
 #[test]
@@ -808,7 +808,7 @@ fn type_aliases_are_expanded_without_the_carrier() {
 }
 
 // -----------------------------------------------------------------------
-// REVIEW2 #9 & #10: one construct block, no `tuple` protocol field
+// One construct block
 // -----------------------------------------------------------------------
 
 #[test]
@@ -1044,7 +1044,7 @@ fn prepared_carriers_keep_the_source_position() {
 }
 
 // -----------------------------------------------------------------------
-// Definition-site helper methods (REVIEW_SUMMARY §2.2 #4, Appendix #4)
+// Definition-site helper methods
 // -----------------------------------------------------------------------
 
 #[test]
@@ -1111,7 +1111,7 @@ fn separate_profile_rules_get_distinct_helpers() {
 }
 
 // -----------------------------------------------------------------------
-// Helper visibility (REVIEW_SUMMARY Appendix #4)
+// Helper visibility
 // -----------------------------------------------------------------------
 
 #[test]
@@ -1214,7 +1214,7 @@ fn generated_helpers_allow_private_interface_lints() {
 }
 
 // -----------------------------------------------------------------------
-// Unique identifiers across definitions (REVIEW_SUMMARY Appendix #6)
+// Unique identifiers across definitions
 // -----------------------------------------------------------------------
 
 #[test]
@@ -1294,7 +1294,7 @@ fn companion_and_check_identifiers_are_unique_across_derives() {
 }
 
 // -----------------------------------------------------------------------
-// String-literal attribute parsing (REVIEW_SUMMARY §0.8 & §7)
+// String-literal attribute parsing
 // -----------------------------------------------------------------------
 
 fn derive_field_error(attribute: TokenStream) -> String {
@@ -1358,7 +1358,7 @@ fn default_preserves_string_literals_and_non_expr_keys_reject_strings() {
 }
 
 // -----------------------------------------------------------------------
-// Field attribute validation (REVIEW_SUMMARY Appendix #2)
+// Field attribute validation
 // -----------------------------------------------------------------------
 
 #[test]
@@ -1483,7 +1483,7 @@ fn every_bound_spelling_attaches_a_where_clause() {
 }
 
 // -----------------------------------------------------------------------
-// `CallInput` validation (REVIEW_SUMMARY §0.8)
+// `CallInput` validation
 // -----------------------------------------------------------------------
 
 #[test]
@@ -2394,7 +2394,7 @@ fn proc_forwards_every_struct_level_argument() {
 }
 
 // -----------------------------------------------------------------------
-// REVIEW2 #1: attributes are classified by syntax, not by token scanning
+// Attributes are classified by syntax, not by token scanning
 // -----------------------------------------------------------------------
 
 #[test]
@@ -2850,7 +2850,7 @@ fn generic_with_closures_use_the_structs_parameters() {
 }
 
 // -----------------------------------------------------------------------
-// REVIEW2 #3: one context macro, uniquely named helpers
+// One context macro, uniquely named helpers
 // -----------------------------------------------------------------------
 
 #[test]
@@ -2921,7 +2921,7 @@ fn user_methods_named_like_old_helpers_do_not_collide() {
 }
 
 // -----------------------------------------------------------------------
-// REVIEW2 #4: `Sized` lives on the methods that need it
+// `Sized` lives on the methods that need it
 // -----------------------------------------------------------------------
 
 #[test]
@@ -2998,7 +2998,7 @@ fn reference_helpers_do_not_add_a_sized_bound_for_the_referent() {
 }
 
 // -----------------------------------------------------------------------
-// REVIEW2 #5: the `impl` block's `crate` is the one that is used
+// The `impl` block's `crate` is the one that is used
 // -----------------------------------------------------------------------
 
 #[test]
