@@ -592,14 +592,16 @@ fn evaluation_and_drop_order_for_place_and_value_rest_expressions() {
     );
 }
 
-type EventLog = std::sync::Mutex<Vec<&'static str>>;
+/// One per thread, so tests that run at the same time do not see each other's.
+type EventLog = std::thread::LocalKey<Events>;
+type Events = std::cell::RefCell<Vec<&'static str>>;
 
 // Attribute expressions resolve at the definition site, so the log has to be
 // reachable from module scope to be named by `#[refield(...)]`.
-static LOG: EventLog = EventLog::new(Vec::new());
+thread_local!(static LOG: Events = const { Events::new(Vec::new()) });
 
-fn record(log: &EventLog, event: &'static str) {
-    log.lock().unwrap().push(event);
+fn record(log: &'static EventLog, event: &'static str) {
+    log.with_borrow_mut(|log| log.push(event));
 }
 
 struct EventGuard(&'static EventLog);
@@ -626,7 +628,7 @@ fn make_raw(log: &'static EventLog) -> DeferredRaw {
     }
 }
 
-fn make_default(log: &EventLog) -> i32 {
+fn make_default(log: &'static EventLog) -> i32 {
     record(log, "make_default");
     7
 }
@@ -641,7 +643,7 @@ struct DeferredTarget {
 
 #[test]
 fn value_rest_is_dropped_after_automatic_defaults_run() {
-    LOG.lock().unwrap().clear();
+    LOG.take();
 
     // Every remaining field is either explicitly provided (`a`, `b`) or
     // skipped with a default (`c`), so nothing is read from `make_raw(&LOG)..`.
@@ -659,7 +661,7 @@ fn value_rest_is_dropped_after_automatic_defaults_run() {
 
     assert_eq!(target, DeferredTarget { a: 10, b: 20, c: 7 });
     assert_eq!(
-        *LOG.lock().unwrap(),
+        LOG.take(),
         vec!["make_raw", "make_default", "explicit field", "drop raw"]
     );
 }
@@ -2480,11 +2482,11 @@ impl Deref for OuterLogWrapper {
 // `with` expressions are compiled into inherent helper methods on the target
 // struct, so they run in the definition-site scope and cannot capture a test
 // local. Module-level logs carry the event sequence instead.
-static DEREF_LOG: EventLog = EventLog::new(Vec::new());
-static PANIC_LOG: EventLog = EventLog::new(Vec::new());
+thread_local!(static DEREF_LOG: Events = const { Events::new(Vec::new()) });
+thread_local!(static PANIC_LOG: Events = const { Events::new(Vec::new()) });
 
-fn recorded_events(log: &EventLog) -> Vec<&'static str> {
-    log.lock().unwrap().clone()
+fn recorded_events(log: &'static EventLog) -> Vec<&'static str> {
+    log.with_borrow(Vec::clone)
 }
 
 fn make_outer_wrapper() -> OuterLogWrapper {
@@ -2516,7 +2518,7 @@ struct FactoryTarget {
 
 #[test]
 fn temporary_wrapper_from_factory_is_pinned_for_the_whole_call() {
-    DEREF_LOG.lock().unwrap().clear();
+    DEREF_LOG.take();
     let target = refield!(FactoryTarget {
         // The cast pins the final `&DerefRaw` and Rust extends the temporary's
         // lifetime to the end of the expansion, so the wrapper stays alive
@@ -2575,7 +2577,7 @@ fn build_panicking(raw: PanicRaw) {
 
 #[test]
 fn conversion_panic_keeps_remaining_fields_in_declaration_order() {
-    PANIC_LOG.lock().unwrap().clear();
+    PANIC_LOG.take();
     let raw = PanicRaw {
         a: DropLogger {
             label: "a",
@@ -2693,7 +2695,7 @@ type LocalTupleAlias = LocalTupleAliasTarget;
 // 23. `default` / `with` evaluation order and omitted fields
 // ---------------------------------------------------------------------------
 
-static LAZY_LOG: EventLog = EventLog::new(Vec::new());
+thread_local!(static LAZY_LOG: Events = const { Events::new(Vec::new()) });
 
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct LazyTarget {
@@ -2710,28 +2712,28 @@ struct LazyRaw {
 
 #[test]
 fn default_and_with_rules_evaluate_as_configured() {
-    // With `..rest`: only the conversion runs.
-    LAZY_LOG.lock().unwrap().clear();
+    // With `..source`: only the conversion runs.
+    LAZY_LOG.take();
     let target = refield!(LazyTarget {
         ..LazyRaw { value: 5 }
     });
     assert_eq!(target, LazyTarget { value: 6 });
-    assert_eq!(*LAZY_LOG.lock().unwrap(), ["with called"]);
+    assert_eq!(LAZY_LOG.take(), ["with called"]);
 
-    // Without `..rest`: only the default runs.
-    LAZY_LOG.lock().unwrap().clear();
+    // Without `..source`: only the default runs.
+    LAZY_LOG.take();
     let target = LazyTarget! {};
     assert_eq!(target, LazyTarget { value: 30 });
-    assert_eq!(*LAZY_LOG.lock().unwrap(), ["default called"]);
+    assert_eq!(LAZY_LOG.take(), ["default called"]);
 
     // Explicit field: neither rule runs.
-    LAZY_LOG.lock().unwrap().clear();
+    LAZY_LOG.take();
     let target = refield!(LazyTarget {
         LazyRaw { value: 5 }..,
         value: 99,
     });
     assert_eq!(target, LazyTarget { value: 99 });
-    let events = LAZY_LOG.lock().unwrap().clone();
+    let events = LAZY_LOG.take();
     assert!(
         events.is_empty(),
         "explicit fields bypass `with` and `default`, got {events:?}"
@@ -3179,10 +3181,8 @@ struct PlaceDropRaw {
 
 #[test]
 fn local_place_source_keeps_remaining_fields_until_the_local_drops() {
-    let log = EventLog::new(Vec::new());
-    // Leak the log so the guard can borrow it as `'static`, matching the
-    // `DropLogger` definition used by the other ordering tests.
-    let log: &'static EventLog = Box::leak(Box::new(log));
+    thread_local!(static PLACE_LOG: Events = const { Events::new(Vec::new()) });
+    let log = &PLACE_LOG;
 
     let raw = PlaceDropRaw {
         a: 1,
@@ -3200,7 +3200,7 @@ fn local_place_source_keeps_remaining_fields_until_the_local_drops() {
     drop(raw);
 
     assert_eq!(target, SingleFieldTarget { a: 1 });
-    assert_eq!(*log.lock().unwrap(), ["after macro", "drop spare"]);
+    assert_eq!(log.take(), ["after macro", "drop spare"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -4499,7 +4499,7 @@ fn every_construction_entry_processes_attributes_the_same_way() {
 
 #[test]
 fn value_rest_with_attributes_keeps_evaluation_and_drop_order() {
-    LOG.lock().unwrap().clear();
+    LOG.take();
 
     let target = refield!(DeferredTarget {
         make_raw(&LOG)..,
@@ -4513,7 +4513,7 @@ fn value_rest_with_attributes_keeps_evaluation_and_drop_order() {
 
     assert_eq!(target, DeferredTarget { a: 10, b: 20, c: 7 });
     assert_eq!(
-        *LOG.lock().unwrap(),
+        LOG.take(),
         vec!["make_raw", "make_default", "explicit field", "drop raw"]
     );
 }
@@ -5020,7 +5020,7 @@ mod literal_shapes {
 mod source_position {
     use super::*;
 
-    static READS: EventLog = EventLog::new(Vec::new());
+    thread_local!(static READS: Events = const { Events::new(Vec::new()) });
 
     #[allow(dead_code)]
     struct Raw {
@@ -5055,7 +5055,7 @@ mod source_position {
 
     #[test]
     fn a_source_is_read_where_it_is_written() {
-        READS.lock().unwrap().clear();
+        READS.take();
         let place = raw();
         let front = refield!(Target { place.., written: written("front") });
         let place = raw();
@@ -5069,7 +5069,7 @@ mod source_position {
         assert_eq!(back.written, NonClone("back".into()));
         assert_eq!(value.written, NonClone("value".into()));
         assert_eq!(
-            *READS.lock().unwrap(),
+            READS.take(),
             [
                 "source", "auto", "written", // `place..`
                 "source", "written", "auto", // `..place`
@@ -5273,7 +5273,7 @@ mod drop_and_const_generic_targets {
     use super::*;
     use std::marker::PhantomData;
 
-    static DROPS: EventLog = EventLog::new(Vec::new());
+    thread_local!(static DROPS: Events = const { Events::new(Vec::new()) });
 
     #[derive(Refield, Debug)]
     struct Guarded {
@@ -5301,7 +5301,7 @@ mod drop_and_const_generic_targets {
 
     #[test]
     fn a_drop_target_with_non_copy_fields_is_built_in_every_position() {
-        DROPS.lock().unwrap().clear();
+        DROPS.take();
         let place = guarded_raw();
         let front_place = refield!(Guarded { place.., name: "front place".into() });
         let place = guarded_raw();
@@ -5322,9 +5322,9 @@ mod drop_and_const_generic_targets {
         );
         assert_eq!(bare_value.tags, ["tag"]);
         // No intermediate `Guarded` is built, so nothing has been dropped yet.
-        assert!(DROPS.lock().unwrap().is_empty());
+        assert!(DROPS.with_borrow(Vec::is_empty));
         drop((front_place, back_place, front_value, bare_value));
-        assert_eq!(DROPS.lock().unwrap().len(), 4);
+        assert_eq!(DROPS.take().len(), 4);
     }
 
     #[derive(Refield, Debug, PartialEq, Eq)]
