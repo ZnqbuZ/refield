@@ -1,7 +1,7 @@
 //! `refield` adds **cross-type struct update syntax** and partial projection to Rust.
 //!
 //! Annotate a target struct with [`#[derive(Refield)]`](Refield) or [`#[refieldable]`](refieldable),
-//! then construct it with [`refield!(Target { field: value, ..raw })`](refield) or directly with
+//! then construct it with [`refield!(Target { field: value, ..raw })`](refield!) or directly with
 //! its companion macro `Target! { field: value, ..raw }`. Fields that are not written explicitly
 //! are taken by name from `raw`, which may be a value of an entirely different type. Automatic
 //! extraction moves the source fields: neither the target nor the source needs `Clone`. Writing
