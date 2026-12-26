@@ -156,7 +156,7 @@ fn field_attributes_transform_unwrap_and_skip_as_configured() {
     assert_eq!(parsed2.cache_tag, "custom-tag");
     assert_eq!(parsed2.hits, 99);
 
-    // Omitted fields take their defaults when there is no `..rest`.
+    // Omitted fields take their defaults when there is no `..source`.
     let parsed3 = refield!(ParsedConfig {
         origin: "no-raw.test.".into(),
         zones: vec!["@ IN A 127.0.0.1".into()],
@@ -860,7 +860,7 @@ struct NoRestTarget {
 
 #[test]
 fn defaults_fill_fields_when_rest_is_omitted() {
-    // `b` and `c` are absent from the body and there is no `..rest` to read them from.
+    // `b` and `c` are absent from the body and there is no `..source` to read them from.
     let target = refield!(NoRestTarget { a: 1 });
     assert_eq!(
         target,
@@ -1305,7 +1305,7 @@ fn profile_selection_works_with_a_value_rest_expression() {
     assert_eq!(target.label, "temp");
 }
 
-// Omitting `..rest` keeps the profile selection: fields with a rule for the
+// Omitting `..source` keeps the profile selection: fields with a rule for the
 // selected profile use it, and the rest are filled from their `default` rules.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct ProfileDefaults {
@@ -4574,7 +4574,7 @@ mod prepared_flow {
     #[allow(unreachable_code)]
     pub fn break_with_label(raw: PreparedRaw) -> PreparedTarget {
         // A labeled block: the written field expression breaks out of it and
-        // the `..rest` is never reached.
+        // the `..source` is never reached.
         'outer: {
             refield!(PreparedTarget {
                 #[cfg(all())]

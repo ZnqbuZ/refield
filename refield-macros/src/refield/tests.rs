@@ -884,11 +884,11 @@ fn construct_consumes_an_unused_place_once() {
 #[test]
 fn construct_rejects_tokens_after_rest() {
     assert_error(
-        construct(construct_input(quote! { ..rest, })),
+        construct(construct_input(quote! { ..source, })),
         "cannot have a comma or fields after `..`",
     );
     assert_error(
-        construct(construct_input(quote! { ..rest, extra: 1 })),
+        construct(construct_input(quote! { ..source, extra: 1 })),
         "cannot have a comma or fields after `..`",
     );
 }

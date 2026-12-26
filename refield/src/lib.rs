@@ -174,8 +174,8 @@
 //! | --- | --- | --- |
 //! | `name = "..."` | field, struct | Reads the automatic value from a differently named source field. `{}` expands to the target field's name. On a struct, applies to every automatic field. |
 //! | `with = value` / `with(value)` | field, struct | Converts the automatic value. Accepts a pseudo-closure (`\|pattern: Type\| body`) (use a typed parameter, e.g. `\|x: SrcType\|` ..., for heterogeneous source types). `with(<T> \|x: T\| where ... { ... })` adds generic parameters and a `where` clause. On a struct, applies to every automatic field. |
-//! | `default` / `default = expr` | field | Fills an omitted or skipped field: initializes the field when there is no `..rest` or when marked `skip`. |
-//! | `skip` | field | Never reads the field from `..rest`; initializes it from its default. Combine with `default = expr` to choose the value. |
+//! | `default` / `default = expr` | field | Fills an omitted or skipped field: initializes the field when there is no `..source` or when marked `skip`. |
+//! | `skip` | field | Never reads the field from `..source`; initializes it from its default. Combine with `default = expr` to choose the value. |
 //! | `bound(...)` | field | Adds `where` predicates to the generated helper method. Parentheses syntax only. |
 //! | `const` | field, struct | Generates `const fn` helper methods. On a struct, applies to every helper. |
 //! | `on(...)` | field | Declares a rule that only applies when the call selects one of those profiles with `@name` (e.g. `on(name)` or `on(first, second)`). Multiple attributes for the same profile merge. See [Profiles](#profiles-per-call-source-rules). |
@@ -517,8 +517,8 @@
 //!
 //! `default` fills a field when there is no source value:
 //!
-//! - **Without `..rest`**: unwritten fields are initialized from their defaults.
-//! - **With `..rest` and `skip`**: the field is skipped during extraction and initialized from its default.
+//! - **Without `..source`**: unwritten fields are initialized from their defaults.
+//! - **With `..source` and `skip`**: the field is not read, and initialized from its default.
 //!
 //! Bare `default` means `Default::default()`; `default = expr` supplies any expression.
 //! `skip` implies `default` and removes the field from extraction entirely, which is useful for
@@ -558,7 +558,7 @@
 //! });
 //! ```
 //!
-//! Without `..rest`, defaults fill the fields that are not written. The remaining fields must
+//! Without `..source`, defaults fill the fields that are not written. The remaining fields must
 //! still be provided explicitly:
 //!
 //! ```rust
@@ -662,9 +662,9 @@
 //!
 //! The source is read where it is written, and it can be written in two positions:
 //!
-//! - **Last, `..rest`**: like native struct update syntax, explicit fields are evaluated in
+//! - **Last, `..source`**: like native struct update syntax, explicit fields are evaluated in
 //!   written order, and the remaining fields are read from the source afterwards.
-//! - **First, `rest..`**: the source is read first, the remaining fields are extracted from it,
+//! - **First, `source..`**: the source is read first, the remaining fields are extracted from it,
 //!   and the explicit fields are evaluated afterwards, in written order.
 //!
 //! `refield!` distinguishes two kinds of source expressions:
@@ -691,7 +691,7 @@
 //! struct Guard(Rc<RefCell<Vec<&'static str>>>);
 //! impl Drop for Guard {
 //!     fn drop(&mut self) {
-//!         self.0.borrow_mut().push("drop rest");
+//!         self.0.borrow_mut().push("drop source");
 //!     }
 //! }
 //!
@@ -709,7 +709,7 @@
 //!
 //! let log = Rc::new(RefCell::new(Vec::new()));
 //! let make_raw = || {
-//!     log.borrow_mut().push("rest");
+//!     log.borrow_mut().push("source");
 //!     Raw { a: 1, b: 2, guard: Guard(log.clone()) }
 //! };
 //! let target = refield!(Target {
@@ -724,7 +724,7 @@
 //! assert_eq!(target, Target { a: 10, b: 2 });
 //! assert_eq!(
 //!     *log.borrow(),
-//!     ["rest", "explicit a", "drop rest", "after"],
+//!     ["source", "explicit a", "drop source", "after"],
 //! );
 //! ```
 //!
@@ -884,7 +884,7 @@
 //! targets the field source. Use the plain place form when you need to *move* non-`Copy` fields
 //! out of the source; the shared-reference form can only copy or clone them.
 //!
-//! `..rest` must be the last element, and no comma may follow it. `rest..` must be the first
+//! `..source` must be the last element, and no comma may follow it. `source..` must be the first
 //! entry, after an optional `@profile` selector, and a comma separates it from the fields.
 //!
 //! ### Nested `refield!` and cross-layer partial moves
@@ -1568,7 +1568,7 @@
 //! }
 //! ```
 //!
-//! `..rest` must be last and must not be followed by a comma, and `rest..` must be first. The
+//! `..source` must be last and must not be followed by a comma, and `source..` must be first. The
 //! target must contain every field that is neither explicit nor defaulted:
 //!
 //! ```compile_fail,E0063
@@ -1648,8 +1648,8 @@ extern crate self as refield;
 ///   such as `async`, `move`, `const`,
 ///   and `for<...>` are not part of this grammar and are syntax errors.
 /// - `#[refield(default)]` / `#[refield(default = expr)]`: initializes the field when there is no
-///   `..rest`, or when combined with `skip`.
-/// - `#[refield(skip)]`: never reads the field from `..rest` and initializes it with
+///   `..source`, or when combined with `skip`.
+/// - `#[refield(skip)]`: never reads the field from `..source` and initializes it with
 ///   `Default::default()`. Combine with `default = expr` to choose the value. `skip` cannot be
 ///   combined with `name` or `with`.
 /// - `#[refield(bound(T: Trait))]`: adds `where` predicates to the helper method generated for this
@@ -1677,7 +1677,7 @@ extern crate self as refield;
 /// Applying the derive to anything other than a struct is an error.
 pub use refield_macros::Refield;
 
-/// Constructs a struct from an explicit field list and a cross-type `..rest` update.
+/// Constructs a struct from an explicit field list and a cross-type `..source` update.
 ///
 /// ```rust
 /// use refield::{Refield, refield};
@@ -1701,13 +1701,13 @@ pub use refield_macros::Refield;
 /// # Syntax
 ///
 /// ```text
-/// refield!(Target { field: value, shorthand, 0: value, ..rest })
-/// refield!(Target { rest.., field: value, shorthand, 0: value })
-/// refield!(Target::<Args> { ..rest })
-/// refield!(Target { @alt field: value, ..rest })
-/// refield!(Target { @alt rest.., field: value })
-/// refield!(Alias as Schema { ..rest })
-/// refield!(<T as Trait>::Assoc as Schema { ..rest })
+/// refield!(Target { field: value, shorthand, 0: value, ..source })
+/// refield!(Target { source.., field: value, shorthand, 0: value })
+/// refield!(Target::<Args> { ..source })
+/// refield!(Target { @alt field: value, ..source })
+/// refield!(Target { @alt source.., field: value })
+/// refield!(Alias as Schema { ..source })
+/// refield!(<T as Trait>::Assoc as Schema { ..source })
 /// ```
 ///
 /// - `Target` is a nominal type path. Its companion macro is invoked at that path, so imports
@@ -1719,9 +1719,9 @@ pub use refield_macros::Refield;
 ///   needs an explicit `as Schema`, or must appear inside an [`#[refieldable]`](refieldable) `impl`
 ///   block that defines the associated type. See the crate documentation on associated types.
 /// - Explicit fields may be written in any order. Tuple structs use numeric members such as `0:`.
-/// - The source is optional and is read where it is written. `..rest` must be last, no comma may
-///   follow it, and the explicit fields are evaluated before it, so they may refer to `rest`
-///   before it is consumed. `rest..` must be first and is read before the explicit fields.
+/// - The source is optional and is read where it is written. `..source` must be last, no comma may
+///   follow it, and the explicit fields are evaluated before it, so they may refer to `source`
+///   before it is consumed. `source..` must be first and is read before the explicit fields.
 ///
 ///   Either position accepts a place expression (`raw`, `inner.raw`, `*boxed`). A value expression
 ///   (`make_raw()`) is evaluated once, before every field, so it must be written first whenever
