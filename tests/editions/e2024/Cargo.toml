@@ -13,7 +13,7 @@ refield-test-models = { path = "../../../refield/tests/fixtures/models" }
 unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(field_allow)", "cfg(field_expect)", "cfg(source_field)", "cfg(all_written)", "cfg(deprecated_target)",
     "cfg(fields)", "cfg(misplaced)",
-    "cfg(unknown)", "cfg(duplicate)", "cfg(wrong_type)", "cfg(malformed)",
+    "cfg(unknown)", "cfg(duplicate)", "cfg(wrong_type)", "cfg(malformed)", "cfg(no_default)",
     "cfg(missing)", "cfg(mismatch)", "cfg(behind)", "cfg(primitive)",
     "cfg(deprecated_place)", "cfg(destructor)", "cfg(unused_in_default)",
     "cfg(private_field)", "cfg(non_exhaustive)",

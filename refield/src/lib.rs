@@ -173,7 +173,7 @@
 //! | Attribute | Scope | Effect |
 //! | --- | --- | --- |
 //! | `name = "..."` | field, struct | Reads the automatic value from a differently named source field. `{}` expands to the target field's name. On a struct, applies to every automatic field. |
-//! | `default` / `default = expr` | field | Fills an omitted or skipped field: initializes the field when there is no `..source` or when marked `skip`. |
+//! | `default` / `default = expr` | field | Fills an omitted or skipped field: initializes the field when there is no `..source`, when marked `skip`, or when written as `field: _`. |
 //! | `skip` | field | Never reads the field from `..source`; initializes it from its default. Combine with `default = expr` to choose the value. |
 //! | `bound(...)` | field | Adds `where` predicates to the generated helper method. Parentheses syntax only. |
 //! | `const` | field, struct | Generates `const fn` helper methods. On a struct, applies to every helper. |
@@ -367,6 +367,7 @@
 //!
 //! - **Without `..source`**: unwritten fields are initialized from their defaults.
 //! - **With `..source` and `skip`**: the field is not read, and initialized from its default.
+//! - **Written as `field: _`**: the field is initialized from its default, whatever the source has.
 //!
 //! Bare `default` means `Default::default()`; `default = expr` supplies any expression.
 //! `skip` implies `default` and removes the field from extraction entirely, which is useful for
@@ -421,6 +422,29 @@
 //! let config = refield!(Config { host: "localhost".into() });
 //! assert_eq!(config, Config { host: "localhost".into(), port: 8080 });
 //! ```
+//!
+//! A field without `skip` is read from `..source`. Where a source does not have it, write `_` to
+//! take the declared default anyway, instead of repeating it:
+//!
+//! ```rust
+//! use refield::{Refield, refield};
+//!
+//! struct Raw { host: String }
+//!
+//! #[derive(Refield, Debug, PartialEq)]
+//! struct Config {
+//!     host: String,
+//!     #[refield(default = 60)]
+//!     ttl: u32,
+//! }
+//!
+//! let raw = Raw { host: "localhost".into() };
+//! let config = refield!(Config { ttl: _, ..raw });
+//! assert_eq!(config, Config { host: "localhost".into(), ttl: 60 });
+//! ```
+//!
+//! `_` counts as a written field: it is evaluated where it is written, and it is an error for a
+//! field that declares no default.
 //!
 //! `skip` may only be combined with `default`:
 //!
@@ -1403,7 +1427,7 @@ extern crate self as refield;
 /// - `#[refield(name = "...")]`: reads the automatic value from a differently named source field.
 ///   `{}` expands to the target field's name; numeric names select tuple fields and vice versa.
 /// - `#[refield(default)]` / `#[refield(default = expr)]`: initializes the field when there is no
-///   `..source`, or when combined with `skip`.
+///   `..source`, when it is written as `field: _`, or when combined with `skip`.
 /// - `#[refield(skip)]`: never reads the field from `..source` and initializes it with
 ///   `Default::default()`. Combine with `default = expr` to choose the value. `skip` cannot be
 ///   combined with `name`.
@@ -1451,6 +1475,7 @@ pub use refield_macros::Refield;
 /// ```text
 /// refield!(Target { field: value, shorthand, 0: value, ..source })
 /// refield!(Target { source.., field: value, shorthand, 0: value })
+/// refield!(Target { field: _, ..source })
 /// refield!(Target::<Args> { ..source })
 /// refield!(Alias as Schema { ..source })
 /// refield!(<T as Trait>::Assoc as Schema { ..source })
@@ -1465,6 +1490,7 @@ pub use refield_macros::Refield;
 ///   needs an explicit `as Schema`, or must appear inside an [`#[refieldable]`](refieldable) `impl`
 ///   block that defines the associated type. See the crate documentation on associated types.
 /// - Explicit fields may be written in any order. Tuple structs use numeric members such as `0:`.
+///   `field: _` takes the default that the field declares with `#[refield(default)]`.
 /// - The source is optional and is read where it is written. `..source` must be last, no comma may
 ///   follow it, and the explicit fields are evaluated before it, so they may refer to `source`
 ///   before it is consumed. `source..` must be first and is read before the explicit fields.

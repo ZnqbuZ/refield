@@ -625,6 +625,52 @@ fn construct_orders_the_literal_by_the_written_source_position() {
 }
 
 #[test]
+fn a_placeholder_takes_the_default_that_the_field_declares() {
+    let expand = |default: TokenStream, value: TokenStream| {
+        construct(quote! {
+            (::refield), __refield_check_test,
+            [ { value, value, false, (#default), false } ],
+            (Sample), (Sample), { value: #value, ..raw }
+        })
+        .expect("the construction expands")
+        .to_string()
+    };
+    // Rust 2024 passes `_` through an `expr` fragment, in an invisible group.
+    let grouped = proc_macro2::Group::new(proc_macro2::Delimiter::None, quote! { _ });
+    for placeholder in [quote! { _ }, quote! { #grouped }] {
+        let output = expand(quote! { default }, placeholder.clone());
+        assert!(
+            output.contains("value : :: core :: default :: Default :: default ()"),
+            "`{output}`"
+        );
+        let output = expand(quote! { fn make }, placeholder.clone());
+        assert!(
+            output.contains("value : Sample :: make (__refield_marker)"),
+            "`{output}`"
+        );
+        let output = expand(quote! {}, placeholder);
+        assert!(
+            output.contains("`value` declares no default for `_` to take"),
+            "`{output}`"
+        );
+    }
+    // Only a value that is nothing but `_` is a placeholder.
+    let output = expand(quote! { default }, quote! { { let _ = 1; 2 } });
+    assert!(output.contains("value : { let _ = 1 ; 2 }"), "`{output}`");
+}
+
+#[test]
+fn messages_name_members_without_the_raw_prefix() {
+    let expanded = construct(construct_input(quote! { r#value: _ }))
+        .expect("the missing default is reported in the expansion")
+        .to_string();
+    assert!(
+        expanded.contains("`value` declares no default"),
+        "`{expanded}`"
+    );
+}
+
+#[test]
 fn construct_accepts_every_source_position() {
     for body in [
         quote! { raw.. },

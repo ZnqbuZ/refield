@@ -4933,3 +4933,103 @@ mod unannotated_inference {
 // ---------------------------------------------------------------------------
 // 46. Evaluation, names, references, and defaults in detail
 // ---------------------------------------------------------------------------
+
+/// `field: _` takes the declared default instead of reading the source.
+mod written_placeholders {
+    use refield::{Refield, refield};
+    use std::cell::RefCell;
+
+    #[derive(Refield, Debug, PartialEq, Eq)]
+    struct Config {
+        host: String,
+        #[refield(default = 60)]
+        ttl: u32,
+        #[refield(default)]
+        retries: u8,
+    }
+
+    // Has no `ttl`, which `..raw` would ask for.
+    struct Raw {
+        host: String,
+        retries: u8,
+    }
+
+    fn raw() -> Raw {
+        Raw {
+            host: "host".into(),
+            retries: 3,
+        }
+    }
+
+    fn config(ttl: u32, retries: u8) -> Config {
+        Config {
+            host: "host".into(),
+            ttl,
+            retries,
+        }
+    }
+
+    #[test]
+    fn a_placeholder_takes_the_declared_default() {
+        let place = raw();
+        assert_eq!(refield!(Config { ttl: _, ..place }), config(60, 3));
+        assert_eq!(
+            refield!(Config { raw().., ttl: _, retries: _ }),
+            config(60, 0)
+        );
+        assert_eq!(Config! { ttl: _, host: "host".into() }, config(60, 0));
+    }
+
+    #[test]
+    fn a_disabled_placeholder_reads_the_source() {
+        let full = || config(7, 3);
+        let kept = refield!(Config { full().., #[cfg(all())] ttl: _ });
+        assert_eq!(kept, config(60, 3));
+        let disabled = refield!(Config { full().., #[cfg(any())] ttl: _ });
+        assert_eq!(disabled, config(7, 3));
+    }
+
+    thread_local! {
+        static LOG: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn note(event: &'static str) -> u8 {
+        LOG.with_borrow_mut(|log| log.push(event));
+        0
+    }
+
+    #[derive(Refield, Debug, PartialEq, Eq)]
+    struct Ordered {
+        a: u8,
+        #[refield(default = note("default"))]
+        b: u8,
+        c: u8,
+    }
+
+    #[test]
+    fn a_placeholder_is_evaluated_where_it_is_written() {
+        refield!(Ordered {
+            c: note("c"),
+            b: _,
+            a: note("a")
+        });
+        assert_eq!(LOG.with_borrow_mut(std::mem::take), ["c", "default", "a"]);
+    }
+
+    const fn const_config(raw: ConstConfig) -> ConstConfig {
+        refield!(ConstConfig { ttl: _, ..raw })
+    }
+
+    #[derive(Refield)]
+    struct ConstConfig {
+        port: u16,
+        #[refield(default = 60)]
+        ttl: u32,
+    }
+
+    #[test]
+    fn a_placeholder_works_in_const_fn() {
+        const CONFIG: ConstConfig = const_config(ConstConfig { port: 1, ttl: 2 });
+        assert_eq!((CONFIG.port, CONFIG.ttl), (1, 60));
+    }
+}

@@ -89,6 +89,7 @@ is in scope under its original name.
 | Per-field bounds | `#[refield(bound(T: Trait))]` | Adds `where` predicates to the generated helper, without constraining the struct. Parentheses syntax only. |
 | `const` helpers | `#[refield(const)]`, `#[refieldable(const)]` | Generates `const fn` default helpers, so the call works in `const` contexts. |
 | Default value | `#[refield(default = 60)]` | Initializes omitted fields without `..source`, or when marked `skip`. |
+| Default on demand | `refield!(Config { ttl: _, ..raw })` | Takes the declared default where the source does not have the field. |
 | Skip + default | `#[refield(skip, default = expr)]` | Never reads the source; initializes from the default. |
 | Type aliases | `#[refieldable] type Alias = Target;` | Adds a companion macro under the alias's name. |
 | `Self` in impls | `#[refieldable] impl Target { ... }` | Resolves `refield!(Self { ... })` to the impl's type. |

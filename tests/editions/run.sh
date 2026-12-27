@@ -18,8 +18,9 @@ cases=(
   source_diagnostics
   target_diagnostics
 )
-# `cfg case expected`: each must fail to compile with a diagnostic containing
-# every ` && `-separated part of `expected` (spans as `file:line:column`).
+# `cfg case expected`: each must fail to compile with diagnostics containing
+# every ` && `-separated part of `expected` (spans as `file:line:column`), and
+# none of the parts written as `!part`.
 negatives=(
   "field_allow lints unused variable: \`unused\`"
   "field_expect lints this lint expectation is unfulfilled"
@@ -32,6 +33,7 @@ negatives=(
   "duplicate field_diagnostics error[E0062] && field_diagnostics.rs:23:44"
   "wrong_type field_diagnostics error[E0308] && field_diagnostics.rs:25:41"
   "malformed field_diagnostics error[E0805] && field_diagnostics.rs:33:11"
+  "no_default field_diagnostics \`a\` declares no default for \`_\` to take && field_diagnostics.rs:38:41 && !error[E"
   "missing source_diagnostics error[E0609] && source_diagnostics.rs:74:39"
   "mismatch source_diagnostics error[E0308] && source_diagnostics.rs:76:31"
   "behind source_diagnostics error[E0507] && source_diagnostics.rs:80:29"
@@ -59,12 +61,15 @@ for ed in 2021 2024; do
     code=$?
     found=$([ $code -ne 0 ] && echo yes)
     while IFS= read -r part; do
-      grep -qF -- "$part" <<<"$out" || found=
+      case $part in
+        !*) ! grep -qF -- "${part#!}" <<<"$out" || found= ;;
+        *) grep -qF -- "$part" <<<"$out" || found= ;;
+      esac
     done <<<"${expected// && /$'\n'}"
     if [ -n "$found" ]; then
       echo "pass  e$ed $case --cfg $cfg: rejected with \"$expected\""
     else
-      echo "FAIL  e$ed $case --cfg $cfg: expected a compile error containing \"$expected\""
+      echo "FAIL  e$ed $case --cfg $cfg: expected a compile error with \"$expected\""
       echo "$out" | head -30
       status=1
     fi

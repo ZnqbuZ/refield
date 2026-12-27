@@ -388,28 +388,28 @@ impl ConstructInput {
                 .iter()
                 .any(|field| !field.skip && !field.deprecated);
 
+        // The value of a field that is not read from the source, if it declares
+        // one.
+        let default = |field: &FieldIr| match &field.default {
+            DefaultRule::None => None,
+            DefaultRule::Trait(span) => Some(qs! { *span => ::core::default::Default::default() }),
+            DefaultRule::Method(helper) => {
+                Some(qs! { helper.span() => #requested::#helper(#marker) })
+            }
+        };
+
         // Each automatic field's initializer, keeping the `default` / `skip`
         // semantics. A field with neither a source nor a default gets
         // none and stays missing.
         let fills = automatic
             .into_iter()
             .filter_map(|field| {
-                let default = match &field.default {
-                    DefaultRule::None => None,
-                    DefaultRule::Trait(span) => {
-                        Some((*span, qs! { *span => ::core::default::Default::default() }))
-                    }
-                    DefaultRule::Method(helper) => Some((
-                        helper.span(),
-                        qs! { helper.span() => #requested::#helper(#marker) },
-                    )),
-                };
                 // A skipped field takes its default, which it always has. So
                 // does every field without `..rest`, which leaves nothing to
                 // extract from; a field without a default stays missing.
                 let rest = match &rest {
                     Some(rest) if !field.skip => rest,
-                    _ => return default.map(|(_, default)| (field, default)),
+                    _ => return default(field).map(|default| (field, default)),
                 };
                 let read = {
                     let mut member = field.source.clone();
@@ -444,10 +444,42 @@ impl ConstructInput {
         });
         // Written fields stay untouched in the literal: attributes, spans,
         // parentheses, expected types, and temporary lifetime extension are
-        // the ones of a native struct literal. Fields are evaluated in literal
-        // order, so a source written first is read before the written fields
-        // and a place written last after them.
-        let written = body.fields.iter().map(ToTokens::to_token_stream);
+        // the ones of a native struct literal. Only `_`, which no literal
+        // accepts, is replaced by the default that the field declares.
+        let written = body.fields.iter().map(|field| {
+            // Rust 2024 passes `_` through an `expr` fragment of a
+            // `macro_rules!`, in an invisible group.
+            let mut expr = &field.expr;
+            while let Expr::Group(group) = expr {
+                expr = &group.expr;
+            }
+            let Expr::Infer(placeholder) = expr else {
+                return field.to_token_stream();
+            };
+            FieldValue {
+                expr: Expr::Verbatim({
+                    let name = member_to_string(&field.member);
+                    match schema
+                        .iter()
+                        .find(|field| member_to_string(&field.target) == name)
+                    {
+                        Some(target) => default(target).unwrap_or_else(|| {
+                            let message = format!(
+                                "`{name}` declares no default for `_` to take; \
+                                add `#[refield(default)]` to the field, or write a value"
+                            );
+                            qs! { placeholder.span() => ::core::compile_error!(#message) }
+                        }),
+                        // `rustc` reports the unknown field.
+                        None => qs! { placeholder.span() => () },
+                    }
+                }),
+                ..field.clone()
+            }
+            .into_token_stream()
+        });
+        // Fields are evaluated in literal order, so a source written first is
+        // read before the written fields and a place written last after them.
         let fills = if body.front {
             fills.chain(written).collect::<Vec<_>>()
         } else {

@@ -33,6 +33,9 @@ fn main() {
         #[cfg(a, b)]
         a: 3,
     });
+    // `_` takes a declared default, which `a` does not have.
+    #[cfg(no_default)]
+    let _ = refield!(Target { raw.., a: _ });
     let target = refield!(Target { raw.., a: 3 });
     assert_eq!((target.a, target.b), (3, 2));
     println!("field_diagnostics ok");
