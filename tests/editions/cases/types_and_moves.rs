@@ -70,10 +70,10 @@ fn main() {
     assert_eq!(t.shown.to_string(), "label/spare");
     assert_eq!(place.spare, "spare");
 
-    // A boxed place moves out of the box; a reference source copies.
+    // Fields are moved out of a box one by one; a reference source copies.
     let boxed = Box::new(raw());
-    let t = refield!(Coerced { *boxed.., f: len, text: "t", slice: &[], shown: Box::new(0) });
-    assert_eq!(t.label, "label");
+    let t = refield!(Coerced { boxed.., f: len, text: "t", slice: &[], shown: Box::new(0) });
+    assert_eq!((t.label.as_str(), boxed.spare.as_str()), ("label", "spare"));
     #[derive(Refield)]
     struct Copied {
         n: u8,

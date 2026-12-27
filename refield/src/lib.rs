@@ -465,21 +465,57 @@
 //! - **First, `source..`**: the source is read first, the remaining fields are extracted from it,
 //!   and the explicit fields are evaluated afterwards, in written order.
 //!
-//! `refield!` distinguishes two kinds of source expressions:
+//! `refield!` distinguishes two kinds of sources, by what is written:
 //!
-//! - **Place expressions** are a bare identifier, a field access chain, a dereference, or a
-//!   parenthesized place: `raw`, `inner.raw`, `*boxed`, `(*boxed)`. They are not bound to a
-//!   temporary; each automatic field is read directly as `(place).field`, preserving partial-move
-//!   semantics. A custom `Deref` wrapper used this way is dereferenced once per field; see
-//!   [Custom `Deref` wrappers](#custom-deref-wrappers) for the single-evaluation form.
-//! - **Value expressions** are everything else: `make_raw()`, `Raw { .. }`, `Default::default()`,
-//!   and any cast such as `&wrapper as &Raw`. They are evaluated exactly once into a hygienic
-//!   local before every field, the remaining fields are moved out of it, and whatever is left of
-//!   it is dropped at the end of the `refield!` expression.
+//! - **A name**, or a field of one: `raw`, `self.raw`, `config::RAW`. Naming something runs nothing,
+//!   so each automatic field is read from it directly, exactly as if you had written `raw.a` and
+//!   `raw.b` yourself. Fields are moved out one by one, and those that are not read stay in `raw`.
+//! - **A value**, which is everything else: `make_raw()`, `Raw { .. }`, `&raw`, `*wrapper`,
+//!   `raws[i]`, or a cast. Each of these is an operation that may run code, so it runs exactly once,
+//!   before every field. The automatic fields are read from the result, and whatever is left of it
+//!   is dropped at the end of the `refield!` expression. As in a `let` statement, a temporary that
+//!   is only passed to a function is dropped once the value is evaluated: in
+//!   `parse(&make_text())..`, the text needs a variable if the value borrows from it.
+//!
+//! `*` and `[]` are operations because both can be overloaded: `*wrapper` calls `Deref::deref`, and
+//! `raws[i]` calls `Index::index`, unless the types are built in, which a macro cannot see. Neither
+//! is needed to move fields out: a box is read by its name, as `..boxed`, and nothing can be moved
+//! out of an element, so borrow it, as `&raws[i]`.
+//!
+//! | Source | Evaluated | With written fields |
+//! | --- | --- | --- |
+//! | `raw`, `self.raw`, `boxed`, `config::RAW` | read by each field | `{ a: 1, ..raw }` or `{ raw.., a: 1 }` |
+//! | `make_raw()`, `&*wrapper`, `&raws[i]` | once, first | `{ make_raw().., a: 1 }` |
 //!
 //! A value is evaluated before every field, so it is written first whenever fields are written.
 //! Without written fields there is nothing to evaluate before it, and `{ ..make_raw() }` reads it
 //! exactly like `{ make_raw().. }`.
+//!
+//! ```rust
+//! use refield::{Refield, refield};
+//! use std::collections::HashMap;
+//!
+//! struct Raw { a: i32, b: i32, name: String }
+//!
+//! #[derive(Refield, Debug, PartialEq)]
+//! struct Target { a: i32, b: i32 }
+//!
+//! // The element is looked up once.
+//! let raws = HashMap::from([("key", Raw { a: 1, b: 2, name: "raw".into() })]);
+//! assert_eq!(refield!(Target { ..&raws["key"] }), Target { a: 1, b: 2 });
+//! assert_eq!(refield!(Target { &raws["key"].., b: 3 }), Target { a: 1, b: 3 });
+//! ```
+//!
+//! Because a name stands for itself in every field, two things happen once per field, just as they
+//! do in the fields you would write by hand:
+//!
+//! - Reading a field through a smart pointer dereferences it: with a custom `Deref`, `wrapper.a` and
+//!   `wrapper.b` each call `Deref::deref`. See [Custom `Deref` wrappers](#custom-deref-wrappers).
+//! - A constant is a new value wherever it is named, which is only noticeable if it has a destructor
+//!   or interior mutability.
+//!
+//! Turn the name into a value where that matters: `..&*wrapper` dereferences once, and `..{ RAW }`
+//! creates the constant once.
 //!
 //! ```rust
 //! use core::cell::RefCell;
@@ -541,7 +577,7 @@
 //! let target = refield!(Target { a: 10, ..make_raw() });
 //! ```
 //!
-//! A place can be written in either position. Written last, it stays available to the explicit
+//! A name can be written in either position. Written last, it stays available to the explicit
 //! fields until they have all been evaluated; written first, the automatic fields are moved out
 //! of it before the explicit fields run, so those may only use the fields that are left:
 //!
@@ -557,8 +593,8 @@
 //! ```
 //!
 //! A value expression is evaluated even when every field is overridden; this keeps the order and
-//! the side effects of the written code unchanged. A place expression is also evaluated, but it is
-//! only *used*, never moved as a whole.
+//! the side effects of the written code unchanged. A name counts as used even if no field is read
+//! from it, but it is never moved as a whole.
 //!
 //! Explicit fields are emitted verbatim into the final struct literal, so they behave exactly as in
 //! a native struct literal in every source position: they are coercion sites with the field's
@@ -586,41 +622,38 @@
 //! `#[forbid(deprecated)]` scope. The expression of a `default` is code you wrote too, and an
 //! `#[allow(...)]` or any other lint level on the field or the struct applies to it.
 //!
-//! Because place expressions read fields directly, they support partial moves through references
-//! and boxes:
+//! Because fields are read from a name directly, they can be moved out of a struct or a box one by
+//! one, before, in, and after the construction:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
 //!
-//! struct Source { a: i32, b: i32 }
-//! struct Holder { raw: Source }
+//! struct Source { a: String, b: String, spare: String }
+//! struct Holder { raw: Box<Source> }
 //!
 //! #[derive(Refield, Debug, PartialEq)]
-//! struct Target { a: i32, b: i32 }
+//! struct Target { a: String, b: String }
 //!
-//! let holder = Holder { raw: Source { a: 1, b: 2 } };
-//! let target = refield!(Target { a: 10, ..holder.raw });
-//! assert_eq!(target, Target { a: 10, b: 2 });
-//!
-//! let boxed = Box::new(Source { a: 3, b: 4 });
-//! let target = refield!(Target { a: boxed.a + 10, ..*boxed });
-//! assert_eq!(target, Target { a: 13, b: 4 });
+//! let raw = Source { a: "a".into(), b: "b".into(), spare: "spare".into() };
+//! let holder = Holder { raw: Box::new(raw) };
+//! let a = holder.raw.a;
+//! let target = refield!(Target { a: a + "+", ..holder.raw });
+//! assert_eq!(target, Target { a: "a+".into(), b: "b".into() });
+//! assert_eq!(holder.raw.spare, "spare");
 //! ```
 //!
 //! ### Custom `Deref` wrappers
 //!
-//! Place expressions are projected **per field**: `..holder.raw` reads `holder.raw.a` and then
-//! `holder.raw.b`, and `..*boxed` reads `(*boxed).a` and `(*boxed).b`. That is exactly what
-//! permits partial moves and moving non-`Copy` fields out of a `Box`. For a wrapper whose
-//! `Deref` implementation is not a pure accessor, however, re-projecting means re-running
-//! `Deref::deref` for every field — and a `Deref` that alternates between targets would mix
-//! fields from different values.
+//! `..wrapper` reads `wrapper.a` and then `wrapper.b`, and each of them calls `Deref::deref`. That
+//! makes no difference for a `Deref` that only returns a reference, as in `Rc`, `Arc`, and
+//! `MutexGuard`, and none at all for `Box`, which the compiler dereferences itself. If it does
+//! more, dereference the wrapper yourself, with `..&*wrapper`, or `&*wrapper..` when fields are
+//! written: what you write runs once, and every automatic field comes from that one reference.
+//! Otherwise, a `Deref` that alternates between two values would mix their fields.
 //!
-//! Pin the final reference once with `..&wrapper as &Raw`, or `&wrapper as &Raw..` when fields
-//! are written: the cast is a value expression. It requests `&Raw`, so Rust's deref coercion walks
-//! `Outer -> Inner -> Raw` a single time before the fields are read, and every automatic field
-//! comes from that one `&Raw`. A factory call works the same way, because Rust extends the
-//! temporary's lifetime through the cast to the end of the expansion:
+//! `&*wrapper` goes through one wrapper. If there are several, `&wrapper as &Raw` goes through all
+//! of them, `Outer -> Inner -> Raw`, once. The same works for a temporary, which Rust keeps alive
+//! to the end of the expansion:
 //!
 //! ```rust
 //! use core::cell::Cell;
@@ -655,33 +688,30 @@
 //!     calls: Cell::new(0),
 //! };
 //!
-//! // Without `as &Raw` the fields are read through separate derefs: `(1, 20)`.
-//! let mixed = refield!(Target { ..*wrapper });
+//! // `wrapper.a` and `wrapper.b` are dereferenced separately.
+//! let mixed = refield!(Target { ..wrapper });
 //! assert_eq!(mixed, Target { a: 1, b: 20 });
 //!
-//! // With `as &Raw` the reference is pinned: `(1, 10)`.
-//! let wrapper = Alternating {
-//!     first: Raw { a: 1, b: 10 },
-//!     second: Raw { a: 2, b: 20 },
-//!     calls: Cell::new(0),
-//! };
-//! let pinned = refield!(Target { ..&wrapper as &Raw });
-//! assert_eq!(pinned, Target { a: 1, b: 10 });
+//! // The written `*` runs once.
+//! wrapper.calls.set(0);
+//! let target = refield!(Target { ..&*wrapper });
+//! assert_eq!(target, Target { a: 1, b: 10 });
 //!
-//! // A temporary from a factory stays alive for the whole expansion.
-//! let pinned = refield!(Target { ..&Alternating {
+//! // So does the coercion, which also works through several wrappers.
+//! wrapper.calls.set(0);
+//! let target = refield!(Target { ..&wrapper as &Raw });
+//! assert_eq!(target, Target { a: 1, b: 10 });
+//!
+//! // A temporary stays alive for the whole expansion.
+//! let target = refield!(Target { ..&Alternating {
 //!     first: Raw { a: 3, b: 30 },
 //!     second: Raw { a: 4, b: 40 },
 //!     calls: Cell::new(0),
 //! } as &Raw });
-//! assert_eq!(pinned, Target { a: 3, b: 30 });
+//! assert_eq!(target, Target { a: 3, b: 30 });
 //! ```
 //!
-//! The explicit cast is not implied by `..wrapper`, by `..*wrapper`, or by binding the factory
-//! result to a local of the wrapper type: all three still expand to per-field projections.
-//! `&*wrapper` strips only one layer and does not guarantee that the resulting reference already
-//! targets the field source. Use the plain place form when you need to *move* non-`Copy` fields
-//! out of the source; the shared-reference form can only copy or clone them.
+//! Fields can only be copied or borrowed through such a reference, not moved.
 //!
 //! `..source` must be the last element, and no comma may follow it. `source..` must be the first one,
 //! and a comma separates it from the fields.
@@ -689,9 +719,9 @@
 //! ### Nested `refield!` and cross-layer partial moves
 //!
 //! `refield!` is an ordinary expression, so it nests: an inner call may consume one field of the
-//! outer `raw` while the outer call keeps moving the remaining fields. Because the inner call is
-//! itself a place-based expansion, it can partial-move out of `raw.inner`, leaving the rest of
-//! `raw` available for the outer spread:
+//! outer `raw` while the outer call keeps moving the remaining fields. `raw.inner` is a field of a
+//! name, so the inner call only moves the fields that it reads and leaves the rest of `raw` to the
+//! outer spread:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -1452,15 +1482,15 @@ pub use refield_macros::Refield;
 ///   follow it, and the explicit fields are evaluated before it, so they may refer to `source`
 ///   before it is consumed. `source..` must be first and is read before the explicit fields.
 ///
-///   Either position accepts a place expression (`raw`, `inner.raw`, `*boxed`). A value expression
-///   (`make_raw()`) is evaluated once, before every field, so it must be written first whenever
-///   fields are written; `{ ..make_raw() }` alone is accepted. See the
+///   Either position accepts a name or a field of one (`raw`, `inner.raw`, `config::RAW`), which
+///   each automatic field is read from directly. Any other expression (`make_raw()`, `*wrapper`,
+///   `&raws[i]`) is evaluated once, before every field, so it must be written first whenever fields
+///   are written; `{ ..make_raw() }` alone is accepted. See the
 ///   [crate documentation](crate#evaluation-order-and-temporaries) for the evaluation and temporary
 ///   rules.
 ///
-///   A custom `Deref` wrapper is expanded per field as a place, which would run `Deref::deref`
-///   once per field. Write `&wrapper as &Raw..` (or `&make_wrapper() as &Raw..` for a temporary)
-///   to pin the final `&Raw` once and read every field through it.
+///   Reading a field through a custom `Deref` dereferences it for every field. Write `&*wrapper..`,
+///   or `&wrapper as &Raw..` through several wrappers, to do that once.
 ///
 /// # Requirements
 ///

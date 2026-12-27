@@ -21,7 +21,7 @@ use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     Attribute, Block, Data, DeriveInput, Error, Expr, Field, Index, Item, Member, Meta, MetaList,
-    Path, PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp, parse2,
+    Path, PathArguments, PathSegment, Result, Stmt, Type, TypePath, parse2,
 };
 use unicode_ident::is_xid_continue;
 
@@ -271,20 +271,17 @@ pub fn lints(attrs: &[Attribute]) -> impl Iterator<Item = TokenStream> + '_ {
     })
 }
 
-/// Whether each automatic field may read `expr` directly, so that fields can be
-/// moved out of it one by one.
-pub fn is_place(expr: &Expr) -> bool {
+/// Whether `expr` is a name, or a field of one.
+///
+/// It can be repeated, because that runs nothing that the user wrote. Any
+/// operation, such as a call, `*`, or an index, may run code, and which one does
+/// cannot be told from the syntax.
+pub fn is_name(expr: &Expr) -> bool {
     match expr {
-        Expr::Path(path) => {
-            path.qself.is_none()
-                && path.path.leading_colon.is_none()
-                && path.path.segments.len() == 1
-                && path.path.segments[0].arguments.is_none()
-        }
-        Expr::Field(field) => is_place(&field.base),
-        Expr::Unary(unary) if matches!(unary.op, UnOp::Deref(_)) => is_place(&unary.expr),
-        Expr::Paren(paren) => is_place(&paren.expr),
-        Expr::Group(group) => is_place(&group.expr),
+        Expr::Path(_) => true,
+        Expr::Field(field) => is_name(&field.base),
+        Expr::Paren(paren) => is_name(&paren.expr),
+        Expr::Group(group) => is_name(&group.expr),
         _ => false,
     }
 }

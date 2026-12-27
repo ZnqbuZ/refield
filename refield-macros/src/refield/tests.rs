@@ -469,7 +469,7 @@ fn type_aliases_are_expanded_without_the_carrier() {
 #[test]
 fn construct_emits_exactly_one_marker_binding() {
     let output = construct(construct_input(quote! { ..raw }))
-        .expect("a place source constructs")
+        .expect("a name constructs")
         .to_string();
     assert_eq!(
         output.matches("let __refield_marker =").count(),
@@ -505,16 +505,12 @@ fn a_callback_has_nothing_that_the_user_wrote() {
 }
 
 #[test]
-fn construct_touches_an_unused_place_once() {
+fn an_unread_name_is_only_mentioned_in_dead_code() {
     let output = construct(construct_input(quote! { value: 1, ..raw }))
         .expect("a construction may read nothing")
         .to_string();
-    assert_eq!(output.matches("let _ = (raw) ;").count(), 1, "`{output}`");
-    // The place is touched before the literal, which stays the tail.
-    assert!(
-        output.find("let _ = (raw) ;") < output.find("Sample {"),
-        "`{output}`"
-    );
+    assert_eq!(output.matches("raw").count(), 1, "`{output}`");
+    assert!(output.contains("if false { let _ = (raw) ;"), "`{output}`");
 }
 
 #[test]
@@ -578,7 +574,7 @@ fn construct_orders_the_literal_by_the_written_source_position() {
     let positions = expanded_position(quote! { raw.., other: 1 }, &["(raw) . value", "other : 1"]);
     assert!(positions[0] < positions[1], "{positions:?}");
 
-    // A place written last is read after them, like native update syntax.
+    // A name written last is read after them, like native update syntax.
     let positions = expanded_position(quote! { other: 1, ..raw }, &["(raw) . value", "other : 1"]);
     assert!(positions[0] > positions[1], "{positions:?}");
 
@@ -644,7 +640,10 @@ fn construct_accepts_every_source_position() {
         quote! { Raw { value: 1, other: 2 }.., other: 1 },
         quote! { other: 1, ..raw },
         quote! { other: 1, ..raw.inner },
-        quote! { other: 1, ..*boxed },
+        quote! { other: 1, ..config::RAW },
+        quote! { other: 1, ..<T as Defaults>::RAW },
+        quote! { *boxed.., other: 1 },
+        quote! { &raws[0].., other: 1 },
         // Without written fields, a value written last has nothing to be
         // evaluated after, so it is read exactly like `make_raw()..`.
         quote! { ..make_raw() },
@@ -656,10 +655,61 @@ fn construct_accepts_every_source_position() {
 }
 
 #[test]
+fn a_name_is_read_in_place_and_an_operation_runs_once() {
+    let expand = |body| {
+        let expanded = construct(construct_pair_input(body)).expect("the source is accepted");
+        compact(expanded)
+    };
+
+    for name in [
+        quote! { raw },
+        quote! { self.raw },
+        quote! { raw.inner.0 },
+        quote! { (raw).inner },
+        quote! { RAW },
+        quote! { ::config::RAW.inner },
+        quote! { <T as Defaults>::RAW },
+    ] {
+        for body in [
+            quote! { ..#name },
+            quote! { #name.., other: 1 },
+            quote! { other: 1, ..#name },
+        ] {
+            let output = expand(body);
+            let read = format!("({}).value", compact(&name));
+            assert!(output.contains(&read), "`{output}`");
+            assert!(!output.contains("__refield_source"), "`{output}`");
+        }
+    }
+
+    for value in [
+        quote! { make_raw() },
+        quote! { *boxed },
+        quote! { (*self.raw).inner },
+        quote! { raws[0] },
+        quote! { self.raws[self.current].inner },
+        quote! { &raw },
+        quote! { { RAW } },
+    ] {
+        for body in [quote! { ..#value }, quote! { #value.., other: 1 }] {
+            let output = expand(body);
+            let binding = format!("let__refield_source={};", compact(&value));
+            assert!(output.contains(&binding), "`{output}`");
+            assert!(output.contains("(__refield_source).value"), "`{output}`");
+            assert_eq!(output.matches(&compact(&value)).count(), 1, "`{output}`");
+        }
+    }
+}
+
+#[test]
 fn construct_rejects_a_value_source_after_written_fields() {
     for body in [
         quote! { other: 1, ..make_raw() },
         quote! { other: 1, ..Raw { value: 1, other: 2 } },
+        quote! { other: 1, ..*boxed },
+        quote! { other: 1, ..(*boxed).inner },
+        quote! { other: 1, ..raws[0] },
+        quote! { other: 1, ..&raw },
         quote! { #[cfg(any())] other: 1, ..make_raw() },
     ] {
         assert_error(

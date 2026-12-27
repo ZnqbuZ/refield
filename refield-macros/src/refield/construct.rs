@@ -10,7 +10,7 @@ use syn::{
     braced,
 };
 
-use super::common::{ToStringExt, is_place, parse, qs};
+use super::common::{ToStringExt, is_name, parse, qs};
 use super::schema::{DefaultValue, FieldIr, Schema};
 
 /// A `refield!(Requested as Schema { ... })` request.
@@ -125,7 +125,7 @@ impl Parse for ConstructBody {
         let front = front || entries.is_empty();
         // A value written last would have to be evaluated after the written
         // fields, yet bound before the automatic fields read it.
-        if let Some(source) = source.as_ref().filter(|source| !front && !is_place(source)) {
+        if let Some(source) = source.as_ref().filter(|source| !front && !is_name(source)) {
             return Err(Error::new_spanned(
                 source,
                 "a value source cannot follow written fields; write it first as `source..`, or bind it to a local and spread the local",
@@ -169,24 +169,9 @@ impl ConstructInput {
         let marker = format_ident!("__refield_marker", span = Span::mixed_site());
         let base = format_ident!("__refield_base", span = Span::mixed_site());
 
-        // The schema's fields that are not written, in the schema's declaration
-        // order.
-        let automatic = {
-            let written = body
-                .entries
-                .iter()
-                .map(|entry| entry.member.to_string())
-                .collect::<HashSet<_>>();
-            schema
-                .fields
-                .iter()
-                .filter(|field| !written.contains(&field.target.to_string()))
-                .collect::<Vec<_>>()
-        };
-
-        // What the construction does with its source: it touches a place, or
-        // binds a value, in front of the literal. Each automatic field reads the
-        // place or the local, in parentheses, up to `close`.
+        // What the construction does with its source: it mentions a name in dead
+        // code, or binds a value in front of the literal. Each automatic field
+        // reads the name or the local, in parentheses, up to `close`.
         let (touch, bind, source) = match &body.source {
             None => (None, None, None),
             Some(source) => {
@@ -209,17 +194,13 @@ impl ConstructInput {
                     group.set_span(open);
                     group
                 };
-                if is_place(source) {
+                if is_name(source) {
                     // Read in place, so that fields can be moved out of it one by
-                    // one. A place that no automatic field reads is still touched,
-                    // so it counts as used; `let _ = place;` never moves or reads
-                    // it. A place read only under `#[allow(deprecated)]` is touched
-                    // as well, so its own lints (a deprecated static, say) are
-                    // still reported.
-                    let place = parens(source.to_token_stream());
-                    let reads = automatic.iter().any(|field| !field.deprecated);
-                    let touch = (!reads).then(|| quote! { let _ = #place; });
-                    (touch, None, Some((place, close)))
+                    // one. The mention counts it as used even if no automatic field
+                    // reads it, and its own lints (a deprecated static, say) are
+                    // reported even if every read is under `#[allow(deprecated)]`.
+                    let name = parens(source.to_token_stream());
+                    (Some(quote! { let _ = #name; }), None, Some((name, close)))
                 } else {
                     // Bound even when no automatic field reads it, so it is
                     // evaluated exactly once, before every field, and whatever is
@@ -235,45 +216,55 @@ impl ConstructInput {
             }
         };
 
-        // The initializer of each automatic field. A field that has neither a
-        // source nor a default has none and stays missing.
-        let fills = automatic
-            .iter()
-            .map(|field| {
-                // Whether the target is deprecated is known from the schema:
-                // emitting `#[allow(deprecated)]` unconditionally would turn a
-                // call inside a `#[forbid(deprecated)]` scope into an E0453
-                // hard error.
-                let allow = field.deprecated.then(|| quote! { #[allow(deprecated)] });
-                let target = &field.target;
-                let fill = match &source {
-                    None => self.default(field, &marker)?,
-                    Some((source, close)) => {
-                        let read = {
-                            let r#ref = field.r#ref.then(|| qs! { source.span() => & });
-                            let mut member = target.clone();
-                            match &mut member {
-                                Member::Named(ident) => ident.set_span(*close),
-                                Member::Unnamed(index) => index.span = *close,
-                            }
-                            qs! { *close => #r#ref #source.#member }
-                        };
-                        // A source field of the wrong type is reported at the
-                        // source, which does not say which field it is about. As an
-                        // argument, the error also points at the function, so the
-                        // name of this one is placed at the target field's
-                        // definition. The parentheses keep the call itself at the
-                        // source, where a lifetime that is too short is reported.
-                        let identity = qs! { target.span() => ::core::convert::identity };
-                        qs! { *close => (#identity)(#read) }
-                    }
-                };
-                Some(qs! { target.span() =>
-                    #allow
-                    #target: #fill
+        // The initializer of each field that is not written, in the schema's
+        // declaration order. A field that has neither a source nor a default has
+        // none and stays missing.
+        let fills = {
+            let written = body
+                .entries
+                .iter()
+                .map(|entry| entry.member.to_string())
+                .collect::<HashSet<_>>();
+            schema
+                .fields
+                .iter()
+                .filter(|field| !written.contains(&field.target.to_string()))
+                .map(|field| {
+                    // Whether the target is deprecated is known from the schema:
+                    // emitting `#[allow(deprecated)]` unconditionally would turn a
+                    // call inside a `#[forbid(deprecated)]` scope into an E0453
+                    // hard error.
+                    let allow = field.deprecated.then(|| quote! { #[allow(deprecated)] });
+                    let target = &field.target;
+                    let fill = match &source {
+                        None => self.default(field, &marker)?,
+                        Some((source, close)) => {
+                            let read = {
+                                let r#ref = field.r#ref.then(|| qs! { source.span() => & });
+                                let mut member = target.clone();
+                                match &mut member {
+                                    Member::Named(ident) => ident.set_span(*close),
+                                    Member::Unnamed(index) => index.span = *close,
+                                }
+                                qs! { *close => #r#ref #source.#member }
+                            };
+                            // A source field of the wrong type is reported at the
+                            // source, which does not say which field it is about. As an
+                            // argument, the error also points at the function, so the
+                            // name of this one is placed at the target field's
+                            // definition. The parentheses keep the call itself at the
+                            // source, where a lifetime that is too short is reported.
+                            let identity = qs! { target.span() => ::core::convert::identity };
+                            qs! { *close => (#identity)(#read) }
+                        }
+                    };
+                    Some(qs! { target.span() =>
+                        #allow
+                        #target: #fill
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
+                .collect::<Vec<_>>()
+        };
 
         // Written fields stay untouched in the literal: attributes, spans,
         // parentheses, expected types, and temporary lifetime extension are
@@ -313,7 +304,7 @@ impl ConstructInput {
             .into_token_stream()
         });
         // Fields are evaluated in literal order, so a source written first is
-        // read before the written fields and a place written last after them.
+        // read before the written fields and a name written last after them.
         let fields = {
             let fills = fills.iter().flatten().cloned();
             if body.front {
@@ -351,11 +342,11 @@ impl ConstructInput {
                 let #marker = ::core::marker::PhantomData;
                 let #base;
                 if false {
+                    #touch
                     #base = #requested::#check(#marker);
                     loop {}
                 }
                 #bind
-                #touch
                 #[allow(clippy::needless_update)]
                 {
                     #constructor {

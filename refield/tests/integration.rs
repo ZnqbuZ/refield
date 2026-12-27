@@ -707,7 +707,7 @@ fn cfg_deprecated_raw_idents_and_hygiene_work() {
 }
 
 // ---------------------------------------------------------------------------
-// 8. Place expressions through deref, shorthand fields, fully-overridden rest
+// 8. Boxed sources, shorthand fields, fully-overridden rest
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -726,7 +726,7 @@ struct BoxSource {
 }
 
 #[test]
-fn place_rest_through_box_deref_supports_partial_move_and_spread() {
+fn boxed_rest_supports_partial_move_and_spread() {
     let boxed_raw = Box::new(BoxSource {
         a: 1,
         b: "boxed".into(),
@@ -734,17 +734,17 @@ fn place_rest_through_box_deref_supports_partial_move_and_spread() {
         unused: NonClone("dropped".into()),
     });
 
-    // `(*boxed_raw)` is a place expression: the remaining fields are moved out
-    // of the box directly (Box supports moving out through deref), while the
-    // explicitly overridden field is evaluated first.
+    // The remaining fields are moved out of the box one by one, as in
+    // `boxed_raw.b`, after the explicitly overridden field has been evaluated.
     let target = refield!(BoxTarget {
         a: boxed_raw.a + 10,
-        ..(*boxed_raw)
+        ..(boxed_raw)
     });
 
     assert_eq!(target.a, 11);
     assert_eq!(target.b, "boxed");
     assert_eq!(target.c, NonClone("boxed-c".into()));
+    assert_eq!(boxed_raw.unused, NonClone("dropped".into()));
 }
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -1948,13 +1948,23 @@ fn custom_deref_wrapper_reads_every_field_from_one_deref() {
     assert_eq!(outer.inner.first_raw.unused, "first");
     assert_eq!(outer.inner.second_raw.unused, "second");
 
-    // A place wrapper without the final cast is expanded per field, so the
-    // alternating `Deref` is observable there.
+    // Written dereferences run once as well.
     let outer = OuterWrapper {
         inner: make_inner_wrapper(),
         outer_calls: Cell::new(0),
     };
-    let mixed = refield!(DerefTarget { ..*outer });
+    let target = refield!(DerefTarget { ..&**outer });
+    assert_eq!(target, DerefTarget { a: 1, b: 10 });
+    assert_eq!(outer.outer_calls.get(), 1);
+    assert_eq!(outer.inner.inner_calls.get(), 1);
+
+    // By its name, the wrapper is dereferenced by each field that is read, as
+    // in `outer.a` and `outer.b`, so the alternating `Deref` is observable.
+    let outer = OuterWrapper {
+        inner: make_inner_wrapper(),
+        outer_calls: Cell::new(0),
+    };
+    let mixed = refield!(DerefTarget { ..outer });
     assert_eq!(mixed, DerefTarget { a: 1, b: 20 });
 }
 
@@ -4833,6 +4843,398 @@ mod unannotated_inference {
 // ---------------------------------------------------------------------------
 // 44. Evaluation, names, references, and defaults in detail
 // ---------------------------------------------------------------------------
+
+/// Naming the source runs nothing, so it is read in place, like the fields that
+/// would be written by hand. Every operation in it runs once.
+mod names_and_operations {
+    use super::{EventLog, Events, record};
+    use refield::{Refield, refield};
+    use std::cell::Cell;
+    use std::collections::HashMap;
+    use std::ops::{Deref, Index};
+    use std::rc::Rc;
+
+    // Not `Copy`, so nothing below can be reading a copy of a whole `Raw`.
+    struct Raw {
+        a: u8,
+        b: u8,
+        name: String,
+        rest: String,
+    }
+
+    const fn raw(a: u8, b: u8) -> Raw {
+        Raw {
+            a,
+            b,
+            name: String::new(),
+            rest: String::new(),
+        }
+    }
+
+    fn named(name: &str) -> Raw {
+        Raw {
+            name: name.into(),
+            rest: "rest".into(),
+            ..raw(1, 2)
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct Pair {
+        a: u8,
+        b: u8,
+    }
+
+    #[derive(Refield, Debug, PartialEq, Eq)]
+    struct Target {
+        a: u8,
+        b: u8,
+    }
+
+    #[derive(Refield)]
+    struct Named {
+        a: u8,
+        name: String,
+    }
+
+    mod config {
+        pub static RAW: super::Raw = super::raw(1, 2);
+        pub static RAWS: [super::Raw; 2] = [super::raw(1, 2), super::raw(3, 4)];
+    }
+
+    trait Defaults {
+        const RAW: Raw;
+    }
+
+    impl Defaults for Target {
+        const RAW: Raw = raw(3, 4);
+    }
+
+    impl Target {
+        const RAW: Raw = raw(5, 6);
+    }
+
+    fn from_defaults<T: Defaults>() -> Target {
+        refield!(Target {
+            a: 0,
+            ..<T as Defaults>::RAW
+        })
+    }
+
+    #[test]
+    fn a_path_is_a_name_in_every_position() {
+        use config::RAW;
+        // Neither static has to be borrowed.
+        assert_eq!(refield!(Target { ..RAW }), Target { a: 1, b: 2 });
+        assert_eq!(refield!(Target { ..config::RAW }), Target { a: 1, b: 2 });
+        let target = refield!(Target { config::RAW.., b: 0 });
+        assert_eq!(target, Target { a: 1, b: 0 });
+        let target = refield!(Target {
+            a: 0,
+            ..config::RAW
+        });
+        assert_eq!(target, Target { a: 0, b: 2 });
+        let target = refield!(Target {
+            #[cfg(all())]
+            a: 0,
+            ..config::RAW
+        });
+        assert_eq!(target, Target { a: 0, b: 2 });
+
+        let target = refield!(Target {
+            a: 0,
+            ..Target::RAW
+        });
+        assert_eq!(target, Target { a: 0, b: 6 });
+        assert_eq!(from_defaults::<Target>(), Target { a: 0, b: 4 });
+        // A constant can be moved out of.
+        assert_eq!(refield!(Named { ..Target::RAW }).name, "");
+        assert_eq!(
+            refield!(Named {
+                a: 0,
+                ..Target::RAW
+            })
+            .name,
+            ""
+        );
+    }
+
+    #[test]
+    fn fields_are_moved_out_of_a_box_by_its_name() {
+        let boxed = Box::new(named("first"));
+        let target = refield!(Named { ..boxed });
+        assert_eq!(
+            (target.a, &*target.name, &*boxed.rest),
+            (1, "first", "rest")
+        );
+        let boxed = Box::new(named("front"));
+        let target = refield!(Named { boxed.., a: 0 });
+        assert_eq!(
+            (target.a, &*target.name, &*boxed.rest),
+            (0, "front", "rest")
+        );
+        // A field that was moved before does not matter if it is not read.
+        let boxed = Box::new(Box::new(named("back")));
+        let rest = boxed.rest;
+        let target = refield!(Named { a: 0, ..boxed });
+        assert_eq!((target.a, &*target.name, &*rest), (0, "back", "rest"));
+
+        struct Holder {
+            boxed: Box<Raw>,
+            other: u8,
+        }
+        let holder = Holder {
+            boxed: Box::new(named("held")),
+            other: 3,
+        };
+        let target = refield!(Named {
+            a: holder.other,
+            ..holder.boxed
+        });
+        assert_eq!((target.a, &*target.name), (3, "held"));
+        assert_eq!(holder.boxed.rest, "rest");
+    }
+
+    #[test]
+    fn a_dereferenced_box_is_moved_as_a_whole() {
+        let target = refield!(Named {
+            ..*Box::new(named("value"))
+        });
+        assert_eq!((target.a, &*target.name), (1, "value"));
+        let boxed = Box::new(named("front"));
+        let target = refield!(Named { *boxed.., a: 0 });
+        assert_eq!((target.a, &*target.name), (0, "front"));
+    }
+
+    /// Counts how often it is looked up or dereferenced.
+    struct Counted<T>(T, Cell<usize>);
+
+    impl<T> Counted<T> {
+        fn new(value: T) -> Self {
+            Self(value, Cell::new(0))
+        }
+
+        fn count(&self) {
+            self.1.set(self.1.get() + 1);
+        }
+    }
+
+    impl<T> Index<usize> for Counted<T> {
+        type Output = T;
+
+        fn index(&self, _: usize) -> &T {
+            self.count();
+            &self.0
+        }
+    }
+
+    impl<T> Deref for Counted<T> {
+        type Target = T;
+
+        fn deref(&self) -> &T {
+            self.count();
+            &self.0
+        }
+    }
+
+    #[derive(Refield)]
+    struct Three {
+        a: u8,
+        b: u8,
+        c: u8,
+    }
+
+    #[test]
+    fn an_operation_runs_once_however_many_fields_are_read() {
+        let copied = Counted::new(Pair { a: 1, b: 2 });
+        let borrowed = Counted::new(raw(1, 2));
+        macro_rules! once {
+            ($counted:ident => $source:expr) => {
+                assert_eq!(refield!(Target { ..$source }), Target { a: 1, b: 2 });
+                assert_eq!($counted.1.take(), 1);
+                let three = refield!(Three { $source.., c: 3 });
+                assert_eq!((three.a, three.b, three.c), (1, 2, 3));
+                assert_eq!($counted.1.take(), 1);
+                // It runs even if nothing is read from it, before any field.
+                let target = refield!(Target { $source.., a: $counted.1.get() as u8, b: 4 });
+                assert_eq!(target, Target { a: 1, b: 4 });
+                assert_eq!($counted.1.take(), 1);
+            };
+        }
+        once!(copied => copied[0]);
+        once!(copied => &copied[0]);
+        once!(copied => *copied);
+        once!(borrowed => &borrowed[0]);
+        once!(borrowed => &*borrowed);
+        once!(borrowed => &borrowed as &Raw);
+        once!(borrowed => { let raw: &Raw = &borrowed; raw });
+    }
+
+    #[test]
+    fn a_name_is_dereferenced_by_every_field_that_is_read() {
+        let raw = Counted::new(raw(1, 2));
+        assert_eq!(refield!(Target { ..raw }), Target { a: 1, b: 2 });
+        assert_eq!(raw.1.take(), 2);
+        assert_eq!(refield!(Target { a: 3, ..raw }), Target { a: 3, b: 2 });
+        assert_eq!(raw.1.take(), 1);
+        assert_eq!(
+            refield!(Target { a: 3, b: 4, ..raw }),
+            Target { a: 3, b: 4 }
+        );
+        assert_eq!(raw.1.take(), 0);
+
+        let shared = Rc::new(self::raw(1, 2));
+        assert_eq!(refield!(Target { a: 3, ..shared }), Target { a: 3, b: 2 });
+    }
+
+    thread_local!(static DROPS: Events = const { Events::new(Vec::new()) });
+
+    struct Dropped {
+        a: u8,
+        b: u8,
+        log: &'static EventLog,
+    }
+
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            record(self.log, "drop");
+        }
+    }
+
+    const DROPPED: Dropped = Dropped {
+        a: 1,
+        b: 2,
+        log: &DROPS,
+    };
+
+    #[test]
+    fn a_constant_is_a_new_value_wherever_it_is_named() {
+        DROPS.take();
+        let pair = Target { a: 1, b: 2 };
+        assert_eq!(refield!(Target { ..DROPPED }), pair);
+        assert_eq!(DROPS.take(), ["drop"; 2]);
+        assert_eq!(refield!(Target { ..self::DROPPED }), pair);
+        assert_eq!(DROPS.take(), ["drop"; 2]);
+        // In a block, it is a value.
+        assert_eq!(refield!(Target { ..{ DROPPED } }), pair);
+        assert_eq!(DROPS.take(), ["drop"]);
+        let target = refield!(Target { { DROPPED }.., b: 0 });
+        assert_eq!(target, Target { a: 1, b: 0 });
+        assert_eq!(DROPS.take(), ["drop"]);
+    }
+
+    #[test]
+    fn an_element_is_read_before_the_written_fields() {
+        let mut raws = vec![raw(1, 2), raw(3, 4)];
+        assert_eq!(refield!(Target { ..&raws[1] }), Target { a: 3, b: 4 });
+        let target = refield!(Target { &raws[1].., b: raws.pop().unwrap().b + 1 });
+        assert_eq!(target, Target { a: 3, b: 5 });
+        // Copied before the written field changes it.
+        let mut pairs = [Pair { a: 1, b: 2 }];
+        let target = refield!(Target { pairs[0].., b: { pairs[0].a = 9; pairs[0].a } });
+        assert_eq!(target, Target { a: 1, b: 9 });
+        assert_eq!(refield!(Target { ..pairs[0] }), Target { a: 9, b: 2 });
+
+        let by_name = HashMap::from([(String::from("key"), raw(7, 8))]);
+        let target = refield!(Target { &by_name["key"].., a: 0 });
+        assert_eq!(target, Target { a: 0, b: 8 });
+        // An element can also be a pointer to the source.
+        let boxed = [Box::new(raw(1, 2))];
+        let borrowed = [&*boxed[0]];
+        assert_eq!(refield!(Target { ..borrowed[0] }), Target { a: 1, b: 2 });
+        assert_eq!(refield!(Target { ..&boxed[0] }), Target { a: 1, b: 2 });
+    }
+
+    /// The elements may be at an odd address, so no reference can point to one.
+    #[repr(C, packed)]
+    struct Packet {
+        tag: u8,
+        wide: WidePair,
+        pairs: [WidePair; 2],
+    }
+
+    #[derive(Clone, Copy)]
+    struct WidePair {
+        a: u32,
+        b: u32,
+    }
+
+    #[derive(Refield, Debug, PartialEq, Eq)]
+    struct Wide {
+        a: u32,
+        b: u32,
+    }
+
+    #[test]
+    fn a_packed_struct_is_read_without_a_reference() {
+        let packet = Packet {
+            tag: 1,
+            wide: WidePair { a: 5, b: 6 },
+            pairs: [WidePair { a: 1, b: 2 }, WidePair { a: 3, b: 4 }],
+        };
+        let last = usize::from(packet.tag);
+        let wide = |a, b| Wide { a, b };
+        assert_eq!(refield!(Wide { ..packet.wide }), wide(5, 6));
+        let target = refield!(Wide {
+            a: 0,
+            ..packet.wide
+        });
+        assert_eq!(target, wide(0, 6));
+        assert_eq!(refield!(Wide { ..packet.pairs[0] }), wide(1, 2));
+        assert_eq!(refield!(Wide { packet.pairs[last].., b: 0 }), wide(3, 0));
+    }
+
+    #[test]
+    fn every_kind_of_source_can_be_read_in_const_and_from_a_mutable_static() {
+        const NAME: Target = refield!(Target {
+            a: 0,
+            ..config::RAW
+        });
+        const fn element(index: usize) -> Target {
+            refield!(Target { &config::RAWS[index].., b: 0 })
+        }
+        const ELEMENT: Target = element(1);
+        assert_eq!(
+            (NAME, ELEMENT),
+            (Target { a: 0, b: 2 }, Target { a: 3, b: 0 })
+        );
+
+        static mut SHARED: [Pair; 2] = [Pair { a: 1, b: 2 }, Pair { a: 3, b: 4 }];
+        static mut ALONE: Pair = Pair { a: 1, b: 2 };
+        let index = 1;
+        // SAFETY: nothing else in the program names these statics.
+        let (element, name) = unsafe {
+            (
+                refield!(Target { SHARED[index].., b: 0 }),
+                refield!(Target { a: 0, ..ALONE }),
+            )
+        };
+        assert_eq!((element, name), (ELEMENT, NAME));
+    }
+
+    #[test]
+    fn a_missing_element_panics_before_the_written_fields() {
+        thread_local!(static WRITTEN: Events = const { Events::new(Vec::new()) });
+        let pairs: [Pair; 0] = [];
+        let index = pairs.len();
+        let result = std::panic::catch_unwind(
+            || refield!(Target { pairs[index].., a: { record(&WRITTEN, "written"); 0 } }),
+        );
+        assert!(result.is_err());
+        assert_eq!(WRITTEN.take(), [""; 0]);
+    }
+
+    #[test]
+    fn cfg_does_not_change_how_a_name_is_read() {
+        let boxed = Box::new(named("cfg"));
+        let target = refield!(Named {
+            #[cfg(any())]
+            a: 9,
+            ..boxed
+        });
+        assert_eq!((target.a, &*target.name, &*boxed.rest), (1, "cfg", "rest"));
+    }
+}
 
 /// Dropping a future in the middle of a construction cleans up what a native
 /// literal would.

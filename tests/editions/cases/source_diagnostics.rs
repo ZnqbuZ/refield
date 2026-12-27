@@ -39,7 +39,7 @@ struct Legacy {
 
 // The deprecated target field is filled under `#[allow(deprecated)]`; the
 // deprecated static the user wrote is still reported.
-#[cfg(deprecated_place)]
+#[cfg(deprecated_name)]
 #[deny(deprecated)]
 fn legacy() -> Legacy {
     refield!(Legacy { ..OLD })
@@ -103,6 +103,12 @@ struct Eternal {
 #[cfg(lifetime)]
 fn outlive<'a>(raw: Borrowed<'a>) -> Eternal {
     refield!(Eternal { ..raw })
+}
+
+// An element that cannot be copied has to be borrowed.
+#[cfg(element)]
+fn first(raws: &[Raw]) -> Target {
+    refield!(Target { ..raws[0] })
 }
 
 #[derive(Refield)]
