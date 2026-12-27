@@ -55,6 +55,15 @@ impl ToTokens for SchemaMacro {
                 #[macro_export]
             }
         });
+        // These determine all of the arms, and the name of `check` already covers
+        // every token of the struct with its position.
+        let name = {
+            let id = UniqueId::new(ident, &quote! { #ident #check });
+            format_ident!(
+                "__refield__{id}",
+                span = Span::mixed_site().located_at(span)
+            )
+        };
         let arms = {
             // Every constructing arm hands `construct!` the same schema. They only
             // differ in the requested type and the path of the literal.
@@ -91,13 +100,6 @@ impl ToTokens for SchemaMacro {
                     #direct
                 };
             }
-        };
-        let name = {
-            let id = UniqueId::new(ident, &arms);
-            format_ident!(
-                "__refield__{id}",
-                span = Span::mixed_site().located_at(span)
-            )
         };
 
         tokens.extend(qs! { span =>
