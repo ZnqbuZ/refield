@@ -133,6 +133,7 @@ impl FieldIr {
                         };
                     helpers.push(
                         Helper {
+                            attrs: &field.attrs,
                             vis: &field.vis,
                             ident: &ident,
                             output: &field.ty,

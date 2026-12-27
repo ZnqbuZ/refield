@@ -523,7 +523,8 @@
 //! parenthesized value, and `#[expect(deprecated)]` on a field covers its name and its
 //! expression. The macro itself only allows `deprecated` for an automatic field whose target field
 //! is marked `#[deprecated]`, so a struct without deprecated fields can be built inside a
-//! `#[forbid(deprecated)]` scope.
+//! `#[forbid(deprecated)]` scope. The expression of a `default` is code you wrote too, and an
+//! `#[allow(...)]` or any other lint level on the field or the struct applies to it.
 //!
 //! Because place expressions read fields directly, they support partial moves through references
 //! and boxes:

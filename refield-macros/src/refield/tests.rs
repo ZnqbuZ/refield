@@ -844,6 +844,45 @@ fn generated_helpers_allow_private_interface_lints() {
     }
 }
 
+#[test]
+fn lint_levels_reach_what_is_generated_from_the_item() {
+    let file = derive_file(quote! {
+        #[deny(at_the_struct)]
+        #[must_use]
+        struct Sample {
+            #[refield(default = 1)]
+            #[warn(warned)]
+            #[expect(expected, reason = "why")]
+            #[forbid(forbidden)]
+            #[doc = "documented"]
+            value: u8,
+            #[refield(default = 1)]
+            other: u8,
+        }
+    });
+    let item_impl = derived_impl(&file);
+    let levels = |attrs: &[syn::Attribute]| {
+        let levels = attrs.iter().map(|attr| attr.meta.to_token_stream());
+        let levels = levels.map(|meta| meta.to_string().replace(' ', ""));
+        levels.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        levels(&item_impl.attrs),
+        ["automatically_derived", "deny(at_the_struct)"]
+    );
+    let value = levels(&helper_method(item_impl, "__refield_default_value").attrs);
+    let shared = levels(&helper_method(item_impl, "__refield_default_other").attrs);
+    let own = value.into_iter().filter(|level| !shared.contains(level));
+    assert_eq!(
+        own.collect::<Vec<_>>(),
+        [
+            "warn(warned)",
+            r#"allow(expected,reason="why")"#,
+            "deny(forbidden)",
+        ]
+    );
+}
+
 // -----------------------------------------------------------------------
 // Unique identifiers across definitions
 // -----------------------------------------------------------------------

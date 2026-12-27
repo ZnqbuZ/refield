@@ -5,13 +5,13 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::token::Brace;
 use syn::{
-    Error, Expr, FieldValue, Member, Path, RangeLimits, Result, Token, Type, TypePath, Visibility,
-    WherePredicate, braced,
+    Attribute, Error, Expr, FieldValue, Member, Path, RangeLimits, Result, Token, Type, TypePath,
+    Visibility, WherePredicate, braced,
 };
 
 use super::args::Crate;
 use super::field::{DefaultRule, FieldIr};
-use super::utils::{UniqueId, is_place, member_to_string, parse, qs};
+use super::utils::{UniqueId, is_place, lints, member_to_string, parse, qs};
 
 /// Emit the companion macro shared by `#[derive(Refield)]` structs and
 /// `#[refieldable] type` aliases.
@@ -136,6 +136,7 @@ impl ToTokens for SchemaMacro {
 
 /// The helper method generated on the target struct for a `default` expression.
 pub(super) struct Helper<'f> {
+    pub(super) attrs: &'f [Attribute],
     pub(super) vis: &'f Visibility,
     pub(super) ident: &'f Ident,
     pub(super) output: &'f Type,
@@ -147,6 +148,7 @@ pub(super) struct Helper<'f> {
 impl ToTokens for Helper<'_> {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let Self {
+            attrs,
             vis,
             ident,
             output,
@@ -154,6 +156,7 @@ impl ToTokens for Helper<'_> {
             bounds,
             konst,
         } = self;
+        let lints = lints(attrs);
         let konst = konst.then(|| quote! { const });
         // The body is the user's expression, so only the lints of the
         // generated signature are allowed. Lints on the generated
@@ -162,6 +165,7 @@ impl ToTokens for Helper<'_> {
         tokens.extend(quote! {
             #[doc(hidden)]
             #[inline(always)]
+            #(#lints)*
             #[allow(private_interfaces, private_bounds)]
             #vis #konst fn #ident(_: ::core::marker::PhantomData<Self>) -> #output
             where

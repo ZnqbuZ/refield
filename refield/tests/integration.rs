@@ -2330,6 +2330,76 @@ mod private_interfaces {
     }
 }
 
+/// What the struct or a field says about lints goes for its defaults as well.
+#[deny(clippy::type_complexity, deprecated)]
+mod lint_levels {
+    use refield::{Refield, refield};
+    use std::collections::HashMap;
+
+    #[deprecated]
+    fn double(value: u8) -> u8 {
+        value * 2
+    }
+
+    #[deprecated]
+    struct Old(u8);
+
+    #[allow(deprecated)]
+    impl Old {
+        fn new(value: u8) -> Self {
+            Self(value)
+        }
+    }
+
+    #[derive(Refield)]
+    #[allow(deprecated)]
+    struct AtTheStruct {
+        #[refield(default = double(1))]
+        a: u8,
+        #[refield(default = double(4))]
+        b: u8,
+    }
+
+    #[derive(Refield)]
+    struct AtTheField {
+        #[refield(default = double(1))]
+        #[allow(deprecated)]
+        a: u8,
+        // The helper's signature names the type as well.
+        #[refield(default = Old::new(2))]
+        #[allow(deprecated)]
+        b: Old,
+    }
+
+    #[test]
+    fn a_lint_can_be_allowed_at_the_struct_or_the_field() {
+        let target = refield!(AtTheStruct {});
+        assert_eq!((target.a, target.b), (2, 8));
+        let target = refield!(AtTheField {});
+        #[allow(deprecated)]
+        let b = target.b.0;
+        assert_eq!((target.a, b), (2, 2));
+    }
+
+    // The type is only too complex once, though the helper repeats it.
+    #[derive(Refield)]
+    struct Complex {
+        #[refield(default = HashMap::new())]
+        #[allow(clippy::type_complexity)]
+        table: HashMap<String, Vec<Box<dyn Fn(&str, &[u8]) -> Result<Vec<u8>, String>>>>,
+        #[refield(default = HashMap::new())]
+        #[expect(clippy::type_complexity)]
+        expected: HashMap<String, Vec<Box<dyn Fn(&str, &[u8]) -> Result<Vec<u8>, String>>>>,
+    }
+
+    #[test]
+    fn a_complex_field_type_is_allowed_at_the_field() {
+        let empty = refield!(Complex {});
+        let empty = refield!(Complex { ..empty });
+        assert!(empty.table.is_empty() && empty.expected.is_empty());
+    }
+}
+
 #[test]
 fn public_struct_with_private_field_types_stays_lint_clean() {
     assert_eq!(private_interfaces::value(&private_interfaces::build(1)), 1);

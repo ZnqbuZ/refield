@@ -7,8 +7,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 use syn::ext::IdentExt;
 use syn::{
-    Attribute, Data, DeriveInput, Error, Expr, Fields, ImplItem, Item, Member, Meta, Path,
-    PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp,
+    Attribute, Data, DeriveInput, Error, Expr, Fields, ImplItem, Item, Member, Meta, MetaList,
+    Path, PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp,
 };
 use unicode_ident::is_xid_continue;
 
@@ -226,6 +226,25 @@ pub(super) fn turbofish(mut ty: TypePath) -> TypePath {
         }
     }
     ty
+}
+
+/// The lint levels among `attrs`, for what is generated from the item: like the
+/// built-in derives, a helper keeps what the user says about its field.
+///
+/// The item itself fulfills an `expect`, so that only allows the lint here, and
+/// under `forbid` the generated code could not allow the lints that it has to.
+pub(super) fn lints(attrs: &[Attribute]) -> impl Iterator<Item = TokenStream> {
+    attrs.iter().filter_map(|attr| {
+        let Meta::List(MetaList { path, tokens, .. }) = &attr.meta else {
+            return None;
+        };
+        match &*path.get_ident()?.to_string() {
+            "allow" | "warn" | "deny" => Some(quote! { #attr }),
+            "expect" => Some(quote! { #[allow(#tokens)] }),
+            "forbid" => Some(quote! { #[deny(#tokens)] }),
+            _ => None,
+        }
+    })
 }
 
 /// Turn an expression into the body block of a generated method.

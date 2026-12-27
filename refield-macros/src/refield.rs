@@ -18,8 +18,8 @@ use args::{AliasArgs, Crate, ImplArgs, StructArgs, TypeArg};
 use codegen::{CallInput, ConstructInput, PreparedConstruct, SchemaMacro};
 use field::FieldIr;
 use utils::{
-    UniqueId, associated, bare, carried, combine, concrete, escape, is_refield, is_self, metadata,
-    nominal, retain, span, turbofish,
+    UniqueId, associated, bare, carried, combine, concrete, escape, is_refield, is_self, lints,
+    metadata, nominal, retain, span, turbofish,
 };
 
 pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
@@ -170,9 +170,11 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
             ident.set_span(Span::call_site().located_at(ident.span()));
             ident
         };
+        let lints = lints(&input.attrs);
         let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
         quote! {
             #[automatically_derived]
+            #(#lints)*
             impl #impl_generics #ident #type_generics #where_clause {
                 #[doc(hidden)]
                 #[inline(always)]
