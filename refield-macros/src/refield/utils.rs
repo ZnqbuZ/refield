@@ -1,4 +1,4 @@
-use proc_macro2::{Delimiter, Group, Ident, Spacing, Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Ident, Spacing, Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -8,10 +8,12 @@ use std::sync::Mutex;
 use syn::ext::IdentExt;
 use syn::parse::Parse;
 use syn::{
-    Attribute, Data, DeriveInput, Error, Expr, Fields, ImplItem, Item, Member, Meta, MetaList,
-    Path, PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp, parse2,
+    Attribute, Data, DeriveInput, Error, Expr, ImplItem, Item, Member, Meta, MetaList, Path,
+    PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp, parse2,
 };
 use unicode_ident::is_xid_continue;
+
+use super::args::Crate;
 
 macro_rules! parse {
     ($input:ident => { $($rest:tt)* }) => {{
@@ -292,31 +294,6 @@ pub(super) fn block(expr: &Expr) -> TokenStream {
     }
 }
 
-/// Replace every `$` in `tokens` by the callback's `$` metavariable.
-///
-/// The whole final expression is rewritten, including `..rest` and every
-/// field initializer, so user-written `macro_rules!` definitions and
-/// invocations keep their dollars once the callback expands. Groups keep
-/// their delimiter and span; every other token is cloned unchanged.
-pub(super) fn escape(tokens: TokenStream, dollar: &Ident) -> TokenStream {
-    tokens
-        .into_iter()
-        .map(|tree| match tree {
-            TokenTree::Punct(punct) if punct.as_char() == '$' => {
-                [TokenTree::Punct(punct), TokenTree::Ident(dollar.clone())]
-                    .into_iter()
-                    .collect()
-            }
-            TokenTree::Group(group) => {
-                let mut escaped = Group::new(group.delimiter(), escape(group.stream(), dollar));
-                escaped.set_span(group.span());
-                TokenStream::from(TokenTree::Group(escaped))
-            }
-            tree => TokenStream::from(tree),
-        })
-        .collect()
-}
-
 /// Keep only the attributes `keep` accepts, on the item, its fields, and its
 /// nested items.
 pub(super) fn retain(item: &mut Item, mut keep: impl FnMut(&Attribute) -> bool) {
@@ -371,39 +348,32 @@ pub(super) fn retain(item: &mut Item, mut keep: impl FnMut(&Attribute) -> bool) 
     attrs.retain(keep);
 }
 
-/// The statements in a carrier struct's array-length block; none if the
-/// input is not shaped like a carrier.
-pub(super) fn carried(input: &DeriveInput) -> &[Stmt] {
-    if let Data::Struct(data) = &input.data
-        && let Fields::Unnamed(fields) = &data.fields
-        && let Some(field) = fields.unnamed.first()
-        && let Type::Array(array) = &field.ty
-        && let Expr::Block(block) = &array.len
-    {
-        &block.block.stmts
-    } else {
-        &[]
+/// A carrier: the input of a derive, inside which `rustc` applies the attributes
+/// that the user wrote before `Prepare` sees it.
+///
+/// The statement `carried` is never type checked: `discard` removes the carrier.
+/// `Prepare` receives its `name` as well.
+pub(super) fn carry(krate: &Crate, name: &Ident, carried: &TokenStream) -> TokenStream {
+    quote! {
+        #[derive(#krate::__private::Prepare)]
+        #[refield(crate = #krate)]
+        #[#krate::__private::discard]
+        struct #name([(); { #carried 0 }]);
     }
 }
 
-/// The tokens inside the `__construct(...)` group of a construction carrier,
-/// if any.
-pub(super) fn metadata(input: &DeriveInput) -> Option<TokenStream> {
-    input.attrs.iter().find_map(|attr| {
-        if is_refield(attr)
-            && let Meta::List(list) = &attr.meta
-            && let mut tokens = list.tokens.clone().into_iter()
-            && let Some(TokenTree::Ident(ident)) = tokens.next()
-            && ident == "__construct"
-            && let Some(TokenTree::Group(group)) = tokens.next()
-            && group.delimiter() == Delimiter::Parenthesis
-            && tokens.next().is_none()
-        {
-            Some(group.stream())
-        } else {
-            None
-        }
-    })
+/// The name and the statement that [`carry`] put into a carrier.
+pub(super) fn carried(input: DeriveInput) -> Option<(Ident, Stmt)> {
+    let Data::Struct(data) = input.data else {
+        return None;
+    };
+    let Type::Array(array) = data.fields.into_iter().next()?.ty else {
+        return None;
+    };
+    let Expr::Block(block) = array.len else {
+        return None;
+    };
+    Some((input.ident, block.block.stmts.into_iter().next()?))
 }
 
 // region id

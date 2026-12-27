@@ -1,7 +1,7 @@
 //! Lint scopes. Each `--cfg` below must fail to compile with the source's own
 //! diagnostic; without any `--cfg` the file compiles cleanly under `deny`.
 #![allow(dead_code)]
-#![deny(deprecated, unused_variables, unfulfilled_lint_expectations)]
+#![deny(deprecated, unused_must_use, unused_parens, unused_variables, unfulfilled_lint_expectations)]
 use refield::{Refield, refield};
 
 struct Raw {
@@ -21,6 +21,11 @@ fn old_value() -> u32 {
 
 fn raw() -> Raw {
     Raw { a: 1, b: 2 }
+}
+
+#[must_use]
+fn must_use() -> u32 {
+    4
 }
 
 #[derive(Refield)]
@@ -59,6 +64,9 @@ fn main() {
     let _ = (t.a, t.b);
     let _ = clean_under_forbid();
 
+    // An attribute hides no lint in the value next to it.
+    #[cfg(attributed)]
+    let _ = refield!(Plain { raw().., #[cfg(all())] a: { let unused = 1; (2) }, b: { must_use(); 5 } });
     // The written field's `allow` must not cover the source.
     #[cfg(field_allow)]
     let _ = refield!(Plain { { let unused = 1; raw() }.., #[allow(unused_variables)] b: { let x = 1; 5 } });

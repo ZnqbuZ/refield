@@ -8,6 +8,7 @@ cd "$(dirname "$0")"
 cases=(
   source_borrows
   attributed_fields
+  user_blocks
   temporaries
   evaluation_order
   types_and_moves
@@ -23,6 +24,7 @@ cases=(
 # every ` && `-separated part of `expected` (spans as `file:line:column`), and
 # none of the parts written as `!part`.
 negatives=(
+  "attributed lints help: if this is intentional, prefix it with an underscore && unnecessary parentheses && unused return value of \`must_use\` && lints.rs:69:86 && !originates in the macro"
   "field_allow lints unused variable: \`unused\`"
   "field_expect lints this lint expectation is unfulfilled"
   "source_field lints use of deprecated field \`OldSourceField::a\`"

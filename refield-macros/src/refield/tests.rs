@@ -108,7 +108,7 @@ fn expand_refieldable(args: TokenStream, input: TokenStream) -> Result<TokenStre
     if let Ok(file) = parse2::<syn::File>(expanded.clone())
         && let Some(Item::Struct(s)) = file.items.first()
     {
-        if s.ident == "__RefieldCarrier" {
+        if s.ident == "__Carrier" {
             return prepare(&expanded);
         }
         if file.items.len() == 1 {
@@ -454,7 +454,7 @@ fn type_aliases_are_expanded_without_the_carrier() {
     .expect("the alias expands directly")
     .to_string();
     assert!(
-        !output.contains("__RefieldCarrier"),
+        !output.contains("__Carrier"),
         "an alias has no associated items to cfg-strip: `{output}`"
     );
     assert!(output.contains("@ __refield_alias"), "`{output}`");
@@ -466,7 +466,7 @@ fn type_aliases_are_expanded_without_the_carrier() {
     )
     .expect("the impl block is wrapped")
     .to_string();
-    assert!(carrier.contains("__RefieldCarrier"), "`{carrier}`");
+    assert!(carrier.contains("__Carrier"), "`{carrier}`");
 }
 
 // -----------------------------------------------------------------------
@@ -497,6 +497,18 @@ fn construct_emits_exactly_one_marker_binding() {
     assert!(
         output.contains("let __refield_source = make_raw ()"),
         "`{output}`"
+    );
+}
+
+#[test]
+fn a_callback_has_nothing_that_the_user_wrote() {
+    let carrier = quote! {
+        #[refield(crate = ::refield)]
+        struct __cb([(); { __Entries { #[allow(lint)] 0: (), 2: () }; 0 }]);
+    };
+    assert_eq!(
+        compact(prepare(&carrier).expect("the carrier is prepared")),
+        "#[allow(unused_macros)]macro_rules!__cb{($($request:tt)*)=>{::refield::__private::prepared!{[0,2],$($request)*}};}"
     );
 }
 
@@ -712,7 +724,7 @@ fn construct_rejects_misplaced_or_repeated_sources() {
 }
 
 #[test]
-fn prepared_carriers_keep_the_source_position() {
+fn an_attributed_construction_keeps_the_source_position() {
     let output = construct(construct_pair_input(quote! {
         make_raw()..,
         #[cfg(all())]
@@ -721,23 +733,24 @@ fn prepared_carriers_keep_the_source_position() {
     .expect("an attributed construction expands")
     .to_string();
     assert!(
-        output.contains("__construct (__refield_check_test__prepared_call , true ,"),
-        "the carrier records the front position: `{output}`"
+        output.contains("{ make_raw () .. , # [cfg (all ())] other : 1 , } }"),
+        "the callback receives the request as it was: `{output}`"
     );
-    assert!(output.contains(".. make_raw ()"), "`{output}`");
+    assert!(
+        output.contains("__Entries { # [cfg (all ())] 0 : () }"),
+        "`rustc` only sees the attributes: `{output}`"
+    );
 
-    let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, true, (::refield), __refield_check_test, [ { value, false, (), false }, { other, false, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2, ..make_raw() }; 0 }]);",
-    );
-    let rendered = prepare(&carrier)
-        .expect("the carrier is prepared")
+    let request = construct_pair_input(quote! { make_raw().., #[cfg(all())] other: 2 });
+    let rendered = prepared(quote! { [0], #request })
+        .expect("the construction is expanded")
         .to_string();
     let source = rendered.find("let __refield_source = make_raw () ;");
     let auto = rendered.find("value : (__refield_source) . value");
     let written = rendered.find("other : 2");
     assert!(
         source.is_some() && source < auto && auto < written,
-        "the rebuilt literal reads the source first: `{rendered}`"
+        "the literal reads the source first: `{rendered}`"
     );
 }
 
@@ -1651,6 +1664,23 @@ fn strip_refield_attrs_clears_nested_items() {
 }
 
 #[test]
+fn the_entries_that_are_left_keep_their_attributes() {
+    let request = construct_input(quote! {
+        #[cfg(any())] value: 1,
+        #[cfg_attr(all(), allow(lint))] other: 2,
+    });
+    let output = compact(prepared(quote! { [1], #request }).expect("the construction is expanded"));
+    assert!(
+        output.contains("Sample{#[cfg_attr(all(),allow(lint))]other:2,}"),
+        "`{output}`"
+    );
+    assert!(
+        output.contains("Sample::__refield_check_test"),
+        "the requested type is carried through: `{output}`"
+    );
+}
+
+#[test]
 fn strip_prepared_attrs_recovers_the_original_item() {
     // On the error path, `prepare` emits the cfg-stripped item without its
     // carrier and without any `#[refield(...)]` attribute, so the compiler
@@ -1661,7 +1691,7 @@ fn strip_prepared_attrs_recovers_the_original_item() {
     )
     .expect("`proc` produces the carrier");
     let stripped = recover(&carrier).to_string();
-    assert!(!stripped.contains("__RefieldCarrier"), "`{stripped}`");
+    assert!(!stripped.contains("__Carrier"), "`{stripped}`");
     assert!(!stripped.contains("refield"), "`{stripped}`");
     assert!(stripped.contains("impl Target"), "`{stripped}`");
 
@@ -1670,103 +1700,6 @@ fn strip_prepared_attrs_recovers_the_original_item() {
         recover(&parse_fixture("struct NotACarrier;")).to_string(),
         ""
     );
-}
-
-#[test]
-fn prepared_carriers_rebuild_the_construction_from_the_stripped_fields() {
-    let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, false, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2 }; 0 }]);",
-    );
-    let output = prepare(&carrier).expect("the carrier is prepared");
-    let rendered = output.to_token_stream().to_string();
-    assert!(
-        rendered.contains("macro_rules ! __cb"),
-        "the callback is defined locally: `{rendered}`"
-    );
-    assert!(
-        rendered.contains("Sample { other : 2 ,"),
-        "the surviving field is written verbatim into the literal: `{rendered}`"
-    );
-    assert!(
-        rendered.contains("Sample :: __refield_check_test"),
-        "the requested type is carried through: `{rendered}`"
-    );
-
-    // The cleanup path restores only the callback, never the placeholder
-    // expression, so the caller sees one error instead of a missing-macro
-    // cascade.
-    let callback = recover(&carrier).to_string();
-    assert!(!callback.contains("__RefieldCarrier"), "`{callback}`");
-    assert!(callback.contains("macro_rules ! __cb"), "`{callback}`");
-    assert!(
-        callback.contains("($ __refield_dollar : tt) =>"),
-        "the error callback accepts the `$` argument: `{callback}`"
-    );
-    assert!(callback.contains("compile_error"), "`{callback}`");
-}
-
-#[test]
-fn prepared_callbacks_escape_user_dollars_through_a_token_argument() {
-    // A user `macro_rules!` in a kept field expression keeps its own
-    // `$` tokens: each one is rewritten to the callback's `$` metavariable,
-    // which the caller restores by passing a single `$`.
-    let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, false, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: { macro_rules! pair { ($($a:expr),*) => { 0 $(+ $a)* }; } pair!(1, 2) } }; 0 }]);",
-    );
-    let rendered = prepare(&carrier)
-        .expect("the carrier is prepared")
-        .to_string();
-    assert!(rendered.contains("macro_rules ! __cb"), "`{rendered}`");
-    assert!(
-        rendered.contains("($ __refield_dollar : tt) =>"),
-        "the callback matcher takes the `$` token: `{rendered}`"
-    );
-    assert!(
-        rendered.contains(
-            "macro_rules ! pair { ($ __refield_dollar ($ __refield_dollar a : expr) ,*) =>"
-        ),
-        "the user's `macro_rules!` is escaped token by token: `{rendered}`"
-    );
-    assert!(
-        rendered.contains("0 $ __refield_dollar (+ $ __refield_dollar a) *"),
-        "the user's repetition is escaped too: `{rendered}`"
-    );
-    assert!(
-        !rendered.contains("$ ("),
-        "no bare user dollar survives: `{rendered}`"
-    );
-}
-
-#[test]
-fn malformed_carriers_are_reported_by_prepare_but_tolerated_on_cleanup() {
-    // The normal path only parses the carrier once and reports a carrier
-    // that does not wrap an `impl` block instead of expanding to nothing.
-    let error = prepare(&parse_fixture("struct NotACarrier;")).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "internal `refieldable` carrier does not contain an item"
-    );
-
-    let wrong_item = quote! {
-        #[derive(::refield::__private::Prepare)]
-        #[refield(crate = ::refield)]
-        struct __RefieldCarrier([(); {
-            struct NotAnImpl;
-            0
-        }]);
-    };
-    let error = prepare(&wrong_item).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "internal `refieldable` carrier does not contain an `impl` block"
-    );
-
-    // The cleanup path stays tolerant so the original diagnostic is not
-    // followed by secondary errors; a carrier wrapping another item is
-    // still unwrapped and emitted without its attributes.
-    let stripped = recover(&wrong_item).to_string();
-    assert!(!stripped.contains("__RefieldCarrier"), "`{stripped}`");
-    assert!(stripped.contains("struct NotAnImpl"), "`{stripped}`");
 }
 
 #[test]

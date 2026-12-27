@@ -25,8 +25,8 @@ fn main() {
     let _ = refield!(Target { raw.., a: "three" });
     // A malformed attribute on a written field is reported at its `cfg`,
     // twice, like every malformed attribute: once in the `Prepare` carrier,
-    // and once in the final literal, which keeps the attribute that rustc
-    // could not apply.
+    // and once in the final literal, where the entries keep the attributes
+    // that they were written with.
     #[cfg(malformed)]
     let _ = refield!(Target {
         raw..,

@@ -1654,7 +1654,7 @@ pub use refield_macros::refieldable;
 
 #[doc(hidden)]
 pub mod __private {
-    pub use refield_macros::{Prepare, alias, construct, discard};
+    pub use refield_macros::{Prepare, alias, construct, discard, prepared};
 
     /// Rust 2021 braces for the whole expansion.
     ///

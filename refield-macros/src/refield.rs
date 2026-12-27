@@ -5,21 +5,21 @@ mod utils;
 
 use darling::ast::NestedMeta;
 use darling::{FromAttributes, FromMeta};
-use proc_macro2::{Delimiter, Group, Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{
-    Data, DeriveInput, Error, Expr, ImplItem, Item, Result, Stmt, Type, TypePath, parse_quote,
-    parse2,
+    Data, DeriveInput, Error, Expr, ImplItem, Index, Item, Result, Stmt, Type, TypePath,
+    parse_quote, parse2,
 };
 
 use args::{AliasArgs, Crate, ImplArgs, StructArgs};
 use codegen::{CallInput, ConstructInput, PreparedConstruct, SchemaMacro};
 use field::FieldIr;
 use utils::{
-    UniqueId, associated, bare, carried, combine, concrete, escape, is_refield, is_self, lints,
-    metadata, nominal, retain, span, turbofish,
+    UniqueId, associated, bare, carried, carry, combine, concrete, is_refield, is_self, lints,
+    nominal, retain, span, turbofish,
 };
 
 pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
@@ -76,15 +76,11 @@ pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
                 .krate
                 .or_else(Crate::infer)
                 .unwrap_or_default();
-            Ok(quote! {
-                #[derive(#krate::__private::Prepare)]
-                #[refield(crate = #krate)]
-                #[#krate::__private::discard]
-                struct __RefieldCarrier([(); {
-                    #item
-                    0
-                }]);
-            })
+            Ok(carry(
+                &krate,
+                &format_ident!("__Carrier"),
+                &quote! { #item },
+            ))
         }
         mut item => {
             retain(&mut item, |_| false);
@@ -332,244 +328,206 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
 }
 
 pub fn construct(input: TokenStream) -> Result<TokenStream> {
-    parse2::<ConstructInput>(input).map(ToTokens::into_token_stream)
+    let construct = parse2::<ConstructInput>(input.clone())?;
+    let Some(attr) = construct
+        .body
+        .fields
+        .iter()
+        .find_map(|entry| entry.attrs.first())
+    else {
+        return Ok(construct.expand());
+    };
+
+    // The attributes decide which entries there are, and only `rustc` can say what a
+    // `cfg` means. So the carrier holds the attributes of each entry on a field with its
+    // index. `prepare` tells `prepared!` which ones `rustc` leaves, and the attributes of
+    // these go on into the literal, untouched.
+    //
+    // The value of an entry may construct the same struct again, so the callback is named
+    // after the request.
+    let callback = {
+        let id = UniqueId::new(&Ident::new("callback", attr.span()), &input);
+        format_ident!("__refield_{id}", span = Span::mixed_site())
+    };
+    let entries = construct
+        .body
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let attrs = &entry.attrs;
+            let index = Index::from(index);
+            quote! { #(#attrs)* #index: () }
+        });
+    let krate = &construct.krate;
+    let carrier = carry(krate, &callback, &quote! { __Entries { #(#entries),* }; });
+    Ok(quote! {
+        #krate::__private::block! {
+            #carrier
+            #callback! { #input }
+        }
+    })
+}
+
+/// Expand a construction with the entries that `rustc` left of it.
+pub fn prepared(input: TokenStream) -> Result<TokenStream> {
+    let PreparedConstruct {
+        left,
+        mut construct,
+    } = parse2(input)?;
+    let mut indices = (0..).map(Index::from);
+    construct
+        .body
+        .fields
+        .retain(|_| indices.next().is_some_and(|index| left.contains(&index)));
+    Ok(construct.expand())
 }
 
 pub fn alias(input: TokenStream) -> Result<TokenStream> {
     parse2::<SchemaMacro>(input).map(ToTokens::into_token_stream)
 }
 
-/// Recover what a carrier wraps once `rustc` has processed its attributes: a
-/// construction with attributed fields, or a `#[refieldable] impl` block.
-///
-/// A token stream that does not unwrap to the expected item is reported
-/// instead of silently expanding to nothing.
+/// Expand what a carrier is for once `rustc` has processed the attributes in it: a
+/// construction with attributed entries, or a `#[refieldable] impl` block.
 pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
     let input = parse2::<DeriveInput>(input.clone())?;
-
-    if let Some(metadata) = metadata(&input) {
-        // The carried expression has already been stripped and expanded by
-        // `rustc`, so only the fields that really survive are present. They
-        // replace the empty metadata body, and the result is emitted as a
-        // callback macro the caller expands at the original position.
-        let PreparedConstruct {
-            callback,
-            front,
-            mut construct,
-        } = parse2(metadata)?;
-        let expr = carried(&input).iter().find_map(|stmt| match stmt {
-            Stmt::Expr(Expr::Struct(expr), _) => Some(expr),
-            _ => None,
-        });
-        // Attributes on the expression belong to the whole construction and
-        // were already handled by the compiler.
-        let expr = match expr {
-            Some(expr) if expr.attrs.is_empty() && expr.qself.is_none() => expr,
-            Some(_) => {
-                return Err(Error::new_spanned(
-                    &input.ident,
-                    "internal `refield` carrier field expression has an unexpected shape",
-                ));
-            }
-            None => {
-                return Err(Error::new_spanned(
-                    &input.ident,
-                    "internal `refield` carrier does not contain a field expression",
-                ));
-            }
-        };
-        construct.body.fields = expr.fields.iter().cloned().collect();
-        construct.body.rest = expr.rest.as_deref().cloned();
-        construct.body.front = front;
-        // The callback receives one `$` token and expands it in place of every
-        // dollar written by the user. `macro_rules!` would otherwise interpret a
-        // `$(` repeat in the user expression as part of its own right-hand side.
-        let dollar = format_ident!("__refield_dollar", span = Span::mixed_site());
-        let expansion = escape(construct.expand(), &dollar);
-        return Ok(quote! {
-            #[allow(unused_macros)]
-            macro_rules! #callback {
-                ($#dollar:tt) => {
-                    #expansion
-                };
-            }
-        });
-    }
-
     let krate = StructArgs::from_attributes(&input.attrs)?
         .krate
         .or_else(Crate::infer)
         .unwrap_or_default();
-    let item = match carried(&input).iter().find_map(|stmt| match stmt {
-        Stmt::Item(item) => Some(item),
-        _ => None,
-    }) {
-        Some(Item::Impl(item)) => item,
-        Some(_) => {
-            return Err(Error::new_spanned(
-                &input.ident,
-                "internal `refieldable` carrier does not contain an `impl` block",
-            ));
+    match carried(input) {
+        // Nothing that the user wrote is a part of the callback, which only passes the
+        // request on: what is in a `macro_rules!` follows the edition of that instead of
+        // the user's, and many lints ignore it.
+        Some((callback, Stmt::Expr(Expr::Struct(entries), _))) => {
+            let left = entries.fields.iter().map(|entry| &entry.member);
+            Ok(quote! {
+                #[allow(unused_macros)]
+                macro_rules! #callback {
+                    ($($request:tt)*) => {
+                        #krate::__private::prepared! { [#(#left),*], $($request)* }
+                    };
+                }
+            })
         }
-        None => {
-            return Err(Error::new_spanned(
-                &input.ident,
-                "internal `refieldable` carrier does not contain an item",
-            ));
-        }
-    };
+        Some((_, Stmt::Item(Item::Impl(item)))) => {
+            {
+                let mut errors = None;
+                for attr in item.attrs.iter().filter(|attr| is_refield(attr)) {
+                    combine(
+                        &mut errors,
+                        Error::new_spanned(
+                            attr,
+                            "`refield` attributes are not supported on `impl` blocks; pass arguments to `#[refieldable(...)]`",
+                        ),
+                    );
+                }
+                for item in &item.items {
+                    let attrs = match item {
+                        ImplItem::Const(item) => &item.attrs,
+                        ImplItem::Fn(item) => &item.attrs,
+                        ImplItem::Type(item) => &item.attrs,
+                        ImplItem::Macro(item) => &item.attrs,
+                        _ => continue,
+                    };
+                    for attr in attrs.iter().filter(|attr| is_refield(attr)) {
+                        combine(
+                            &mut errors,
+                            Error::new_spanned(
+                                attr,
+                                "`refield` attributes are not supported on items inside an `impl` block",
+                            ),
+                        );
+                    }
+                }
+                if let Some(errors) = errors {
+                    return Err(errors);
+                }
+            }
 
-    {
-        let mut errors = None;
-        for attr in item.attrs.iter().filter(|attr| is_refield(attr)) {
-            combine(
-                &mut errors,
-                Error::new_spanned(
-                    attr,
-                    "`refield` attributes are not supported on `impl` blocks; pass arguments to `#[refieldable(...)]`",
-                ),
-            );
-        }
-        for item in &item.items {
-            let attrs = match item {
-                ImplItem::Const(item) => &item.attrs,
-                ImplItem::Fn(item) => &item.attrs,
-                ImplItem::Type(item) => &item.attrs,
-                ImplItem::Macro(item) => &item.attrs,
-                _ => continue,
+            let target = nominal(&item.self_ty, "").ok();
+            // Associated types are keyed by name only. Whether `<Self as Trait>::Assoc`
+            // really is the type this block defines is decided by the schema identity
+            // check on the requested type, not by matching the trait's spelling here.
+            let assoc = item
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    ImplItem::Type(item) => Some((item.ident.unraw(), nominal(&item.ty, "").ok()?)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if target.is_none() && assoc.is_empty() {
+                return Err(Error::new_spanned(
+                    &item.self_ty,
+                    "`refieldable` `impl` blocks require a nominal target `Self` type or associated type definitions with nominal paths",
+                ));
+            }
+
+            let arms = {
+                let target = match &target {
+                    Some(target) => quote! {
+                        (@self $self_ident:ident, ($($requested:tt)+), { $($body:tt)* }) => {
+                            #target! {
+                                @__refield_call
+                                (#krate),
+                                ($($requested)+),
+                                ($self_ident),
+                                { $($body)* }
+                            }
+                        };
+                    },
+                    None => quote! {
+                        (@self $($rest:tt)*) => {
+                            ::core::compile_error!(
+                                "cannot resolve struct schema from `Self` when the `impl` target type is not a struct or type alias path"
+                            )
+                        };
+                    },
+                };
+                let assoc = assoc.iter().map(|(key, path)| {
+                    quote! {
+                        (@assoc #key, ($($requested:tt)+), { $($body:tt)* }) => {
+                            #path! {
+                                @__refield_call
+                                (#krate),
+                                ($($requested)+),
+                                (#path),
+                                { $($body)* }
+                            }
+                        };
+                    }
+                });
+                quote! { #target #(#assoc)* }
             };
-            for attr in attrs.iter().filter(|attr| is_refield(attr)) {
-                combine(
-                    &mut errors,
-                    Error::new_spanned(
-                        attr,
-                        "`refield` attributes are not supported on items inside an `impl` block",
-                    ),
-                );
-            }
-        }
-        if let Some(errors) = errors {
-            return Err(errors);
-        }
-    }
-
-    let target = nominal(&item.self_ty, "").ok();
-    // Associated types are keyed by name only. Whether `<Self as Trait>::Assoc`
-    // really is the type this block defines is decided by the schema identity
-    // check on the requested type, not by matching the trait's spelling here.
-    let assoc = item
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            ImplItem::Type(item) => Some((item.ident.unraw(), nominal(&item.ty, "").ok()?)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    if target.is_none() && assoc.is_empty() {
-        return Err(Error::new_spanned(
-            &item.self_ty,
-            "`refieldable` `impl` blocks require a nominal target `Self` type or associated type definitions with nominal paths",
-        ));
-    }
-
-    let arms = {
-        let target = match &target {
-            Some(target) => quote! {
-                (@self $self_ident:ident, ($($requested:tt)+), { $($body:tt)* }) => {
-                    #target! {
-                        @__refield_call
-                        (#krate),
-                        ($($requested)+),
-                        ($self_ident),
-                        { $($body)* }
+            Ok(quote! {
+                const _: () = {
+                    #[allow(unused_macros)]
+                    macro_rules! __refield_self_requires_a_refieldable_impl {
+                        #arms
+                        (@assoc $($rest:tt)*) => {
+                            ::core::compile_error!(
+                                "cannot resolve associated type schema from `Self::Assoc` or `<Self as Trait>::Assoc`; define the associated type in this `#[refieldable] impl` block or specify `as Schema`"
+                            )
+                        };
                     }
+                    #item
                 };
-            },
-            None => quote! {
-                (@self $($rest:tt)*) => {
-                    ::core::compile_error!(
-                        "cannot resolve struct schema from `Self` when the `impl` target type is not a struct or type alias path"
-                    )
-                };
-            },
-        };
-        let assoc = assoc.iter().map(|(key, path)| {
-            quote! {
-                (@assoc #key, ($($requested:tt)+), { $($body:tt)* }) => {
-                    #path! {
-                        @__refield_call
-                        (#krate),
-                        ($($requested)+),
-                        (#path),
-                        { $($body)* }
-                    }
-                };
-            }
-        });
-        quote! { #target #(#assoc)* }
-    };
-    Ok(quote! {
-        const _: () = {
-            #[allow(unused_macros)]
-            macro_rules! __refield_self_requires_a_refieldable_impl {
-                #arms
-                (@assoc $($rest:tt)*) => {
-                    ::core::compile_error!(
-                        "cannot resolve associated type schema from `Self::Assoc` or `<Self as Trait>::Assoc`; define the associated type in this `#[refieldable] impl` block or specify `as Schema`"
-                    )
-                };
-            }
-            #item
-        };
-    })
+            })
+        }
+        _ => unreachable!("only `carry` writes a carrier"),
+    }
 }
 
-/// Emit placeholder tokens for a carrier whose `Prepare` failed.
-///
-/// This path deliberately tolerates a malformed carrier: the real diagnostic
-/// has already been produced, and the compiler must not add a cascade of
-/// follow-up errors.
-///
-/// A construction carrier is never recovered as code: its array-length block
-/// is a placeholder expression that only existed for the compiler's attribute
-/// pass. Only the callback macro the caller invokes is restored, with a body
-/// that reports an error instead of a "cannot find macro" cascade. The `impl`
-/// carrier keeps emitting its original item.
+/// The `impl` block in a carrier that [`prepare`] rejects, without the attributes
+/// that `rustc` would report once more.
 pub fn recover(input: &TokenStream) -> TokenStream {
-    let Ok(input) = parse2::<DeriveInput>(input.clone()) else {
-        return TokenStream::new();
-    };
-    if let Some(metadata) = metadata(&input) {
-        let callback = metadata
-            .into_iter()
-            .find_map(|tree| match tree {
-                TokenTree::Ident(ident) => Some(ident),
-                _ => None,
-            })
-            .unwrap_or_else(|| format_ident!("__refield_prepared_call"));
-        // The caller always invokes the callback with the `$` token that the
-        // prepared body uses to escape user-written dollars; accept it and
-        // ignore it, because this body only reports the error.
-        let dollar = format_ident!("__refield_dollar", span = Span::mixed_site());
-        return quote! {
-            #[allow(unused_macros)]
-            macro_rules! #callback {
-                ($#dollar:tt) => {
-                    ::core::compile_error!("`refield` could not prepare this construction")
-                };
-            }
-        };
-    }
-    match carried(&input).iter().find_map(|stmt| match stmt {
-        Stmt::Item(item) => Some(item),
-        _ => None,
-    }) {
-        Some(item) => {
-            let mut item = item.clone();
+    match parse2(input.clone()).ok().and_then(carried) {
+        Some((_, Stmt::Item(mut item))) => {
             retain(&mut item, |attr| !is_refield(attr));
-            quote! { #item }
+            item.into_token_stream()
         }
-        None => TokenStream::new(),
+        _ => TokenStream::new(),
     }
 }
 

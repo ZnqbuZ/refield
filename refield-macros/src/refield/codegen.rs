@@ -5,8 +5,8 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::token::Brace;
 use syn::{
-    Attribute, Error, Expr, FieldValue, Member, Path, RangeLimits, Result, Token, Type, TypePath,
-    Visibility, WhereClause, braced,
+    Attribute, Error, Expr, FieldValue, Index, Member, Path, RangeLimits, Result, Token, Type,
+    TypePath, Visibility, WhereClause, braced,
 };
 
 use super::args::Crate;
@@ -308,8 +308,9 @@ impl Parse for ConstructBody {
     }
 }
 
+/// A `construct!` request, and the expression it expands to.
 pub(super) struct ConstructInput {
-    krate: Crate,
+    pub(super) krate: Crate,
     check: Ident,
     schema: Vec<FieldIr>,
     requested: TokenStream,
@@ -320,9 +321,8 @@ pub(super) struct ConstructInput {
 impl ConstructInput {
     /// Render the final construction expression.
     ///
-    /// Every written field present here has already survived the compiler's
-    /// attribute processing, so the automatic fields are excluded by member
-    /// alone.
+    /// The entries are the ones that `rustc` keeps, whatever attributes they have, so the
+    /// automatic fields are excluded by member alone.
     pub(super) fn expand(&self) -> TokenStream {
         let Self {
             krate,
@@ -553,79 +553,15 @@ impl Parse for ConstructInput {
     }
 }
 
-impl ToTokens for ConstructInput {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        // Fields without attributes are emitted directly. As soon as any
-        // written field carries an attribute, the expression is routed through
-        // the compiler's preparation stage instead: `cfg` and `cfg_attr` are
-        // applied by `rustc` to a carrier before this macro decides which
-        // fields survive, so no `cfg` predicate is evaluated (or even
-        // interpreted) here.
-        if self.body.fields.iter().all(|field| field.attrs.is_empty()) {
-            tokens.extend(self.expand());
-            return;
-        }
-
-        // The carrier hands the written fields to `rustc` first and receives
-        // them back through the `Prepare` derive.
-        let Self {
-            krate,
-            check,
-            schema,
-            requested,
-            constructor,
-            body,
-        } = self;
-        let callback = format_ident!("{check}__prepared_call", span = Span::mixed_site());
-        // The metadata is the ordinary `construct!` protocol with an empty
-        // body, so the same parser reads it back. `source..` is not Rust
-        // syntax: the placeholder always spells the source `..rest`, and its
-        // position travels in the metadata.
-        let front = body.front;
-        let fields = &body.fields;
-        let rest = body.rest.as_ref().map(|rest| quote! { ..#rest });
-        tokens.extend(quote! {
-            #krate::__private::block! {
-                #[derive(#krate::__private::Prepare)]
-                #[refield(__construct(
-                    #callback,
-                    #front,
-                    (#krate),
-                    #check,
-                    [ #(#schema,)* ],
-                    (#requested),
-                    (#constructor),
-                    {}
-                ))]
-                #[#krate::__private::discard]
-                struct __RefieldCarrier([(); {
-                    // `rustc` strips disabled fields and expands `cfg_attr`
-                    // before `Prepare` sees this expression. It is never type
-                    // checked: `discard` removes the carrier first.
-                    __RefieldCarrier {
-                        #(#fields,)*
-                        #rest
-                    };
-                    0
-                }]);
-                #callback!($)
-            }
-        });
-    }
-}
-
-/// The `__construct(...)` metadata a prepared construction carrier carries:
-/// the callback name, the source position, and one ordinary `construct!`
-/// payload.
+/// The indices of the entries that `rustc` left, and the request that `construct!`
+/// received.
 pub(super) struct PreparedConstruct {
-    pub(super) callback: Ident,
-    /// Whether the source was written first, as `source..`.
-    pub(super) front: bool,
+    pub(super) left: Vec<Index>,
     pub(super) construct: ConstructInput,
 }
 
 impl Parse for PreparedConstruct {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        parse!(input => callback: Ident, front: bool, construct: ConstructInput)
+        parse!(input => [left: Vec<Index>], construct: ConstructInput)
     }
 }

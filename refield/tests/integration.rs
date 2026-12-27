@@ -3388,6 +3388,44 @@ fn disabled_explicit_fields_never_leak_their_expressions() {
 }
 
 #[test]
+fn attributes_inside_the_value_of_an_attributed_entry_are_its_own() {
+    let target = refield!(PreparedTarget {
+        prepared_raw()..,
+        #[cfg(all())]
+        value: {
+            #[cfg(any())]
+            let value = 1;
+            #[cfg(all())]
+            let value = 2;
+            value
+        },
+    });
+    assert_eq!(target.value, 2);
+}
+
+#[test]
+fn attributed_constructions_of_one_struct_can_be_nested() {
+    let target = refield!(PreparedTarget {
+        prepared_raw()..,
+        #[cfg(all())]
+        other: refield!(PreparedTarget {
+            prepared_raw()..,
+            #[cfg(any())]
+            other: 10,
+            #[cfg(all())]
+            other: refield!(PreparedTarget {
+                prepared_raw()..,
+                #[cfg(all())]
+                other: 20,
+            })
+            .other,
+        })
+        .other,
+    });
+    assert_eq!((target.value, target.other), (7, 20));
+}
+
+#[test]
 fn nested_cfg_attr_and_multiple_cfg_predicates_follow_rustc() {
     // A nested `cfg_attr` is expanded recursively by the compiler.
     let target = refield!(PreparedTarget {

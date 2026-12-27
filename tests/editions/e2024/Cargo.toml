@@ -28,6 +28,10 @@ name = "attributed_fields_e2024"
 path = "../cases/attributed_fields.rs"
 
 [[bin]]
+name = "user_blocks_e2024"
+path = "../cases/user_blocks.rs"
+
+[[bin]]
 name = "temporaries_e2024"
 path = "../cases/temporaries.rs"
 
