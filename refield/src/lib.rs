@@ -162,8 +162,8 @@
 //! assert_eq!(parsed.payload.0, "body");
 //! ```
 //!
-//! Source fields that the target does not declare are ignored. They are left in `raw` when `raw`
-//! is a place, and dropped with the temporary otherwise.
+//! Source fields that the target does not declare are ignored. They are left in `raw`, or dropped
+//! with the value if the source is an expression such as `make_raw()`.
 //!
 //! ## Field and struct attributes
 //!
@@ -176,8 +176,9 @@
 //! | `default` / `default = expr` / `default(where ... { ... })` | field | Initializes the field when there is no `..source`, or when it is written as `field: _`. See [When a default is used](#when-a-default-is-used). A `where` clause says what the value needs, and `const { ... }` makes it [`const`](#const-defaults). |
 //!
 //! Attributes only apply to **automatically extracted** fields. A field written explicitly in the
-//! `refield!` body is initialized with exactly the expression given, bypassing `default`.
-//! No attribute changes a value on the way, or says anything about a particular source.
+//! `refield!` body is initialized with exactly the expression given. No attribute changes a value on
+//! the way, or says anything about a particular source. Several attributes on one field or struct
+//! add up, and each key can be written once.
 //!
 //! An explicit field keeps its own `#[cfg(...)]` / `#[cfg_attr(..., cfg(...))]`: when the
 //! condition is false the entry is stripped and the field is extracted automatically instead,
@@ -682,8 +683,8 @@
 //! targets the field source. Use the plain place form when you need to *move* non-`Copy` fields
 //! out of the source; the shared-reference form can only copy or clone them.
 //!
-//! `..source` must be the last element, and no comma may follow it. `source..` must be the first
-//! entry, and a comma separates it from the fields.
+//! `..source` must be the last element, and no comma may follow it. `source..` must be the first one,
+//! and a comma separates it from the fields.
 //!
 //! ### Nested `refield!` and cross-layer partial moves
 //!
@@ -1453,8 +1454,9 @@ pub use refield_macros::Refield;
 ///
 ///   Either position accepts a place expression (`raw`, `inner.raw`, `*boxed`). A value expression
 ///   (`make_raw()`) is evaluated once, before every field, so it must be written first whenever
-///   fields are written; `{ ..make_raw() }` alone is accepted. See the crate documentation for
-///   the evaluation and temporary rules.
+///   fields are written; `{ ..make_raw() }` alone is accepted. See the
+///   [crate documentation](crate#evaluation-order-and-temporaries) for the evaluation and temporary
+///   rules.
 ///
 ///   A custom `Deref` wrapper is expanded per field as a place, which would run `Deref::deref`
 ///   once per field. Write `&wrapper as &Raw..` (or `&make_wrapper() as &Raw..` for a temporary)
