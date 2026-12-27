@@ -8,7 +8,7 @@ use syn::{Attribute, Error, Field, Fields, Index, Member, Result, Token};
 
 use super::args::{self, FieldArgs, StructArgs};
 use super::codegen::Helper;
-use super::utils::{Errors, block, is_const, member_to_string, merge, parse, qs};
+use super::utils::{Errors, ToStringExt, block, is_const, merge, parse, qs};
 
 /// How a missing field value is produced.
 pub(super) enum DefaultValue {
@@ -100,7 +100,7 @@ impl FieldIr {
                     // the name itself are not reported against user code.
                     let helper = format_ident!(
                         "{check}_default_{}",
-                        member_to_string(&target),
+                        target.to_string(),
                         span = Span::mixed_site().located_at(default.span())
                     );
                     helpers.push(

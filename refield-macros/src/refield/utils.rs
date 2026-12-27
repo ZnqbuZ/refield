@@ -222,10 +222,18 @@ pub(super) fn is_const(expr: &Expr) -> bool {
     }
 }
 
-pub(super) fn member_to_string(member: &Member) -> String {
-    match member {
-        Member::Named(ident) => ident.unraw().to_string(),
-        Member::Unnamed(index) => index.index.to_string(),
+/// `to_string` for syntax that does not implement `Display`: what messages and
+/// generated names call it, without the `r#` of raw identifiers.
+pub(super) trait ToStringExt {
+    fn to_string(&self) -> String;
+}
+
+impl ToStringExt for Member {
+    fn to_string(&self) -> String {
+        match self {
+            Member::Named(ident) => ident.unraw().to_string(),
+            Member::Unnamed(index) => index.index.to_string(),
+        }
     }
 }
 

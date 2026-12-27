@@ -10,7 +10,7 @@ use syn::{
 };
 
 use super::field::{DefaultValue, FieldIr};
-use super::utils::{UniqueId, is_place, lints, member_to_string, parse, qs};
+use super::utils::{ToStringExt, UniqueId, is_place, lints, parse, qs};
 
 /// The companion macro of a `#[derive(Refield)]` struct or of a
 /// `#[refieldable] type` alias, which hands its schema to `construct!`.
@@ -357,11 +357,11 @@ impl ConstructInput {
             let members = body
                 .entries
                 .iter()
-                .map(|field| member_to_string(&field.member))
+                .map(|field| field.member.to_string())
                 .collect::<HashSet<_>>();
             let (written, automatic) = schema
                 .iter()
-                .partition::<Vec<_>, _>(|field| members.contains(&member_to_string(&field.target)));
+                .partition::<Vec<_>, _>(|field| members.contains(&field.target.to_string()));
             (written.len(), automatic)
         };
         // Whether an automatic field reads the source outside the
@@ -444,11 +444,8 @@ impl ConstructInput {
             };
             FieldValue {
                 expr: Expr::Verbatim({
-                    let name = member_to_string(&field.member);
-                    match schema
-                        .iter()
-                        .find(|field| member_to_string(&field.target) == name)
-                    {
+                    let name = field.member.to_string();
+                    match schema.iter().find(|field| field.target.to_string() == name) {
                         Some(target) => default(target).unwrap_or_else(|| {
                             let message = format!(
                                 "`{name}` declares no default for `_` to take; \
