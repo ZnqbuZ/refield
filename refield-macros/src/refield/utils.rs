@@ -229,35 +229,28 @@ pub(super) fn member_to_string(member: &Member) -> String {
     }
 }
 
-/// The companion macro path of a nominal type, or `message` as the error if
-/// the type does not name a struct or type alias by path.
-pub(super) fn nominal(ty: &Type, message: &str) -> Result<Path> {
-    let Type::Path(TypePath {
-        qself: None, path, ..
-    }) = ty
-    else {
-        return Err(Error::new_spanned(ty, message));
-    };
-    if let Some(segment) = associated(path) {
-        return Err(Error::new_spanned(segment, message));
+/// The companion macro path of a type that names a struct or type alias by
+/// path.
+pub(super) fn nominal(ty: &Type) -> Option<Path> {
+    match ty {
+        Type::Path(TypePath {
+            qself: None, path, ..
+        }) => Some(bare(concrete(path).ok()?)),
+        _ => None,
     }
-    if is_self(path) {
-        return Err(Error::new(path.segments[0].ident.span(), message));
-    }
-    Ok(bare(path))
 }
 
-/// Validate a schema path written after `as`: it must name a concrete schema,
-/// neither `Self` nor an associated type. The path keeps its generic
-/// arguments for the struct literal; [`bare`] gives its companion macro.
-pub(super) fn concrete(path: Path) -> Result<Path> {
-    if is_self(&path) {
+/// Validate the path of a schema, such as the one written after `as`: it must name
+/// a concrete schema, neither `Self` nor an associated type. The path keeps its
+/// generic arguments for the struct literal; [`bare`] gives its companion macro.
+pub(super) fn concrete(path: &Path) -> Result<&Path> {
+    if is_self(path) {
         return Err(Error::new(
             path.segments[0].ident.span(),
             "cannot resolve struct schema from `Self` alone; use a concrete schema path after `as`",
         ));
     }
-    if let Some(segment) = associated(&path) {
+    if let Some(segment) = associated(path) {
         return Err(Error::new_spanned(
             segment,
             "schema path after `as` cannot be an associated type",

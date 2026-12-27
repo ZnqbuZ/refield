@@ -34,23 +34,26 @@ pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
             ))
         }
         Item::Type(item) => {
-            let args = AliasArgs::from_list(&NestedMeta::parse_meta_list(args)?)?;
+            let AliasArgs { r#as } = AliasArgs::from_list(&NestedMeta::parse_meta_list(args)?)?;
             if let Some(attr) = item.attrs.iter().find(|attr| is_refield(attr)) {
                 return Err(Error::new_spanned(
                     attr,
                     "`refield` attributes are not supported on type aliases; pass arguments to `#[refieldable(...)]`",
                 ));
             }
-            let target = match args.r#as {
-                // `as = Self` / `as = Type::<T>::Assoc` / `as = Target<u32>` are
-                // validated here, at the alias definition site. Only the bare path
-                // is kept: it names the companion macro, while the literal path is
-                // the alias itself.
-                Some(path) => bare(&concrete(path)?),
-                None => nominal(
-                    &item.ty,
-                    "`refieldable` type aliases must alias a struct or type alias path, or specify `#[refieldable(as = Schema)]`",
-                )?,
+            // `as = Self` / `as = Type::<T>::Assoc` / `as = Target<u32>` are
+            // validated here, at the alias definition site. Only the bare path is
+            // kept: it names the companion macro, while a literal is written with
+            // the alias itself.
+            let target = match r#as {
+                Some(path) => bare(concrete(&path)?),
+                None => nominal(&item.ty).ok_or_else(|| {
+                    Error::new_spanned(
+                        &item.ty,
+                        "`refieldable` type aliases must alias a struct or type alias path, \
+                        or specify `#[refieldable(as = Schema)]`",
+                    )
+                })?,
             };
             // Ask the target's companion macro for its schema *at the alias
             // definition site*, so every path in the schema resolves where the alias
@@ -202,10 +205,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
         //
         // The companion macro itself is named by the bare path; only the
         // literal keeps the generic arguments.
-        Some(path) => {
-            let path = concrete(path)?;
-            (bare(&path), path)
-        }
+        Some(path) => (bare(concrete(&path)?), path),
         // Without an explicit schema, `Self` and the associated types of
         // `Self` are resolved by the enclosing `#[refieldable] impl` context,
         // if any. The request is emitted as a call to an unqualified macro
@@ -246,16 +246,10 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
                     }
                 });
             }
-            if requested.qself.is_some() {
-                return Err(Error::new(
-                    requested.span(),
-                    "associated types require an explicit schema `refield!(<T as Trait>::Assoc as Schema { ... })` or an enclosing `#[refieldable] impl` block",
-                ));
-            }
-            if let Some(segment) = associated(&requested.path) {
-                return Err(Error::new(
-                    segment.span(),
-                    "associated types require an explicit schema `refield!(Type::Assoc as Schema { ... })` or an enclosing `#[refieldable] impl` block",
+            if requested.qself.is_some() || associated(&requested.path).is_some() {
+                return Err(Error::new_spanned(
+                    requested,
+                    "associated types require an explicit schema `refield!(<Type as Trait>::Assoc as Schema { ... })` or an enclosing `#[refieldable] impl` block",
                 ));
             }
             if is_self(&requested.path) {
@@ -394,7 +388,7 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
             }
             errors.finish_with(())?;
 
-            let target = nominal(&item.self_ty, "").ok();
+            let target = nominal(&item.self_ty);
             // Associated types are keyed by name only. Whether `<Self as Trait>::Assoc`
             // really is the type this block defines is decided by the schema identity
             // check on the requested type, not by matching the trait's spelling here.
@@ -402,7 +396,7 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
                 .items
                 .iter()
                 .filter_map(|item| match item {
-                    ImplItem::Type(item) => Some((item.ident.unraw(), nominal(&item.ty, "").ok()?)),
+                    ImplItem::Type(item) => Some((item.ident.unraw(), nominal(&item.ty)?)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
