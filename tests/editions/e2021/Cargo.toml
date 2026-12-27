@@ -62,3 +62,7 @@ path = "../cases/source_diagnostics.rs"
 [[bin]]
 name = "target_diagnostics_e2021"
 path = "../cases/target_diagnostics.rs"
+
+[[bin]]
+name = "keyword_names_e2021"
+path = "../cases/keyword_names.rs"

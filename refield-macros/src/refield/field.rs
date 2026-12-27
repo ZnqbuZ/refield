@@ -76,13 +76,15 @@ impl FieldIr {
         check: &Ident,
         helpers: &mut Vec<TokenStream>,
     ) -> Result<Self> {
-        let target = field.ident.clone().map(Member::Named).unwrap_or_else(|| {
-            Index {
+        let target = match &field.ident {
+            // Always raw: a name that is no keyword in the edition of the struct
+            // may be one in the edition of the caller, or the other way round.
+            Some(ident) => Member::Named(Ident::new_raw(&ident.unraw().to_string(), ident.span())),
+            None => Member::Unnamed(Index {
                 index: index as u32,
                 span: field.ty.span(),
-            }
-            .into()
-        });
+            }),
+        };
 
         // The attributes of a field add up to one rule.
         let args = {

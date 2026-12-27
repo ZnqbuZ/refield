@@ -434,8 +434,9 @@ fn schema_field_parses_back_into_the_shared_model() {
     )
     .expect("the rendered schema parses back");
     assert_eq!(parsed.len(), 2);
-    assert_eq!(parsed[0].target.to_token_stream().to_string(), "value");
-    assert_eq!(parsed[1].target.to_token_stream().to_string(), "other");
+    // Raw identifiers are the same field in every edition.
+    assert_eq!(parsed[0].target.to_token_stream().to_string(), "r#value");
+    assert_eq!(parsed[1].target.to_token_stream().to_string(), "r#other");
 }
 
 // -----------------------------------------------------------------------

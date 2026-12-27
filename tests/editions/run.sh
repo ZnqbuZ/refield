@@ -17,6 +17,7 @@ cases=(
   post_value
   source_diagnostics
   target_diagnostics
+  keyword_names
 )
 # `cfg case expected`: each must fail to compile with diagnostics containing
 # every ` && `-separated part of `expected` (spans as `file:line:column`), and

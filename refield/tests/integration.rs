@@ -4837,6 +4837,54 @@ mod unannotated_inference {
 // 45. Evaluation, names, references, and defaults in detail
 // ---------------------------------------------------------------------------
 
+/// Fields called like a keyword.
+mod keyword_names {
+    use refield::{Refield, refield};
+
+    #[derive(Refield, Debug, PartialEq, Eq)]
+    struct Keywords {
+        r#type: u8,
+        r#match: u8,
+    }
+
+    // No keyword in Rust 2021, the edition of this crate.
+    #[derive(Refield, Debug, PartialEq, Eq)]
+    struct Generation {
+        gen: u8,
+    }
+
+    #[test]
+    fn a_name_can_be_a_keyword_of_a_later_edition() {
+        #[derive(Clone, Copy)]
+        struct Raw {
+            gen: u8,
+        }
+        let raw = Raw { gen: 1 };
+        let expected = Generation { gen: 1 };
+        assert_eq!(refield!(Generation { ..raw }), expected);
+        assert_eq!(refield!(Generation { gen: 1, ..raw }), expected);
+        assert_eq!(refield!(Generation { r#gen: 1, ..raw }), expected);
+    }
+
+    #[test]
+    fn raw_identifiers_are_read_by_name() {
+        struct Raw {
+            r#type: u8,
+            r#match: u8,
+        }
+        let raw = Raw {
+            r#type: 1,
+            r#match: 2,
+        };
+        let expected = Keywords {
+            r#type: 1,
+            r#match: 3,
+        };
+        assert_eq!(refield!(Keywords { r#match: 3, ..raw }), expected);
+        assert_eq!(refield!(Keywords { raw.., r#type: 1 }).r#match, 2);
+    }
+}
+
 /// `field: _` takes the declared default instead of reading the source.
 mod written_placeholders {
     use refield::{Refield, refield};
