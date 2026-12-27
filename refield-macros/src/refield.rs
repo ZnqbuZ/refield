@@ -15,7 +15,7 @@ use syn::{
 };
 
 use args::AliasArgs;
-use codegen::{CallInput, ConstructInput, PreparedConstruct, SchemaMacro};
+use codegen::{CallInput, Companion, ConstructInput, PreparedConstruct};
 use field::FieldIr;
 use utils::{
     Errors, UniqueId, associated, attributed, bare, carried, carry, concrete, is_refield, is_self,
@@ -54,7 +54,7 @@ pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
             };
             // Ask the target's companion macro for its schema *at the alias
             // definition site*, so every path in the schema resolves where the alias
-            // was written. The target then calls `alias!`, which
+            // was written. The target then calls `companion!`, which
             // generates an independent companion macro for the alias itself.
             let (vis, ident) = (&item.vis, &item.ident);
             Ok(quote! {
@@ -163,7 +163,7 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
             }
         }
     };
-    let companion = SchemaMacro {
+    let companion = Companion {
         vis: input.vis,
         ident: input.ident,
         check,
@@ -178,7 +178,7 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
 
 pub fn call(input: TokenStream) -> Result<TokenStream> {
     let CallInput {
-        constructor,
+        requested,
         r#as,
         span,
         body,
@@ -186,14 +186,14 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
 
     // Every deferred-context arm forwards the caller's full request (with
     // generic arguments) plus the untouched body tokens.
-    let requested = turbofish(constructor.clone());
+    let requested = turbofish(requested);
     let body = {
         let mut body = Group::new(Delimiter::Brace, body);
         body.set_span(span);
         body
     };
 
-    let (path, literal) = match r#as {
+    let (target, constructor) = match r#as {
         // A qualified path (`<Ty as Trait>::Assoc`) is rejected in
         // struct-expression position on stable Rust (E0658), and a `Ty::Assoc`
         // head is ambiguous (E0223). The explicit schema names the same type,
@@ -212,7 +212,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
         // that is defined lexically inside such an `impl` block. Anywhere else,
         // `rustc` reports the macro as missing, so its name is the diagnostic.
         None => {
-            let segments = &constructor.path.segments;
+            let segments = &requested.path.segments;
             // `Self::Assoc`, `Self::Assoc::<Args>`, and `<Self as Trait>::Assoc`
             // name the same candidate and share one forwarding: the trait is
             // not matched by name here. The candidate schema of the enclosing
@@ -220,7 +220,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
             // check on the *requested* type, so a renamed trait import resolves
             // exactly like the written one, while `<Self as OtherTrait>::Assoc`
             // is rejected unless its schema is named explicitly.
-            let assoc = match &constructor.qself {
+            let assoc = match &requested.qself {
                 None => (segments.len() == 2
                     && segments[0].ident == "Self"
                     && segments[0].arguments.is_none())
@@ -246,19 +246,19 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
                     }
                 });
             }
-            if constructor.qself.is_some() {
+            if requested.qself.is_some() {
                 return Err(Error::new(
-                    constructor.span(),
+                    requested.span(),
                     "associated types require an explicit schema `refield!(<T as Trait>::Assoc as Schema { ... })` or an enclosing `#[refieldable] impl` block",
                 ));
             }
-            if let Some(segment) = associated(&constructor.path) {
+            if let Some(segment) = associated(&requested.path) {
                 return Err(Error::new(
                     segment.span(),
                     "associated types require an explicit schema `refield!(Type::Assoc as Schema { ... })` or an enclosing `#[refieldable] impl` block",
                 ));
             }
-            if is_self(&constructor.path) {
+            if is_self(&requested.path) {
                 let ident = &segments[0].ident;
                 span!(ident.span());
                 return Ok(q! {
@@ -270,24 +270,24 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
                     }
                 });
             }
-            (bare(&constructor.path), constructor.path)
+            (bare(&requested.path), requested.path.clone())
         }
     };
 
     // The requested type keeps every generic argument and qualifier: the
-    // schema identity check runs on it. The literal path uses the explicit
-    // schema instead when the requested type is not a struct literal.
-    let literal = turbofish(TypePath {
+    // schema identity check runs on it. The literal is written with the explicit
+    // schema instead, if there is one: the requested type may not name a struct.
+    let constructor = turbofish(TypePath {
         attrs: Vec::new(),
         qself: None,
-        path: literal,
+        path: constructor,
     });
 
     Ok(quote! {
-        #path! {
+        #target! {
             @__refield_call
             (#requested),
-            (#literal),
+            (#constructor),
             #body
         }
     })
@@ -297,7 +297,7 @@ pub fn construct(input: TokenStream) -> Result<TokenStream> {
     let construct = parse2::<ConstructInput>(input.clone())?;
     let Some(attr) = construct
         .body
-        .fields
+        .entries
         .iter()
         .find_map(|entry| entry.attrs.first())
     else {
@@ -317,7 +317,7 @@ pub fn construct(input: TokenStream) -> Result<TokenStream> {
     };
     let entries = construct
         .body
-        .fields
+        .entries
         .iter()
         .enumerate()
         .map(|(index, entry)| {
@@ -343,13 +343,13 @@ pub fn prepared(input: TokenStream) -> Result<TokenStream> {
     let mut indices = (0..).map(Index::from);
     construct
         .body
-        .fields
+        .entries
         .retain(|_| indices.next().is_some_and(|index| left.contains(&index)));
     Ok(construct.expand())
 }
 
-pub fn alias(input: TokenStream) -> Result<TokenStream> {
-    parse2::<SchemaMacro>(input).map(ToTokens::into_token_stream)
+pub fn companion(input: TokenStream) -> Result<TokenStream> {
+    parse2::<Companion>(input).map(ToTokens::into_token_stream)
 }
 
 /// Expand what a carrier is for once `rustc` has processed the attributes in it: a
@@ -433,13 +433,13 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
                         };
                     },
                 };
-                let assoc = assoc.iter().map(|(key, path)| {
+                let assoc = assoc.iter().map(|(key, target)| {
                     quote! {
                         (@assoc #key, ($($requested:tt)+), { $($body:tt)* }) => {
-                            #path! {
+                            #target! {
                                 @__refield_call
                                 ($($requested)+),
-                                (#path),
+                                (#target),
                                 { $($body)* }
                             }
                         };

@@ -50,8 +50,8 @@ pub fn prepared(input: TokenStream) -> TokenStream {
 
 #[doc(hidden)]
 #[proc_macro]
-pub fn alias(input: TokenStream) -> TokenStream {
-    refield::alias(input.into())
+pub fn companion(input: TokenStream) -> TokenStream {
+    refield::companion(input.into())
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

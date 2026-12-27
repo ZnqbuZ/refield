@@ -1841,7 +1841,7 @@ fn the_output_names_no_path_to_the_crate() {
     assert_eq!(output, expected);
 
     let output = compact(derive(quote! { struct Sample { a: u8 } }).unwrap());
-    for name in ["$crate::construct!", "$crate::alias!"] {
+    for name in ["$crate::construct!", "$crate::companion!"] {
         assert!(output.contains(name), "`{output}`");
     }
     assert!(!output.contains("refield::"), "`{output}`");

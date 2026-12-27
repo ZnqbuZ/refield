@@ -9,24 +9,24 @@ use syn::{
     TypePath, Visibility, WhereClause, braced,
 };
 
-use super::field::{DefaultRule, FieldIr};
+use super::field::{DefaultValue, FieldIr};
 use super::utils::{UniqueId, is_place, lints, member_to_string, parse, qs};
 
-/// Emit the companion macro shared by `#[derive(Refield)]` structs and
-/// `#[refieldable] type` aliases.
+/// The companion macro of a `#[derive(Refield)]` struct or of a
+/// `#[refieldable] type` alias, which hands its schema to `construct!`.
 ///
-/// Both spellings carry the same schema; the only difference is which
-/// constructor the direct (body-only) arm uses. An alias calls its target's
-/// `@__refield_alias` arm at the alias definition site, which hands the schema
-/// to `alias!` to generate an alias companion macro with its own identity.
-pub(super) struct SchemaMacro {
+/// Both carry the same schema; the only difference is which constructor the
+/// direct (body-only) arm uses. An alias calls its target's `@__refield_alias`
+/// arm at the alias definition site, which hands the schema to `companion!` to
+/// generate an alias companion macro with its own identity.
+pub(super) struct Companion {
     pub(super) vis: Visibility,
     pub(super) ident: Ident,
     pub(super) check: Ident,
     pub(super) schema: TokenStream,
 }
 
-impl Parse for SchemaMacro {
+impl Parse for Companion {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         parse!(input =>
             (vis: Visibility),
@@ -37,7 +37,7 @@ impl Parse for SchemaMacro {
     }
 }
 
-impl ToTokens for SchemaMacro {
+impl ToTokens for Companion {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let Self {
             vis,
@@ -89,7 +89,7 @@ impl ToTokens for SchemaMacro {
                     #call
                 };
                 (@__refield_alias ($($vis:tt)*), $ident:tt) => {
-                    $crate::alias! {
+                    $crate::companion! {
                         ($($vis)*),
                         $ident,
                         #check,
@@ -159,9 +159,9 @@ impl ToTokens for Helper<'_> {
     }
 }
 
-/// A `refield!(Constructor as Schema { ... })` request.
+/// A `refield!(Requested as Schema { ... })` request.
 pub(super) struct CallInput {
-    pub(super) constructor: TypePath,
+    pub(super) requested: TypePath,
     /// The schema written after `as`, if any.
     pub(super) r#as: Option<Path>,
     /// The span of the body's braces.
@@ -171,7 +171,7 @@ pub(super) struct CallInput {
 
 impl Parse for CallInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let constructor = input.parse()?;
+        let requested = input.parse()?;
         let r#as = if input.peek(Token![as]) {
             input.parse::<Token![as]>()?;
             Some(input.parse()?)
@@ -188,7 +188,7 @@ impl Parse for CallInput {
             return Err(input.error("unexpected tokens after struct initialization body"));
         }
         Ok(Self {
-            constructor,
+            requested,
             r#as,
             span,
             body,
@@ -197,9 +197,9 @@ impl Parse for CallInput {
 }
 
 pub(super) struct ConstructBody {
-    pub(super) fields: Vec<FieldValue>,
+    pub(super) entries: Vec<FieldValue>,
     /// The source, written either first as `source..` or last as `..source`.
-    pub(super) rest: Option<Expr>,
+    pub(super) source: Option<Expr>,
     /// Whether the source was written first. A source written first is read
     /// before the written fields; one written last is read after them.
     pub(super) front: bool,
@@ -208,8 +208,8 @@ pub(super) struct ConstructBody {
 impl ConstructBody {
     /// Parse a source written first, `source..`, if the next entry is one.
     ///
-    /// No field can be mistaken for it: a field starts with attributes or a
-    /// member, and neither parses as a range with a start and no end.
+    /// No entry can be mistaken for it: one starts with attributes or a member,
+    /// and neither parses as a range with a start and no end.
     fn source(input: ParseStream<'_>) -> Result<Option<Expr>> {
         let fork = input.fork();
         let front = fork.parse::<Expr>().is_ok_and(|expr| {
@@ -234,13 +234,13 @@ impl ConstructBody {
 
 impl Parse for ConstructBody {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let mut rest = Self::source(input)?;
-        let front = rest.is_some();
+        let mut source = Self::source(input)?;
+        let front = source.is_some();
         if front && !input.is_empty() {
             input.parse::<Token![,]>()?;
         }
 
-        let mut fields = Vec::new();
+        let mut entries = Vec::new();
         while !input.is_empty() {
             if input.peek(Token![..]) {
                 let dots = input.parse::<Token![..]>()?;
@@ -250,7 +250,7 @@ impl Parse for ConstructBody {
                         "the source is already written first as `source..`",
                     ));
                 }
-                rest = Some(input.parse()?);
+                source = Some(input.parse()?);
                 if !input.is_empty() {
                     return Err(input.error("cannot have a comma or fields after `..`"));
                 }
@@ -262,7 +262,7 @@ impl Parse for ConstructBody {
                     "`source..` must be the first entry in the body",
                 ));
             }
-            fields.push(input.parse()?);
+            entries.push(input.parse()?);
             if !input.is_empty() {
                 input.parse::<Token![,]>()?;
             }
@@ -271,18 +271,18 @@ impl Parse for ConstructBody {
         // A value written last would have to be evaluated after the written
         // fields, yet bound before the automatic fields read it. Without
         // written fields, there is nothing to evaluate before it.
-        if let Some(rest) = rest
+        if let Some(source) = source
             .as_ref()
-            .filter(|rest| !front && !fields.is_empty() && !is_place(rest))
+            .filter(|source| !front && !entries.is_empty() && !is_place(source))
         {
             return Err(Error::new_spanned(
-                rest,
+                source,
                 "a value source cannot follow written fields; write it first as `source..`, or bind it to a local and spread the local",
             ));
         }
         Ok(Self {
-            fields,
-            rest,
+            entries,
+            source,
             front,
         })
     }
@@ -318,11 +318,11 @@ impl ConstructInput {
         // generic arguments.
         let marker = format_ident!("__refield_marker", span = Span::mixed_site());
         let base = format_ident!("__refield_base", span = Span::mixed_site());
-        let source = format_ident!("__refield_source", span = Span::mixed_site());
+        let local = format_ident!("__refield_source", span = Span::mixed_site());
 
         // Where automatic fields read their values from. A place is read
         // directly per field; a value source is bound once below.
-        let place = body.rest.as_ref().is_some_and(is_place);
+        let place = body.source.as_ref().is_some_and(is_place);
         // A read that fails (the source lacks the field, holds another type,
         // or is borrowed or moved) is an error in the source the user wrote,
         // so every read spans that source, from its first token to its last.
@@ -330,7 +330,7 @@ impl ConstructInput {
         // so they still count as generated code.
         let (open, close) = {
             let mut spans = body
-                .rest
+                .source
                 .to_token_stream()
                 .into_iter()
                 .map(|tree| tree.span());
@@ -341,13 +341,13 @@ impl ConstructInput {
                 Span::mixed_site().located_at(last),
             )
         };
-        let rest = body.rest.as_ref().map(|rest| {
+        let source = body.source.as_ref().map(|source| {
             if place {
-                rest.to_token_stream()
+                source.to_token_stream()
             } else {
-                let mut source = source.clone();
-                source.set_span(open);
-                quote! { #source }
+                let mut local = local.clone();
+                local.set_span(open);
+                quote! { #local }
             }
         });
 
@@ -355,7 +355,7 @@ impl ConstructInput {
         // schema's declaration order.
         let (written, automatic) = {
             let members = body
-                .fields
+                .entries
                 .iter()
                 .map(|field| member_to_string(&field.member))
                 .collect::<HashSet<_>>();
@@ -366,14 +366,14 @@ impl ConstructInput {
         };
         // Whether an automatic field reads the source outside the
         // `#[allow(deprecated)]` of a deprecated target field.
-        let reads = body.rest.is_some() && automatic.iter().any(|field| !field.deprecated);
+        let reads = body.source.is_some() && automatic.iter().any(|field| !field.deprecated);
 
         // The value of a field that is not read from the source, if it declares
         // one.
         let default = |field: &FieldIr| match &field.default {
-            DefaultRule::None => None,
-            DefaultRule::Trait(span) => Some(qs! { *span => ::core::default::Default::default() }),
-            DefaultRule::Method(helper) => {
+            DefaultValue::None => None,
+            DefaultValue::Trait(span) => Some(qs! { *span => ::core::default::Default::default() }),
+            DefaultValue::Helper(helper) => {
                 Some(qs! { helper.span() => #requested::#helper(#marker) })
             }
         };
@@ -383,7 +383,7 @@ impl ConstructInput {
         let fills = automatic
             .into_iter()
             .filter_map(|field| {
-                let Some(rest) = &rest else {
+                let Some(source) = &source else {
                     return default(field).map(|default| (field, default));
                 };
                 let read = {
@@ -392,7 +392,7 @@ impl ConstructInput {
                         Member::Named(ident) => ident.set_span(close),
                         Member::Unnamed(index) => index.span = close,
                     }
-                    let mut group = Group::new(Delimiter::Parenthesis, rest.clone());
+                    let mut group = Group::new(Delimiter::Parenthesis, source.clone());
                     group.set_span(open);
                     let r#ref = field.r#ref.then(|| qs! { open => & });
                     qs! { close => #r#ref #group.#member }
@@ -432,7 +432,7 @@ impl ConstructInput {
         // parentheses, expected types, and temporary lifetime extension are
         // the ones of a native struct literal. Only `_`, which no literal
         // accepts, is replaced by the default that the field declares.
-        let written = body.fields.iter().map(|field| {
+        let written = body.entries.iter().map(|field| {
             // Rust 2024 passes `_` through an `expr` fragment of a
             // `macro_rules!`, in an invisible group.
             let mut expr = &field.expr;
@@ -477,19 +477,19 @@ impl ConstructInput {
         // it is always dropped after the construction, at the end of the
         // expansion.
         let bind = body
-            .rest
+            .source
             .as_ref()
             .filter(|_| !place)
-            .map(|rest| quote! { let #source = #rest; });
+            .map(|source| quote! { let #local = #source; });
         // A place that no automatic field reads is still touched, so it counts
         // as used; `let _ = place;` never moves or reads it. A place read only
         // under `#[allow(deprecated)]` is touched as well, so its own lints (a
         // deprecated static, say) are still reported.
         let touch = body
-            .rest
+            .source
             .as_ref()
             .filter(|_| place && !reads)
-            .map(|rest| quote! { let _ = #rest; });
+            .map(|source| quote! { let _ = #source; });
 
         // How long the temporaries in the tail of a block live depends on the edition of
         // its braces. In these ones of a Rust 2021 crate, they live to the end of the

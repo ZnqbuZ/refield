@@ -11,23 +11,23 @@ use super::codegen::Helper;
 use super::utils::{Errors, block, is_const, member_to_string, merge, parse, qs};
 
 /// How a missing field value is produced.
-pub(super) enum DefaultRule {
+pub(super) enum DefaultValue {
     /// No default value.
     None,
     /// Bare `default` without an expression: expands inline to `Default::default()`.
     Trait(Span),
     /// Custom `default = expr`: names the generated helper method.
-    Method(Ident),
+    Helper(Ident),
 }
 
-impl Parse for DefaultRule {
+impl Parse for DefaultValue {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         if input.is_empty() {
             return Ok(Self::None);
         }
         if input.peek(Token![fn]) {
             input.parse::<Token![fn]>()?;
-            return Ok(Self::Method(Ident::parse_any(input)?));
+            return Ok(Self::Helper(Ident::parse_any(input)?));
         }
         let keyword = input.parse::<Ident>()?;
         if keyword != "default" {
@@ -37,12 +37,12 @@ impl Parse for DefaultRule {
     }
 }
 
-impl ToTokens for DefaultRule {
+impl ToTokens for DefaultValue {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         match self {
             Self::None => {}
             Self::Trait(span) => tokens.extend(qs! { *span => default }),
-            Self::Method(ident) => tokens.extend(qs! { ident.span() => fn #ident }),
+            Self::Helper(ident) => tokens.extend(qs! { ident.span() => fn #ident }),
         }
     }
 }
@@ -56,7 +56,7 @@ pub(super) struct FieldIr {
     pub(super) target: Member,
     /// Whether the field reads the source by reference.
     pub(super) r#ref: bool,
-    pub(super) default: DefaultRule,
+    pub(super) default: DefaultValue,
     /// Whether the target field carries `#[deprecated]`. The definition site is
     /// the only place this can be observed: at the call site the macro would
     /// have to write the field name to read it, which is exactly the lint.
@@ -90,7 +90,7 @@ impl FieldIr {
 
         let default = match &args.default {
             Some(default) => match &**default {
-                Override::Inherit => DefaultRule::Trait(default.span()),
+                Override::Inherit => DefaultValue::Trait(default.span()),
                 Override::Explicit(args::Default {
                     where_clause,
                     value,
@@ -98,7 +98,7 @@ impl FieldIr {
                     // The helper's name points at the user's expression in
                     // diagnostics, but carries the macro's hygiene, so lints on
                     // the name itself are not reported against user code.
-                    let ident = format_ident!(
+                    let helper = format_ident!(
                         "{check}_default_{}",
                         member_to_string(&target),
                         span = Span::mixed_site().located_at(default.span())
@@ -107,7 +107,7 @@ impl FieldIr {
                         Helper {
                             attrs: &field.attrs,
                             vis: &field.vis,
-                            ident: &ident,
+                            ident: &helper,
                             output: &field.ty,
                             where_clause: where_clause.as_ref(),
                             body: block(value),
@@ -115,10 +115,10 @@ impl FieldIr {
                         }
                         .into_token_stream(),
                     );
-                    DefaultRule::Method(ident)
+                    DefaultValue::Helper(helper)
                 }
             },
-            None => DefaultRule::None,
+            None => DefaultValue::None,
         };
         // Only the path's last segment is compared, so renamed imports
         // of `deprecated` from `core` cannot hide it; a procedural macro
@@ -166,7 +166,7 @@ impl Parse for FieldIr {
         parse!(input => {
             target: Member,
             r#ref: bool,
-            (default: DefaultRule),
+            (default: DefaultValue),
             deprecated: bool,
         })
     }
