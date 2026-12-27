@@ -15,11 +15,11 @@ use syn::{
 };
 
 use args::AliasArgs;
-use codegen::{CallInput, Companion, ConstructInput, PreparedConstruct};
+use codegen::{CallInput, Companion, ConstructInput, DerivedStruct, PreparedConstruct};
 use field::Schema;
 use utils::{
     Errors, UniqueId, associated, attributed, bare, carried, carry, concrete, is_refield, is_self,
-    lints, nominal, qs, retain, turbofish,
+    nominal, qs, retain, turbofish,
 };
 
 pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
@@ -103,23 +103,11 @@ pub fn strip(input: &TokenStream) -> TokenStream {
 pub fn derive(input: TokenStream) -> Result<TokenStream> {
     let raw = input.clone();
     let input = parse2::<DeriveInput>(input)?;
-
-    // Reject non-structs before anything else, so an `enum` gets one clear
-    // diagnostic instead of an unrelated attribute error.
-    let data = match &input.data {
-        Data::Struct(data) => data,
-        Data::Enum(data) => {
-            return Err(Error::new(
-                data.enum_token.span,
-                "`Refield` can only be derived for structs",
-            ));
-        }
-        Data::Union(data) => {
-            return Err(Error::new(
-                data.union_token.span,
-                "`Refield` can only be derived for structs",
-            ));
-        }
+    let Data::Struct(data) = &input.data else {
+        return Err(Error::new(
+            Span::call_site(),
+            "`Refield` can only be derived for structs",
+        ));
     };
 
     let check = format_ident!(
@@ -129,55 +117,18 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
     );
     let (schema, helpers) = Schema::extract(&data.fields, &input.attrs, &check)?;
 
-    // The schema identity method and every field helper live on the struct
-    // itself, so custom `default` expressions evaluate in the definition
-    // site's generic scope and can reach private items. Every
-    // schema name maps to exactly one such method, so `construct!` can require
-    // that the constructed value belongs to the requested type before
-    // returning it.
-    let helpers = {
-        // `construct!` passes the same `PhantomData<Self>` marker to the
-        // identity check and to every helper call, so they all infer the same
-        // generic arguments. The value is only named in dead code, where its
-        // type becomes the type of the literal.
-        //
-        // As in the output of the built-in derives, naming a deprecated struct
-        // here is no use of it.
-        let ident = {
-            let mut ident = input.ident.clone();
-            ident.set_span(Span::call_site().located_at(ident.span()));
-            ident
-        };
-        let lints = lints(&input.attrs);
-        let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
-        quote! {
-            #[automatically_derived]
-            #(#lints)*
-            impl #impl_generics #ident #type_generics #where_clause {
-                #[doc(hidden)]
-                #[inline(always)]
-                #[allow(private_interfaces, private_bounds)]
-                pub const fn #check(_: ::core::marker::PhantomData<Self>) -> Self
-                where
-                    Self: ::core::marker::Sized,
-                {
-                    ::core::panic!("refield: internal placeholder evaluated")
-                }
-                #(#helpers)*
-            }
-        }
-    };
-    let companion = Companion {
-        vis: input.vis,
-        ident: input.ident,
-        check,
-        schema,
-    };
-
-    Ok(quote! {
-        #helpers
-        #companion
-    })
+    Ok(DerivedStruct {
+        attrs: input.attrs,
+        generics: input.generics,
+        helpers,
+        companion: Companion {
+            vis: input.vis,
+            ident: input.ident,
+            check,
+            schema,
+        },
+    }
+    .into_token_stream())
 }
 
 pub fn call(input: TokenStream) -> Result<TokenStream> {

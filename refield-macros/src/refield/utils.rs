@@ -10,10 +10,11 @@ use std::mem;
 use std::sync::Mutex;
 use syn::ext::IdentExt;
 use syn::parse::Parse;
+use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    Attribute, Block, Data, DeriveInput, Error, Expr, Item, Member, Meta, MetaList, Path,
-    PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp, parse2,
+    Attribute, Block, Data, DeriveInput, Error, Expr, Field, Index, Item, Member, Meta, MetaList,
+    Path, PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp, parse2,
 };
 use unicode_ident::is_xid_continue;
 
@@ -207,6 +208,19 @@ pub(super) fn is_const(expr: &Expr) -> bool {
     }
 }
 
+/// The member that the field at `index` is in a literal.
+pub(super) fn member(field: &Field, index: usize) -> Member {
+    match &field.ident {
+        // Always raw: a name that is no keyword in the edition of the struct
+        // may be one where the literal is, or the other way round.
+        Some(ident) => Member::Named(Ident::new_raw(&ident.unraw().to_string(), ident.span())),
+        None => Member::Unnamed(Index {
+            index: index as u32,
+            span: field.ty.span(),
+        }),
+    }
+}
+
 /// `to_string` for syntax that does not implement `Display`: what messages and
 /// generated names call it, without the `r#` of raw identifiers.
 pub(super) trait ToStringExt {
@@ -286,6 +300,20 @@ pub(super) fn turbofish(mut ty: TypePath) -> TypePath {
         }
     }
     ty
+}
+
+/// Whether an item with `attrs` is marked `#[deprecated]`.
+///
+/// Only the path's last segment is compared, so renamed imports of `deprecated`
+/// from `core` cannot hide it; a procedural macro that injects the attribute
+/// downstream is still invisible here, which conservatively means no `allow`.
+pub(super) fn is_deprecated(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path()
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "deprecated")
+    })
 }
 
 /// The lint levels among `attrs`, for what is generated from the item: like the

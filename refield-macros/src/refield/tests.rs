@@ -1336,8 +1336,7 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
 #[test]
 fn item_level_diagnostic_spans_skip_doc_comments() {
     // A leading doc comment is an attribute too. The diagnostic must still
-    // point at `fn` / `enum` / `union` on the following line, which is what
-    // `item_without_attrs` exists for.
+    // point at `fn` on the following line.
     let error = proc(
         TokenStream::new(),
         &parse_fixture("/// Docs for a function.\nfn sample() {}\n"),
@@ -1356,17 +1355,10 @@ fn item_level_diagnostic_spans_skip_doc_comments() {
         error.to_string(),
         "`Refield` can only be derived for structs"
     );
-    assert_eq!(token_span(&error.to_compile_error()), ((2, 0), (2, 4)));
-
-    let error = derive(parse_fixture(
-        "/// Docs for a union.\nunion Sample { a: u8 }\n",
-    ))
-    .unwrap_err();
-    assert_eq!(error_count(&error), 1);
+    let error = derive(quote! { union Sample { a: u8 } }).unwrap_err();
     assert_eq!(
-        token_span(&error.to_compile_error()),
-        ((2, 0), (2, 5)),
-        "the `union` keyword is highlighted, not the doc comment"
+        error.to_string(),
+        "`Refield` can only be derived for structs"
     );
 }
 

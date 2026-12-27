@@ -6,8 +6,8 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::token::Brace;
 use syn::{
-    Attribute, Error, Expr, ExprRange, FieldValue, Index, Member, Path, RangeLimits, Result, Token,
-    Type, TypePath, Visibility, WhereClause, braced,
+    Attribute, Error, Expr, ExprRange, FieldValue, Generics, Index, Member, Path, RangeLimits,
+    Result, Token, TypePath, Visibility, braced,
 };
 
 use super::field::{DefaultValue, FieldIr, Schema};
@@ -113,47 +113,58 @@ impl ToTokens for Companion {
     }
 }
 
-/// The helper method generated on the target struct for a `default` expression.
-pub(super) struct Helper<'f> {
-    pub(super) attrs: &'f [Attribute],
-    pub(super) vis: &'f Visibility,
-    pub(super) ident: &'f Ident,
-    pub(super) output: &'f Type,
-    pub(super) where_clause: Option<&'f WhereClause>,
-    pub(super) body: TokenStream,
-    pub(super) konst: bool,
+/// What is generated for a struct: the identity method, the field helpers, and
+/// the companion macro.
+///
+/// The methods live on the struct itself, so custom defaults evaluate in the
+/// definition site's generic scope and can reach private items. Every schema
+/// name maps to exactly one identity method, so `construct!` can require that
+/// the constructed value belongs to the requested type before returning it.
+pub(super) struct DerivedStruct {
+    pub(super) attrs: Vec<Attribute>,
+    pub(super) generics: Generics,
+    pub(super) helpers: Vec<TokenStream>,
+    pub(super) companion: Companion,
 }
 
-impl ToTokens for Helper<'_> {
+impl ToTokens for DerivedStruct {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let Self {
             attrs,
-            vis,
-            ident,
-            output,
-            where_clause,
-            body,
-            konst,
+            generics,
+            helpers,
+            companion,
         } = self;
+        let Companion { ident, check, .. } = companion;
         let lints = lints(attrs);
-        let predicates = where_clause.iter().flat_map(|clause| &clause.predicates);
-        let konst = konst.then(|| quote! { const });
-        // The body is the user's expression, so only the lints of the
-        // generated signature are allowed. Lints on the generated
-        // name (`non_snake_case`, `dead_code`) never reach the user: the name
-        // carries the macro's hygiene.
+        let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
+        // As in the output of the built-in derives, naming a deprecated struct
+        // here is no use of it.
+        let target = {
+            let mut ident = ident.clone();
+            ident.set_span(Span::call_site().located_at(ident.span()));
+            ident
+        };
+        // `construct!` passes the same `PhantomData<Self>` marker to the
+        // identity check and to every helper call, so they all infer the same
+        // generic arguments. The value is only named in dead code, where its
+        // type becomes the type of the literal.
         tokens.extend(quote! {
-            #[doc(hidden)]
-            #[inline(always)]
+            #[automatically_derived]
             #(#lints)*
-            #[allow(private_interfaces, private_bounds)]
-            #vis #konst fn #ident(_: ::core::marker::PhantomData<Self>) -> #output
-            where
-                #(#predicates,)*
-                (#output): ::core::marker::Sized,
-            {
-                #body
+            impl #impl_generics #target #type_generics #where_clause {
+                #[doc(hidden)]
+                #[inline(always)]
+                #[allow(private_interfaces, private_bounds)]
+                pub const fn #check(_: ::core::marker::PhantomData<Self>) -> Self
+                where
+                    Self: ::core::marker::Sized,
+                {
+                    ::core::panic!("refield: internal placeholder evaluated")
+                }
+                #(#helpers)*
             }
+            #companion
         });
     }
 }

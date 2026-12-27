@@ -1,14 +1,13 @@
 use darling::util::Override;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
-use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
-use syn::spanned::Spanned;
-use syn::{Attribute, Field, Fields, Index, Member, Result, Token};
+use syn::{Attribute, Field, Fields, Member, Result, Token};
 
 use super::args::{self, FieldArgs, StructArgs};
-use super::codegen::Helper;
-use super::utils::{Errors, ToStringExt, block, is_const, merge, parse, qs};
+use super::utils::{
+    Errors, ToStringExt, block, is_const, is_deprecated, lints, member, merge, parse, qs,
+};
 
 /// How a missing field value is produced.
 pub(super) enum DefaultValue {
@@ -55,11 +54,11 @@ pub(super) struct FieldIr {
 }
 
 impl FieldIr {
-    /// Extract what `field` says, with `base` for what it leaves to its struct.
+    /// Extract what `field` says, with `base` for what it leaves to its struct,
+    /// and add the method of a custom default to `helpers`.
     ///
-    /// A custom `default` expression becomes an inherent helper method on the
-    /// target struct, pushed to `helpers`, so it evaluates in the definition
-    /// site's scope.
+    /// The method is an inherent one of the target struct, so the default
+    /// evaluates in the definition site's scope.
     fn new(
         field: &Field,
         index: usize,
@@ -67,63 +66,60 @@ impl FieldIr {
         check: &Ident,
         helpers: &mut Vec<TokenStream>,
     ) -> Result<Self> {
-        let target = match &field.ident {
-            // Always raw: a name that is no keyword in the edition of the struct
-            // may be one in the edition of the caller, or the other way round.
-            Some(ident) => Member::Named(Ident::new_raw(&ident.unraw().to_string(), ident.span())),
-            None => Member::Unnamed(Index {
-                index: index as u32,
-                span: field.ty.span(),
-            }),
-        };
+        let Field { attrs, vis, ty, .. } = field;
+        let target = member(field, index);
+        let FieldArgs { r#ref, default } = merge(attrs)?;
 
-        let args = merge::<FieldArgs>(&field.attrs)?;
-
-        let default = args.default.map(|default| match &*default {
+        let default = default.map(|default| match &*default {
             Override::Inherit => DefaultValue::Trait(default.span()),
             Override::Explicit(args::Default {
                 where_clause,
                 value,
             }) => {
-                // The helper's name points at the user's expression in
-                // diagnostics, but carries the macro's hygiene, so lints on
-                // the name itself are not reported against user code.
+                let lints = lints(attrs);
+                let konst = is_const(value).then(|| quote! { const });
+                // The name points at the user's expression in diagnostics, but
+                // carries the macro's hygiene, so lints on the name itself are
+                // not reported against user code.
                 let helper = format_ident!(
                     "{check}_default_{}",
                     target.to_string(),
                     span = Span::mixed_site().located_at(default.span())
                 );
-                helpers.push(
-                    Helper {
-                        attrs: &field.attrs,
-                        vis: &field.vis,
-                        ident: &helper,
-                        output: &field.ty,
-                        where_clause: where_clause.as_ref(),
-                        body: block(value),
-                        konst: is_const(value),
+                let predicates = where_clause.iter().flat_map(|clause| &clause.predicates);
+                let body = block(value);
+                // The body is the user's expression, so only the lints of the
+                // generated signature are allowed. Lints on the generated name
+                // (`non_snake_case`, `dead_code`) never reach the user: the name
+                // carries the macro's hygiene.
+                //
+                // `struct Target<T: ?Sized> { value: T }` still derives: only a
+                // method that returns the field needs it to be `Sized`. Clippy
+                // compares the source text of the type with the parameters that
+                // have a bound where they are declared. In parentheses it is the
+                // text of the derive.
+                helpers.push(quote! {
+                    #[doc(hidden)]
+                    #[inline(always)]
+                    #(#lints)*
+                    #[allow(private_interfaces, private_bounds)]
+                    #vis #konst fn #helper(_: ::core::marker::PhantomData<Self>) -> #ty
+                    where
+                        #(#predicates,)*
+                        (#ty): ::core::marker::Sized,
+                    {
+                        #body
                     }
-                    .into_token_stream(),
-                );
+                });
                 DefaultValue::Helper(helper)
             }
-        });
-        // Only the path's last segment is compared, so renamed imports
-        // of `deprecated` from `core` cannot hide it; a procedural macro
-        // that injects the attribute downstream is still invisible here,
-        // which conservatively means no `allow`.
-        let deprecated = field.attrs.iter().any(|attr| {
-            attr.path()
-                .segments
-                .last()
-                .is_some_and(|segment| segment.ident == "deprecated")
         });
 
         Ok(Self {
             target,
-            r#ref: args.r#ref.unwrap_or(base.r#ref),
+            r#ref: r#ref.unwrap_or(base.r#ref),
             default,
-            deprecated,
+            deprecated: is_deprecated(&field.attrs),
         })
     }
 }
