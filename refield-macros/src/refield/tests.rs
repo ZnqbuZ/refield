@@ -496,6 +496,21 @@ fn a_callback_has_nothing_that_the_user_wrote() {
 }
 
 #[test]
+fn only_a_range_without_an_end_is_a_source() {
+    let input = |body| construct(construct_input(body));
+    for source in [
+        quote! { raw.., },
+        quote! { raw.. },
+        quote! { (first..last).. },
+    ] {
+        input(source.clone()).unwrap_or_else(|error| panic!("`{source}`: {error}"));
+    }
+    for other in [quote! { raw..other }, quote! { raw..=other }] {
+        assert!(input(other.clone()).is_err(), "`{other}`");
+    }
+}
+
+#[test]
 fn construct_consumes_an_unused_place_once() {
     let input = quote! {
         __refield_check_test,
@@ -941,6 +956,29 @@ fn companion_and_check_identifiers_are_unique_across_derives() {
     assert_eq!(seq4, "0");
 
     assert!(first_macro.starts_with("__refield__Duplicate__IN__"));
+}
+
+/// One `macro_rules!` definition generates structs that read the same and share
+/// every position except those of the tokens passed by the caller. `seq` starts
+/// over in every crate, so the hash has to tell them apart by these positions.
+#[test]
+fn identifiers_distinguish_structs_generated_by_one_macro_rules_definition() {
+    let generate = |argument: &str| {
+        let ty = parse_fixture(argument);
+        let file = derive_file(quote! {
+            struct Generated { value: #ty }
+        });
+        [
+            check_method(derived_impl(&file)).sig.ident.to_string(),
+            companion_macro_ident(&file, "Generated"),
+        ]
+    };
+    for (first, second) in generate("u8").iter().zip(&generate("\n    u8")) {
+        // Both are the first with their hash, as they would be in two crates.
+        let first = first.strip_suffix("_0").expect("a hash of its own");
+        let second = second.strip_suffix("_0").expect("a hash of its own");
+        assert_ne!(first, second);
+    }
 }
 
 // -----------------------------------------------------------------------

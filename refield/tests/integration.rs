@@ -4797,6 +4797,191 @@ mod unannotated_inference {
 // 44. Evaluation, names, references, and defaults in detail
 // ---------------------------------------------------------------------------
 
+/// Dropping a future in the middle of a construction cleans up what a native
+/// literal would.
+mod cancellation {
+    use super::{DropLogger, Events};
+    use refield::{Refield, refield};
+    use std::future::{Future, pending};
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    thread_local!(static LOG: Events = const { Events::new(Vec::new()) });
+
+    fn labeled(label: &'static str) -> DropLogger {
+        DropLogger { label, log: &LOG }
+    }
+
+    #[allow(dead_code)]
+    struct Raw {
+        a: DropLogger,
+        b: DropLogger,
+        c: DropLogger,
+        spare: DropLogger,
+    }
+
+    fn raw() -> Raw {
+        Raw {
+            a: labeled("raw.a"),
+            b: labeled("raw.b"),
+            c: labeled("raw.c"),
+            spare: labeled("raw.spare"),
+        }
+    }
+
+    #[allow(dead_code)]
+    #[derive(Refield)]
+    struct Target {
+        a: DropLogger,
+        b: DropLogger,
+        c: DropLogger,
+    }
+
+    /// Poll the future once, drop it, and return what was dropped.
+    fn cancelled(future: impl Future<Output = Target>) -> Vec<&'static str> {
+        LOG.take();
+        {
+            let mut future = pin!(future);
+            let poll = future
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()));
+            assert!(matches!(poll, Poll::Pending));
+            assert!(LOG.with_borrow(Vec::is_empty), "nothing is dropped early");
+        }
+        LOG.take()
+    }
+
+    #[test]
+    fn a_cancelled_construction_drops_the_same_as_a_native_one() {
+        let native = cancelled(async {
+            let raw = raw();
+            Target {
+                a: labeled("a"),
+                b: pending().await,
+                c: raw.c,
+            }
+        });
+        let place = cancelled(async {
+            let raw = raw();
+            refield!(Target {
+                a: labeled("a"),
+                b: pending().await,
+                ..raw
+            })
+        });
+        assert_eq!(place, native);
+
+        // Read first: what was moved out of the source belongs to the literal.
+        let native = cancelled(async {
+            let raw = raw();
+            Target {
+                c: raw.c,
+                a: labeled("a"),
+                b: pending().await,
+            }
+        });
+        let value = cancelled(async {
+            refield!(Target {
+                raw()..,
+                a: labeled("a"),
+                b: pending().await,
+            })
+        });
+        assert_eq!(value, native);
+        for label in ["a", "raw.a", "raw.b", "raw.c", "raw.spare"] {
+            assert_eq!(value.iter().filter(|event| **event == label).count(), 1);
+        }
+    }
+}
+
+/// Expressions that arrive from a `macro_rules!` in an invisible group.
+mod expressions_from_fragments {
+    use refield::{Refield, refield};
+
+    struct Raw {
+        name: String,
+        count: u8,
+        rest: String,
+    }
+
+    fn raw() -> Raw {
+        Raw {
+            name: "name".into(),
+            count: 1,
+            rest: "rest".into(),
+        }
+    }
+
+    #[derive(Refield, Debug, PartialEq, Eq)]
+    struct Target {
+        name: String,
+        count: u8,
+    }
+
+    macro_rules! counted {
+        ($raw:expr) => {
+            Target! { count: 2, ..$raw }
+        };
+    }
+
+    #[test]
+    fn a_place_is_read_in_place() {
+        struct Holder {
+            raw: Raw,
+        }
+        let expected = |count| Target {
+            name: "name".into(),
+            count,
+        };
+        let holder = Holder { raw: raw() };
+        assert_eq!(counted!(holder.raw), expected(2));
+        assert_eq!((holder.raw.count, &*holder.raw.rest), (1, "rest"));
+        let boxed = Box::new(raw());
+        assert_eq!(counted!(boxed), expected(2));
+        assert_eq!(boxed.rest, "rest");
+    }
+
+    macro_rules! defaulted {
+        ($default:expr) => {
+            #[derive(Refield)]
+            struct Defaulted {
+                #[refield(default = $default)]
+                count: u8,
+            }
+        };
+    }
+
+    defaulted!(3 + 4);
+
+    #[test]
+    fn a_default_can_be_a_fragment() {
+        assert_eq!(refield!(Defaulted { ..raw() }).count, 1);
+        assert_eq!(refield!(Defaulted {}).count, 7);
+    }
+}
+
+/// Expressions in attributes that look like something simpler.
+mod attribute_expressions {
+    use refield::{Refield, refield};
+
+    #[derive(Refield)]
+    struct Target {
+        // Not the statements of the helper: `break` needs the label.
+        #[refield(default = 'found: {
+            if cfg!(all()) {
+                break 'found 7;
+            }
+            1
+        })]
+        b: u8,
+    }
+
+    #[test]
+    fn a_default_can_be_a_labelled_block() {
+        assert_eq!(refield!(Target {}).b, 7);
+    }
+}
+
 /// Fields called like a keyword.
 mod keyword_names {
     use refield::{Refield, refield};
@@ -5086,6 +5271,59 @@ mod written_placeholders {
     fn a_placeholder_works_in_const_fn() {
         const CONFIG: ConstConfig = const_config(ConstConfig { port: 1, ttl: 2 });
         assert_eq!((CONFIG.port, CONFIG.ttl), (1, 60));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 45. A `macro_rules!` passes the body on as a fragment
+// ---------------------------------------------------------------------------
+
+mod body_fragments {
+    use super::*;
+
+    #[derive(Refield, Debug, PartialEq, Eq)]
+    struct Target {
+        value: u8,
+    }
+
+    struct Raw {
+        value: u8,
+    }
+
+    #[refieldable]
+    impl Target {
+        fn build(raw: Raw) -> Self {
+            as_block!(Self { ..raw })
+        }
+    }
+
+    // `block` and `expr` fragments arrive inside an invisible group.
+    macro_rules! as_block {
+        ($target:ident $body:block) => {
+            refield!($target $body)
+        };
+    }
+    use as_block;
+
+    macro_rules! as_expr {
+        ($target:ident $body:expr) => {
+            refield!($target $body)
+        };
+    }
+
+    macro_rules! as_token {
+        ($target:ident $body:tt) => {
+            refield!($target $body)
+        };
+    }
+
+    #[test]
+    fn the_body_can_be_any_fragment() {
+        let raw = Raw { value: 1 };
+        assert_eq!(as_block!(Target { raw.. }), Target { value: 1 });
+        assert_eq!(as_expr!(Target { ..raw }), Target { value: 1 });
+        assert_eq!(as_token!(Target { value: 2, ..raw }), Target { value: 2 });
+        assert_eq!(Target::build(raw), Target { value: 1 });
     }
 }
 

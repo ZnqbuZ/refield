@@ -89,6 +89,20 @@ fn main() {
     println!("source diagnostics ok");
 }
 
+#[derive(Refield)]
+struct Pair {
+    #[deprecated]
+    a: u8,
+    b: u8,
+}
+
+// The same static, read after a written field.
+#[cfg(deprecated_last)]
+#[deny(deprecated)]
+fn pair() -> Pair {
+    refield!(Pair { b: 1, ..OLD })
+}
+
 struct Closing {
     a: String,
     b: u8,
