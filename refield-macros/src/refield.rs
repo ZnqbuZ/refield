@@ -3,8 +3,8 @@ mod codegen;
 mod field;
 mod utils;
 
+use darling::FromMeta;
 use darling::ast::NestedMeta;
-use darling::{FromAttributes, FromMeta};
 use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
@@ -14,11 +14,11 @@ use syn::{
     parse_quote, parse2,
 };
 
-use args::{AliasArgs, StructArgs};
+use args::AliasArgs;
 use codegen::{CallInput, ConstructInput, PreparedConstruct, SchemaMacro};
 use field::FieldIr;
 use utils::{
-    UniqueId, associated, attributed, bare, carried, carry, combine, concrete, is_refield, is_self,
+    Errors, UniqueId, associated, attributed, bare, carried, carry, concrete, is_refield, is_self,
     lints, nominal, qs, retain, span, turbofish,
 };
 
@@ -123,19 +123,7 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         let id = UniqueId::new(&input.ident, &raw);
         format_ident!("__refield_check__{id}", span = Span::mixed_site())
     };
-    // Parse the struct-level arguments and the fields in one pass, combining
-    // both failures so a single compilation reports every offending attribute.
-    let args = match StructArgs::from_attributes(&input.attrs) {
-        Ok(args) => args,
-        Err(error) => {
-            let mut error = Error::from(error);
-            if let Err(fields) = FieldIr::extract(&data.fields, &StructArgs::default(), &check) {
-                error.combine(fields);
-            }
-            return Err(error);
-        }
-    };
-    let (fields, helpers) = FieldIr::extract(&data.fields, &args, &check)?;
+    let (fields, helpers) = FieldIr::extract(&data.fields, &input.attrs, &check)?;
 
     // The schema identity method and every field helper live on the struct
     // itself, so custom `default` expressions evaluate in the definition
@@ -382,39 +370,29 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
             })
         }
         Some((_, Stmt::Item(Item::Impl(item)))) => {
-            {
-                let mut errors = None;
-                for attr in item.attrs.iter().filter(|attr| is_refield(attr)) {
-                    combine(
-                        &mut errors,
-                        Error::new_spanned(
-                            attr,
-                            "`refield` attributes are not supported on `impl` blocks",
-                        ),
-                    );
-                }
-                for item in &item.items {
-                    let attrs = match item {
-                        ImplItem::Const(item) => &item.attrs,
-                        ImplItem::Fn(item) => &item.attrs,
-                        ImplItem::Type(item) => &item.attrs,
-                        ImplItem::Macro(item) => &item.attrs,
-                        _ => continue,
-                    };
-                    for attr in attrs.iter().filter(|attr| is_refield(attr)) {
-                        combine(
-                            &mut errors,
-                            Error::new_spanned(
-                                attr,
-                                "`refield` attributes are not supported on items inside an `impl` block",
-                            ),
-                        );
-                    }
-                }
-                if let Some(errors) = errors {
-                    return Err(errors);
+            let mut errors = Errors::default();
+            for attr in item.attrs.iter().filter(|attr| is_refield(attr)) {
+                errors.push(Error::new_spanned(
+                    attr,
+                    "`refield` attributes are not supported on `impl` blocks",
+                ));
+            }
+            for item in &item.items {
+                let attrs = match item {
+                    ImplItem::Const(item) => &item.attrs,
+                    ImplItem::Fn(item) => &item.attrs,
+                    ImplItem::Type(item) => &item.attrs,
+                    ImplItem::Macro(item) => &item.attrs,
+                    _ => continue,
+                };
+                for attr in attrs.iter().filter(|attr| is_refield(attr)) {
+                    errors.push(Error::new_spanned(
+                        attr,
+                        "`refield` attributes are not supported on items inside an `impl` block",
+                    ));
                 }
             }
+            errors.finish_with(())?;
 
             let target = nominal(&item.self_ty, "").ok();
             // Associated types are keyed by name only. Whether `<Self as Trait>::Assoc`

@@ -1,5 +1,5 @@
+use darling::FromMeta;
 use darling::util::{Override, SpannedValue};
-use darling::{FromAttributes, FromMeta};
 use syn::parse::{Parse, ParseStream};
 use syn::{Expr, Meta, Path, Result, WhereClause};
 
@@ -38,11 +38,10 @@ impl FromMeta for Default {
     }
 }
 
-#[derive(Debug, Default, FromAttributes)]
-#[darling(default, attributes(refield))]
+#[derive(Debug, Default, FromMeta)]
 pub(super) struct StructArgs {
     /// Whether the fields that do not say it read the source by reference.
-    #[darling(rename = "ref")]
+    #[darling(rename = "ref", default)]
     pub(super) r#ref: bool,
 }
 

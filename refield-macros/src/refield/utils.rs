@@ -1,3 +1,6 @@
+use darling::FromMeta;
+use darling::ast::NestedMeta;
+use darling::util::parse_attribute_to_meta_list;
 use proc_macro2::{Delimiter, Ident, Spacing, Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote};
 use std::collections::BTreeMap;
@@ -112,12 +115,37 @@ macro_rules! span {
 
 pub(super) use {qs, span};
 
-/// Accumulate `error` into `errors`, so a single pass reports every
-/// offending attribute.
-pub(super) fn combine(errors: &mut Option<Error>, error: Error) {
-    match errors {
-        Some(errors) => errors.combine(error),
-        None => *errors = Some(error),
+/// Collects errors, so a single pass reports all of them.
+///
+/// The counterpart of darling's `Accumulator` for syn's errors. Converted to
+/// darling's, they would lose the end of their span and all but the first
+/// message.
+#[derive(Default)]
+pub(super) struct Errors(Option<Error>);
+
+impl Errors {
+    pub(super) fn push(&mut self, error: impl Into<Error>) {
+        let error = error.into();
+        match &mut self.0 {
+            Some(errors) => errors.combine(error),
+            None => self.0 = Some(error),
+        }
+    }
+
+    /// The value of `result`, or `None` once its error is collected.
+    pub(super) fn handle<T>(
+        &mut self,
+        result: std::result::Result<T, impl Into<Error>>,
+    ) -> Option<T> {
+        result.map_err(|error| self.push(error)).ok()
+    }
+
+    /// `value`, unless an error was collected.
+    pub(super) fn finish_with<T>(self, value: T) -> Result<T> {
+        match self.0 {
+            Some(errors) => Err(errors),
+            None => Ok(value),
+        }
     }
 }
 
@@ -126,6 +154,25 @@ pub(super) fn is_refield(attr: &Attribute) -> bool {
         .segments
         .last()
         .is_some_and(|segment| segment.ident == "refield")
+}
+
+/// What the attributes among `attrs` that configure the macros of this crate say together.
+pub(super) fn merge<Args: FromMeta + Default>(attrs: &[Attribute]) -> Result<Args> {
+    let mut errors = Errors::default();
+    let metas = attrs
+        .iter()
+        .filter(|attr| is_refield(attr))
+        .filter_map(|attr| {
+            errors.handle(
+                parse_attribute_to_meta_list(attr)
+                    .map_err(Error::from)
+                    .and_then(|list| NestedMeta::parse_meta_list(list.tokens)),
+            )
+        })
+        .flatten()
+        .collect::<Vec<_>>();
+    let args = errors.handle(Args::from_list(&metas)).unwrap_or_default();
+    errors.finish_with(args)
 }
 
 /// Whether `path` is exactly `Self`, which only an annotated `impl` context

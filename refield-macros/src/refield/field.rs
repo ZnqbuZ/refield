@@ -1,16 +1,14 @@
-use darling::FromMeta;
-use darling::ast::NestedMeta;
-use darling::util::{Override, parse_attribute_to_meta_list};
+use darling::util::Override;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Error, Field, Fields, Index, Member, Result, Token};
+use syn::{Attribute, Error, Field, Fields, Index, Member, Result, Token};
 
 use super::args::{self, FieldArgs, StructArgs};
 use super::codegen::Helper;
-use super::utils::{block, combine, is_const, is_refield, member_to_string, parse, qs};
+use super::utils::{Errors, block, is_const, member_to_string, merge, parse, qs};
 
 /// How a missing field value is produced.
 pub(super) enum DefaultRule {
@@ -88,28 +86,7 @@ impl FieldIr {
             }),
         };
 
-        // The attributes of a field add up to one rule.
-        let args = {
-            let mut errors = None;
-            let mut metas = Vec::new();
-            for attr in field.attrs.iter().filter(|attr| is_refield(attr)) {
-                match parse_attribute_to_meta_list(attr)
-                    .map_err(Error::from)
-                    .and_then(|list| NestedMeta::parse_meta_list(list.tokens))
-                {
-                    Ok(list) => metas.extend(list),
-                    Err(error) => combine(&mut errors, error),
-                }
-            }
-            let args = FieldArgs::from_list(&metas).unwrap_or_else(|error| {
-                combine(&mut errors, error.into());
-                FieldArgs::default()
-            });
-            if let Some(errors) = errors {
-                return Err(errors);
-            }
-            args
-        };
+        let args = merge::<FieldArgs>(&field.attrs)?;
 
         let default = match &args.default {
             Some(default) => match &**default {
@@ -162,27 +139,25 @@ impl FieldIr {
         })
     }
 
-    /// Extract the schema of every field and the helper methods that they call.
+    /// Extract the schema of a struct and the helper methods that its fields call.
+    ///
+    /// If the struct's own `attrs` are invalid, the fields are still checked for
+    /// errors that do not depend on them.
     pub(super) fn extract(
         fields: &Fields,
-        base: &StructArgs,
+        attrs: &[Attribute],
         check: &Ident,
     ) -> Result<(Vec<Self>, Vec<TokenStream>)> {
-        let mut result = Vec::new();
+        let mut irs = Vec::new();
         let mut helpers = Vec::new();
-        let mut errors = None;
+        let mut errors = Errors::default();
+        let base = errors.handle(merge(attrs)).unwrap_or_default();
 
         for (index, field) in fields.iter().enumerate() {
-            match Self::new(field, index, base, check, &mut helpers) {
-                Ok(field) => result.push(field),
-                Err(error) => combine(&mut errors, error),
-            }
+            irs.extend(errors.handle(Self::new(field, index, &base, check, &mut helpers)));
         }
 
-        match errors {
-            Some(errors) => Err(errors),
-            None => Ok((result, helpers)),
-        }
+        errors.finish_with((irs, helpers))
     }
 }
 
