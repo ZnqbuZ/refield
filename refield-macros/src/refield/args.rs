@@ -4,10 +4,11 @@ use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident};
 use syn::parse::{Parse, ParseStream};
-use syn::{Expr, ExprLit, Lit, Meta, Path, Result, WhereClause, parse_quote, parse2};
+use syn::{Expr, Meta, Path, Result, WhereClause, parse_quote};
 
-#[derive(Debug, FromMeta)]
-#[darling(default)]
+use super::utils::reread;
+
+#[derive(Debug)]
 pub(super) struct Crate(Path);
 
 impl Crate {
@@ -39,6 +40,12 @@ impl std::default::Default for Crate {
 impl Parse for Crate {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         input.parse().map(Self)
+    }
+}
+
+impl FromMeta for Crate {
+    fn from_expr(expr: &Expr) -> darling::Result<Self> {
+        reread(expr)
     }
 }
 
@@ -81,27 +88,6 @@ impl FromMeta for Default {
     }
 }
 
-/// A type written directly or as a string, read with the `Parsed` grammar.
-#[derive(Debug)]
-pub(super) struct TypeArg<Parsed>(pub(super) Parsed);
-
-impl<Parsed: Parse> FromMeta for TypeArg<Parsed> {
-    fn from_expr(expr: &Expr) -> darling::Result<Self> {
-        match expr {
-            // The contents of a string must satisfy the same grammar.
-            Expr::Lit(ExprLit {
-                lit: Lit::Str(lit), ..
-            }) => Ok(Self(lit.parse()?)),
-            // Invisible groups appear when the attribute is forwarded through
-            // a `macro_rules!` fragment.
-            Expr::Group(group) => Self::from_expr(&group.expr),
-            // Attribute values parse as expressions; read their tokens again
-            // with the grammar this argument expects.
-            _ => Ok(Self(parse2(expr.to_token_stream())?)),
-        }
-    }
-}
-
 #[derive(Debug, Default, FromAttributes)]
 #[darling(default, attributes(refield))]
 pub(super) struct StructArgs {
@@ -117,8 +103,11 @@ pub(super) struct StructArgs {
 pub(super) struct AliasArgs {
     #[darling(rename = "crate")]
     pub(super) krate: Option<Crate>,
-    #[darling(rename = "as")]
-    pub(super) r#as: Option<TypeArg<Path>>,
+    #[darling(
+        rename = "as",
+        with = |meta: &Meta| reread(&meta.require_name_value()?.value).map(Some)
+    )]
+    pub(super) r#as: Option<Path>,
 }
 
 #[derive(Debug, Default, FromMeta)]

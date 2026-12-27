@@ -6,9 +6,10 @@ use std::fmt::{Display, Formatter};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 use syn::ext::IdentExt;
+use syn::parse::Parse;
 use syn::{
     Attribute, Data, DeriveInput, Error, Expr, Fields, ImplItem, Item, Member, Meta, MetaList,
-    Path, PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp,
+    Path, PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp, parse2,
 };
 use unicode_ident::is_xid_continue;
 
@@ -145,6 +146,18 @@ pub(super) fn is_place(expr: &Expr) -> bool {
         Expr::Paren(paren) => is_place(&paren.expr),
         Expr::Group(group) => is_place(&group.expr),
         _ => false,
+    }
+}
+
+/// Read an attribute value with the grammar its argument expects.
+///
+/// Attribute values parse as expressions, so the tokens are read again.
+pub(super) fn reread<Parsed: Parse>(expr: &Expr) -> darling::Result<Parsed> {
+    match expr {
+        // Invisible groups appear when the attribute is forwarded through a
+        // `macro_rules!` fragment.
+        Expr::Group(group) => reread(&group.expr),
+        _ => Ok(parse2(expr.to_token_stream())?),
     }
 }
 
