@@ -6,6 +6,11 @@
 pub use facade;
 use facade::{Refield, refield};
 
+/// The same structs as in any other crate that expands `facade::generate!`.
+pub mod generated {
+    facade::generate!(u8);
+}
+
 pub struct Raw {
     pub value: u8,
 }

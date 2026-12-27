@@ -8,6 +8,7 @@ publish = false
 library2021 = { path = "../library2021" }
 library2024 = { path = "../library2024" }
 refield = { path = "../../../refield" }
+refield-test-facade-consumer = { path = "../../../refield/tests/fixtures/facade-consumer" }
 refield-test-models = { path = "../../../refield/tests/fixtures/models" }
 
 [lints.rust]
@@ -18,7 +19,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(unknown)", "cfg(duplicate)", "cfg(wrong_type)", "cfg(malformed)", "cfg(no_default)",
     "cfg(missing)", "cfg(mismatch)", "cfg(behind)", "cfg(primitive)",
     "cfg(deprecated_last)", "cfg(deprecated_place)", "cfg(unused_in_default)", "cfg(destructor)",
-    "cfg(private_field)", "cfg(non_exhaustive)",
+    "cfg(private_field)", "cfg(non_exhaustive)", "cfg(another_crate)", "cfg(another_crate_without_tokens)",
 ] }
 
 [[bin]]

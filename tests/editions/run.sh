@@ -46,7 +46,9 @@ negatives=(
   "deprecated_place source_diagnostics use of deprecated static \`OLD\` && source_diagnostics.rs:45:25"
   "destructor source_diagnostics error[E0509] && source_diagnostics.rs:123:25"
   "private_field target_diagnostics error[E0451] && target_diagnostics.rs:15:9"
-  "non_exhaustive target_diagnostics error[E0639] && target_diagnostics.rs:24:13"
+  "non_exhaustive target_diagnostics error[E0639] && target_diagnostics.rs:29:13"
+  "another_crate target_diagnostics error[E0599] && target_diagnostics.rs:36:17"
+  "another_crate_without_tokens target_diagnostics error[E0599] && target_diagnostics.rs:43:17"
   "unused_in_default source_diagnostics unused variable: \`x\` && source_diagnostics.rs:54:35"
 )
 status=0

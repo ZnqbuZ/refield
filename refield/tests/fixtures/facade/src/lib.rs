@@ -20,6 +20,23 @@ pub mod structs {
     pub type Alias = Target;
 }
 
+/// Generates structs that read the same in every crate. The caller passes a
+/// type for one of them, and nothing for the other.
+#[macro_export]
+macro_rules! generate {
+    ($argument:ty) => {
+        #[derive($crate::Refield, Debug, PartialEq, Eq)]
+        pub struct WithArgument {
+            pub value: $argument,
+        }
+
+        #[derive($crate::Refield, Debug, PartialEq, Eq)]
+        pub struct WithoutArgument {
+            pub value: u8,
+        }
+    };
+}
+
 #[doc(hidden)]
 pub mod support {
     /// The default of a struct in the consumer fixture.

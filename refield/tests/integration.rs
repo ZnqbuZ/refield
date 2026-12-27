@@ -5383,3 +5383,35 @@ mod expressions_that_start_with_a_block {
         assert_eq!(refield!(Target {}), Target { matched, chosen });
     }
 }
+
+// ---------------------------------------------------------------------------
+// 46. One `macro_rules!` generates structs in two crates
+// ---------------------------------------------------------------------------
+
+mod generated_in_two_crates {
+    use super::*;
+    use refield_test_facade_consumer::generated;
+
+    mod local {
+        refield_test_facade_consumer::facade::generate!(u8);
+    }
+
+    // The schemas of these pairs do not fit each other, which the compile-fail
+    // doctests check. Each fits its own struct.
+    #[test]
+    fn every_struct_is_constructed_with_its_own_schema() {
+        struct Raw {
+            value: u8,
+        }
+
+        let raw = Raw { value: 1 };
+        let target = refield!(local::WithArgument { ..raw });
+        assert_eq!(target, local::WithArgument { value: 1 });
+        let target = refield!(local::WithoutArgument { ..raw });
+        assert_eq!(target, local::WithoutArgument { value: 1 });
+        let target = refield!(generated::WithArgument { ..raw });
+        assert_eq!(target, generated::WithArgument { value: 1 });
+        let target = refield!(generated::WithoutArgument { ..raw });
+        assert_eq!(target, generated::WithoutArgument { value: 1 });
+    }
+}
