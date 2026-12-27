@@ -88,3 +88,23 @@ fn main() {
     assert_eq!((target.a, target.b.len()), (1, 0));
     println!("source diagnostics ok");
 }
+
+struct Closing {
+    a: String,
+    b: u8,
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {}
+}
+
+#[derive(Refield)]
+struct Taking {
+    a: String,
+}
+
+// A source with a destructor cannot give up a field that is not `Copy`.
+#[cfg(destructor)]
+fn take(closing: Closing) -> Taking {
+    refield!(Taking { ..closing })
+}

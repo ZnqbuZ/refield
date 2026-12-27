@@ -16,6 +16,7 @@ cases=(
   field_diagnostics
   post_value
   source_diagnostics
+  target_diagnostics
 )
 # `cfg case expected`: each must fail to compile with a diagnostic containing
 # every ` && `-separated part of `expected` (spans as `file:line:column`).
@@ -36,6 +37,9 @@ negatives=(
   "behind source_diagnostics error[E0507] && source_diagnostics.rs:80:29"
   "primitive source_diagnostics error[E0610] && source_diagnostics.rs:83:31"
   "deprecated_place source_diagnostics use of deprecated static \`OLD\` && source_diagnostics.rs:45:25"
+  "destructor source_diagnostics error[E0509] && source_diagnostics.rs:109:25"
+  "private_field target_diagnostics error[E0451] && target_diagnostics.rs:15:9"
+  "non_exhaustive target_diagnostics error[E0639] && target_diagnostics.rs:24:13"
   "unused_closure source_diagnostics unused variable: \`x\` && source_diagnostics.rs:54:27"
 )
 status=0
