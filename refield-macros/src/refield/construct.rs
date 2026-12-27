@@ -10,7 +10,8 @@ use syn::{
     parse2,
 };
 
-use super::common::{ToStringExt, is_name, parse, qs, ungroup};
+use super::common::{Errors, ToStringExt, is_name, parse, qs, ungroup};
+use super::entry::Entry;
 use super::schema::{DefaultValue, FieldIr, Schema};
 
 /// A `refield!(Requested as Schema { ... })` request.
@@ -58,7 +59,7 @@ impl Parse for CallInput {
 }
 
 pub struct ConstructBody {
-    pub entries: Vec<FieldValue>,
+    pub entries: Vec<Entry>,
     /// The source, written either first as `source..` or last as `..source`.
     pub source: Option<Expr>,
     /// Whether the source is read before the written fields: it was written
@@ -70,8 +71,8 @@ pub struct ConstructBody {
 impl ConstructBody {
     /// Parse a source written first, `source..`, if the next entry is one.
     ///
-    /// No entry can be mistaken for it: one starts with attributes or a member,
-    /// and neither parses as a range with a start and no end.
+    /// No entry can be mistaken for it: one starts with attributes, `for<`, or a
+    /// member, and none of these parses as a range with a start and no end.
     fn source(input: ParseStream<'_>) -> Option<Expr> {
         let fork = input.fork();
         let Ok(Expr::Range(ExprRange {
@@ -121,9 +122,7 @@ impl Parse for ConstructBody {
                     "`source..` must be the first entry in the body",
                 ));
             }
-            let mut entry = input.parse::<FieldValue>()?;
-            entry.expr = ungroup(entry.expr);
-            entries.push(entry);
+            entries.push(input.parse()?);
             if !input.is_empty() {
                 input.parse::<Token![,]>()?;
             }
@@ -224,14 +223,38 @@ impl ConstructInput {
             }
         };
 
+        // The fields that are written. An entry with `for<X>` stands for every field that
+        // fits, unless that has an entry of its own.
+        let written = {
+            let own = body
+                .entries
+                .iter()
+                .filter(|entry| entry.var.is_none())
+                .map(|entry| entry.field.member.to_string())
+                .collect::<HashSet<_>>();
+            let mut errors = Errors::default();
+            let fields = body
+                .entries
+                .iter()
+                .filter_map(|entry| errors.handle(entry.fields(schema, |name| own.contains(name))))
+                .flatten()
+                .collect::<Vec<_>>();
+            match errors.finish_with(fields) {
+                Ok(fields) => fields,
+                Err(error) => {
+                    let error = error.into_compile_error();
+                    return quote! { { #error } };
+                }
+            }
+        };
+
         // The initializer of each field that is not written, in the schema's
         // declaration order. A field that has neither a source nor a default has
         // none and stays missing.
         let fills = {
-            let written = body
-                .entries
+            let written = written
                 .iter()
-                .map(|entry| entry.member.to_string())
+                .map(|field| field.member.to_string())
                 .collect::<HashSet<_>>();
             schema
                 .fields
@@ -278,7 +301,7 @@ impl ConstructInput {
         // parentheses, expected types, and temporary lifetime extension are
         // the ones of a native struct literal. Only `_`, which no literal
         // accepts, is replaced by the default that the field declares.
-        let written = body.entries.iter().map(|field| {
+        let written = written.iter().map(|field| {
             let Expr::Infer(placeholder) = &field.expr else {
                 return field.to_token_stream();
             };

@@ -1,5 +1,6 @@
 use super::*;
 use common::ToStringExt;
+use entry::Entry;
 use proc_macro2::{Delimiter, Group, TokenTree};
 use quote::{ToTokens, quote};
 use syn::visit_mut::VisitMut;
@@ -2048,4 +2049,135 @@ fn non_nominal_self_reports_a_missing_context_rather_than_resolving() {
         output.contains("cannot resolve struct schema from `Self` when the `impl` target type"),
         "the `@self` arm must degrade to a clear diagnostic: `{output}`"
     );
+}
+
+// -----------------------------------------------------------------------
+// Entries with `for<X>`
+// -----------------------------------------------------------------------
+
+/// The fields that `entry` writes in a struct with the fields `names`.
+fn written(entry: &str, names: &[&str]) -> Vec<String> {
+    let names = names
+        .iter()
+        .map(|name| syn::parse_str::<syn::Member>(name).unwrap());
+    let schema = parse2(quote! { #({ #names, (false), (), false }),* }).unwrap();
+    let entry = syn::parse_str::<Entry>(entry).expect("an entry");
+    let fields = entry.fields(&schema, |name| name == "own");
+    let fields = fields.unwrap_or_else(|error| panic!("{error}"));
+    fields.iter().map(compact).collect()
+}
+
+#[test]
+fn an_entry_with_for_writes_the_fields_that_fit() {
+    for (entry, names, expected) in [
+        (
+            "for<X> new_X: 1",
+            &["new_a", "new_max_size", "new_", "new", "renew_a", "old_a"][..],
+            &["new_a:1", "new_max_size:1"][..],
+        ),
+        ("for<X> X_v2: 1", &["a_v2", "a_v2_b", "v2"], &["a_v2:1"]),
+        // The parts around `X` do not overlap.
+        ("for<X> a_X_a: 1", &["a_a", "a_b_a"], &["a_b_a:1"]),
+        // An entry of its own takes precedence.
+        ("for<X> X: 1", &["a", "own", "_b"], &["a:1", "_b:1"]),
+        ("for<FIELD_NAME> a_FIELD_NAME: 1", &["a_b"], &["a_b:1"]),
+        ("for<X> X", &["a", "b"], &["a", "b"]),
+        // What stands for `X` is taken as it is written.
+        (
+            "for<X> a_X: f!(X, b_X)",
+            &["a_01", "a_1", "a_0x10"],
+            &[
+                "a_01:f!(01,b_01)",
+                "a_1:f!(1,b_1)",
+                "a_0x10:f!(0x10,b_0x10)",
+            ],
+        ),
+        ("#[allow(lint)] for<X> X: 1", &["a"], &["#[allow(lint)]a:1"]),
+        // Without `for`, an entry writes what it says.
+        ("X: raw.X", &["a"], &["X:raw.X"]),
+    ] {
+        assert_eq!(written(entry, names), expected, "{entry}");
+    }
+}
+
+#[test]
+fn whole_words_of_identifiers_are_filled_in() {
+    for (value, name, expected) in [
+        ("raw.old_X", "a", "raw.old_a"),
+        ("raw.X_X.X_v2", "a_b", "raw.a_b_a_b.a_b_v2"),
+        ("raw.r#X", "a", "raw.a"),
+        // Neither a part of a word nor a literal.
+        ("Xyz::MAX(xX, \"X\")", "a", "Xyz::MAX(xX,\"X\")"),
+        // Every group and macro call.
+        (
+            "{ let t_X = [f!(X, raw.X)]; t_X }",
+            "a",
+            "{lett_a=[f!(a,raw.a)];t_a}",
+        ),
+        ("raw.t.0.X", "a", "raw.t.0.a"),
+        ("raw.X.0", "0", "raw.0.0"),
+        // Keywords in any edition.
+        ("raw.X + old_X", "r#type", "raw.r#type+old_type"),
+        ("raw.X", "gen", "raw.r#gen"),
+        ("_", "a", "_"),
+    ] {
+        let member = syn::parse_str::<syn::Member>(name).unwrap();
+        let member = match compact(&member).as_str() {
+            "gen" => "r#gen".to_owned(),
+            member => member.to_owned(),
+        };
+        assert_eq!(
+            written(&format!("for<X> X: {value}"), &[name]),
+            [format!("{member}:{expected}")],
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn an_entry_with_for_reports_what_is_wrong_where_it_is() {
+    let word = "the name of the field must contain `X` once, as a whole word between `_`";
+    for (body, expected, span) in [
+        ("for<X> other: raw.X", word, ((1, 7), (1, 12))),
+        ("for<X> X_X: 1", word, ((1, 7), (1, 10))),
+        ("for<X> MAX: 1", word, ((1, 7), (1, 10))),
+        (
+            "for<X> new_X: 1",
+            "the struct has no field that fits `new_X`",
+            ((1, 7), (1, 12)),
+        ),
+        (
+            "for<X> #[allow(lint)] X: 1",
+            "attributes must be written in front of `for`",
+            ((1, 7), (1, 21)),
+        ),
+        ("for<X, Y> X: 1", "expected `>`", ((1, 5), (1, 6))),
+    ] {
+        let output = construct(construct_input(parse_fixture(body)))
+            .unwrap_or_else(|error| error.to_compile_error());
+        // Errors that depend on the schema are in a block.
+        let output = match output.clone().into_iter().next() {
+            Some(TokenTree::Group(block)) => block.stream(),
+            _ => output,
+        };
+        let errors = compact(&output);
+        assert_eq!(errors.matches("compile_error!").count(), 1, "`{errors}`");
+        assert!(output.to_string().contains(expected), "`{output}`");
+        assert_eq!(token_span(&output), span, "{body}");
+    }
+
+    // `0x` is only the beginning of a number.
+    let schema = parse2(quote! { { a_0x, (false), (), false } }).unwrap();
+    let entry = syn::parse_str::<Entry>("for<X> a_X: X").unwrap();
+    assert_eq!(
+        error_message(entry.fields(&schema, |_| false).map(|_| ())),
+        "`0x` is neither a name nor a number"
+    );
+
+    // All of them are reported, and only what `rustc` leaves counts.
+    let output = construct(construct_input(quote! { for<X> a_X: 1, for<X> b_X: 1 })).unwrap();
+    assert_eq!(compact(output).matches("compile_error!").count(), 2);
+    let body = quote! { #[cfg(any())] for<X> a_X: 1 };
+    let output = construct(construct_input(body)).unwrap();
+    assert!(!compact(output).contains("compile_error!"));
 }

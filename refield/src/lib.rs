@@ -165,6 +165,72 @@
 //! Source fields that the target does not declare are ignored. They are left in `raw`, or dropped
 //! with the value if the source is an expression such as `make_raw()`.
 //!
+//! ### Writing many fields at once
+//!
+//! With `for<X>` in front, an entry writes every field whose name fits. `X` stands for the part of
+//! the name that differs, both in the name of the field and in its value:
+//!
+//! ```rust
+//! use refield::{Refield, refield};
+//!
+//! struct Raw { old_host: &'static str, old_max_size: u16, ttl: u32 }
+//!
+//! #[derive(Refield, Debug, PartialEq)]
+//! struct Config { new_host: String, new_max_size: u32, ttl: u32 }
+//!
+//! let raw = Raw { old_host: "localhost", old_max_size: 80, ttl: 60 };
+//! let config = refield!(Config {
+//!     // new_host: raw.old_host.into(), new_max_size: raw.old_max_size.into(),
+//!     for<X> new_X: raw.old_X.into(),
+//!     ..raw
+//! });
+//! assert_eq!(config, Config { new_host: "localhost".into(), new_max_size: 80, ttl: 60 });
+//! ```
+//!
+//! Such an entry means exactly what it means written out for each of these fields:
+//!
+//! - `X` is any identifier that you choose. It is replaced where it is a whole word between `_`, in
+//!   every identifier of the entry, so `MAX` stays as it is, and so does the text of a string, such
+//!   as `"{X}"`. If something in the value is called `X`, choose another name.
+//! - Attributes such as `#[cfg(...)]` are written in front of `for`, and apply to each of the fields.
+//! - The value may be any expression, and is evaluated **once for each field**. What has to run only
+//!   once, such as `make_raw()`, belongs in a `let` in front of the construction.
+//! - Like every other field, it is evaluated **where it is written**. Write it behind the entries that
+//!   still borrow what it moves. Among the fields that one entry fits, the order is the one in which
+//!   the struct declares them. If their order matters, write them one by one, so that it does not
+//!   change with the struct.
+//! - An entry for a single field takes precedence wherever it is written, and `..source` fills what is
+//!   still missing. Two entries with `for` must not fit the same field, and it is an error if one
+//!   fits none.
+//! - Lints see the entry like code that you wrote. If one of the fields needs no conversion,
+//!   `clippy::useless_conversion` reports the `.into()` that the others need.
+//!
+//! `stringify!(X)` is the name as a value, or `r#type` if it is a keyword. `_` takes the default of
+//! every field, and the index of a tuple field is a name as well. Nested constructions can choose
+//! different names:
+//!
+//! ```rust
+//! use refield::{Refield, refield};
+//!
+//! #[derive(Refield, Debug, PartialEq)]
+//! struct Point(f64, f64);
+//!
+//! #[derive(Refield, Debug, PartialEq)]
+//! struct Line { start: Point, end: Point }
+//!
+//! #[derive(Refield, Debug, PartialEq)]
+//! struct Labels { start: String, end: String }
+//!
+//! struct Raw { start: (f32, f32), end: (f32, f32) }
+//!
+//! let raw = Raw { start: (0.0, 1.0), end: (2.0, 3.0) };
+//! let line = refield!(Line { for<X> X: refield!(Point { for<I> I: raw.X.I.into() }) });
+//! assert_eq!(line, Line { start: Point(0.0, 1.0), end: Point(2.0, 3.0) });
+//!
+//! let labels = refield!(Labels { for<X> X: format!("{} at {:?}", stringify!(X), raw.X) });
+//! assert_eq!(labels.end, "end at (2.0, 3.0)");
+//! ```
+//!
 //! ## Field and struct attributes
 //!
 //! Attributes are written as `#[refield(...)]` on fields and on the struct, or as arguments to
@@ -231,7 +297,8 @@
 //! ```
 //!
 //! If the source is an expression such as `make_raw()`, give it a name with `let` first, so that the
-//! written fields can refer to it.
+//! written fields can refer to it. If many fields differ in the same way,
+//! [write them at once](#writing-many-fields-at-once).
 //!
 //! ### Reading by reference
 //!
@@ -1319,8 +1386,8 @@
 //!
 //! In the body of a `macro_rules!`, a fragment such as `$sum` is one operand, as everywhere. There is
 //! one exception: `rustc` [ignores](https://github.com/rust-lang/rust/issues/67062) where a fragment
-//! ends in a macro call, such as `format!("{}", $sum * 2)`, if any entry of
-//! the construction has an attribute. Write `($sum) * 2` there.
+//! ends in a macro call, such as `format!("{}", $sum * 2)`, if that is in an entry with `for<X>`, or
+//! if any entry of the construction has an attribute. Write `($sum) * 2` there.
 //!
 //! `#[refieldable] type` aliases capture the target's schema at the alias definition site, so they
 //! may be declared in nested modules, imported under another name, and chained: the target only
@@ -1468,6 +1535,7 @@ pub use refield_macros::Refield;
 /// refield!(Target { field: value, shorthand, 0: value, ..source })
 /// refield!(Target { source.., field: value, shorthand, 0: value })
 /// refield!(Target { field: _, ..source })
+/// refield!(Target { for<X> new_X: source.old_X, ..source })
 /// refield!(Target::<Args> { ..source })
 /// refield!(Alias as Schema { ..source })
 /// refield!(<T as Trait>::Assoc as Schema { ..source })
@@ -1483,6 +1551,8 @@ pub use refield_macros::Refield;
 ///   block that defines the associated type. See the crate documentation on associated types.
 /// - Explicit fields may be written in any order. Tuple structs use numeric members such as `0:`.
 ///   `field: _` takes the default that the field declares with `#[refield(default)]`.
+/// - `for<X> new_X: value` writes every field that fits `new_X`, with the rest of its name in place of
+///   `X`. See [Writing many fields at once](crate#writing-many-fields-at-once).
 /// - The source is optional and is read where it is written. `..source` must be last, no comma may
 ///   follow it, and the explicit fields are evaluated before it, so they may refer to `source`
 ///   before it is consumed. `source..` must be first and is read before the explicit fields.

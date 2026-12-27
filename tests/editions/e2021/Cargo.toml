@@ -21,6 +21,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(deprecated_last)", "cfg(deprecated_name)", "cfg(unused_in_default)", "cfg(destructor)",
     "cfg(private_field)", "cfg(non_exhaustive)", "cfg(another_crate)", "cfg(another_crate_without_tokens)",
     "cfg(invalid)", "cfg(beside)",
+    "cfg(no_source)", "cfg(overlap)", "cfg(no_fit)", "cfg(no_declared)",
 ] }
 
 [[bin]]
@@ -78,6 +79,10 @@ path = "../cases/invalid_attributes.rs"
 [[bin]]
 name = "keyword_names_e2021"
 path = "../cases/keyword_names.rs"
+
+[[bin]]
+name = "for_entries_e2021"
+path = "../cases/for_entries.rs"
 
 [[bin]]
 name = "other_edition_e2021"

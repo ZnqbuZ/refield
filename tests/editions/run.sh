@@ -20,6 +20,7 @@ cases=(
   target_diagnostics
   invalid_attributes
   keyword_names
+  for_entries
   other_edition
 )
 # `cfg case expected`: each must fail to compile with diagnostics containing
@@ -56,6 +57,10 @@ negatives=(
   "unused_in_default source_diagnostics unused variable: \`x\` && source_diagnostics.rs:54:35"
   "invalid invalid_attributes unknown_on_a_field && unknown_on_a_struct && unknown_on_another_field && unknown_on_an_alias && takes no arguments on \`impl\` blocks && unknown_next_to_as && Unknown value && unknown_that_decides && unknown_in_a_constant && not supported inside an \`impl\` block && !error[E && !cannot find && !unused"
   "beside invalid_attributes unknown_beside && error[E0308]"
+  "no_source for_entries error[E0609]: no field \`old_c\` on type \`Raw\` && for_entries.rs:41:47"
+  "overlap for_entries error[E0062]: field \`new_a\` && field \`new_c\` && for_entries.rs:43:53"
+  "no_fit for_entries the struct has no field that fits \`old_X\` && for_entries.rs:45:50 && !error[E"
+  "no_declared for_entries \`new_a\` declares no default && \`new_c\` declares no default && for_entries.rs:47:43 && !error[E"
 )
 status=0
 for ed in 2021 2024; do

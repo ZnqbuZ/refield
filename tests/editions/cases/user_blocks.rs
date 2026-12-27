@@ -61,6 +61,7 @@ macro_rules! check {
         let native = log!(Target { a: $($value)*, b: note("next") });
         assert_eq!(log!(refield!(Target { a: $($value)*, b: note("next") })), native);
         assert_eq!(log!(refield!(Target { #[cfg(all())] a: $($value)*, b: note("next") })), native);
+        assert_eq!(log!(refield!(Target { #[cfg(all())] for<X> X: $($value)*, b: note("next") })), native);
         assert_eq!(log!(Target::new()), native);
         // A default is the body of a function.
         assert_eq!(log!(refield!(Target { a: _, b: 1 })), log!(function()));

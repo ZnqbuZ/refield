@@ -2,6 +2,7 @@ mod args;
 mod common;
 mod construct;
 mod context;
+mod entry;
 mod extract;
 mod schema;
 
@@ -265,7 +266,7 @@ pub fn construct(input: TokenStream) -> Result<TokenStream> {
         .body
         .entries
         .iter()
-        .find_map(|entry| entry.attrs.first())
+        .find_map(|entry| entry.field.attrs.first())
     else {
         return Ok(construct.expand());
     };
@@ -288,7 +289,7 @@ pub fn construct(input: TokenStream) -> Result<TokenStream> {
         .iter()
         .enumerate()
         .map(|(index, entry)| {
-            let attrs = &entry.attrs;
+            let attrs = &entry.field.attrs;
             let index = Index::from(index);
             quote! { #(#attrs)* #index: () }
         });

@@ -8,7 +8,7 @@
 use darling::FromMeta;
 use darling::ast::NestedMeta;
 use darling::util::parse_attribute_to_meta_list;
-use proc_macro2::{Ident, Span, TokenStream, TokenTree};
+use proc_macro2::{Group, Ident, Span, TokenStream, TokenTree};
 use quote::{IdentFragment, ToTokens, quote};
 use std::collections::BTreeMap;
 use std::fmt::{self, Formatter};
@@ -21,7 +21,7 @@ use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     Attribute, Block, Data, DeriveInput, Error, Expr, Field, Index, Item, Member, Meta, MetaList,
-    Path, PathArguments, PathSegment, Result, Stmt, Type, TypePath, parse2,
+    Path, PathArguments, PathSegment, Result, Stmt, Type, TypePath, parse_str, parse2,
 };
 use unicode_ident::is_xid_continue;
 
@@ -359,6 +359,68 @@ pub fn block(expr: &Expr) -> TokenStream {
         }
         _ => Stmt::Expr(expr.clone(), None).into_token_stream(),
     }
+}
+
+/// The name or the number that `text` is. A keyword becomes a raw identifier.
+fn word(text: &str, span: Span) -> Result<TokenTree> {
+    let mut word = parse_str::<TokenTree>(text)
+        .map_err(|_| Error::new(span, format!("`{text}` is neither a name nor a number")))?;
+    if let TokenTree::Ident(ident) = &mut word {
+        let is_raw = match text {
+            // These cannot be raw, so `rustc` judges whether they fit in.
+            "self" | "Self" | "super" | "crate" | "_" => false,
+            // `syn` does not know that this is a keyword since Rust 2024.
+            "gen" => true,
+            _ => parse_str::<Ident>(text).is_err(),
+        };
+        if is_raw {
+            *ident = Ident::new_raw(text, span);
+        }
+    }
+    word.set_span(span);
+    Ok(word)
+}
+
+/// What is left of `name` around `var`, wherever it is a whole word between `_`.
+pub fn split<'a>(name: &'a str, var: &str) -> Vec<&'a str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (index, _) in name.match_indices(var) {
+        let (before, after) = (&name[..index], &name[index + var.len()..]);
+        if (before.is_empty() || before.ends_with('_'))
+            && (after.is_empty() || after.starts_with('_'))
+        {
+            parts.push(&name[start..index]);
+            start = index + var.len();
+        }
+    }
+    parts.push(&name[start..]);
+    parts
+}
+
+/// Put `text` in place of `var` in every identifier in `tokens`, wherever [`split`] finds it.
+pub fn fill(tokens: TokenStream, var: &str, text: &str) -> Result<TokenStream> {
+    tokens
+        .into_iter()
+        .map(|tree| {
+            Ok(match tree {
+                TokenTree::Group(group) => {
+                    let mut filled =
+                        Group::new(group.delimiter(), fill(group.stream(), var, text)?);
+                    filled.set_span(group.span());
+                    TokenTree::Group(filled)
+                }
+                TokenTree::Ident(ident) => {
+                    let name = ident.unraw().to_string();
+                    match &split(&name, var)[..] {
+                        [_] => TokenTree::Ident(ident),
+                        parts => word(&parts.join(text), ident.span())?,
+                    }
+                }
+                tree => tree,
+            })
+        })
+        .collect()
 }
 
 /// The member that the field at `index` is in a literal.

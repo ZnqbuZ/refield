@@ -85,6 +85,7 @@ is in scope under its original name.
 | Explicit overrides | `refield!(Config { port: parse(raw.port)?, ..raw })` | Written fields bypass all automatic rules. |
 | Source written first | `refield!(Config { make_raw()?.., port: 1 })` | Reads the source before the written fields; any expression may come first. |
 | Renamed and nested fields | `refield!(Config { cert: raw.tls.cert, ..raw })` | Moves only that field, so the rest of `raw.tls` stays usable. |
+| Many fields at once | `refield!(Config { for<X> new_X: raw.old_X.into(), ..raw })` | Writes every field that fits `new_X`, such as `new_port: raw.old_port.into()`. |
 | Read by reference | `#[refield(ref)]` | Stores `&raw.field`, for a view that copies nothing. Also works on the struct, where a field with `ref = false` is still moved. |
 | Default value | `#[refield(default = 60)]` | Initializes omitted fields without `..source`. |
 | `const` default | `#[refield(default = const { 60 })]` | Can be used in `const` contexts. |
