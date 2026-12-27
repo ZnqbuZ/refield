@@ -1317,6 +1317,11 @@
 //! assert_eq!(target, model::Target { port: 8080 });
 //! ```
 //!
+//! In the body of a `macro_rules!`, a fragment such as `$sum` is one operand, as everywhere. There is
+//! one exception: `rustc` [ignores](https://github.com/rust-lang/rust/issues/67062) where a fragment
+//! ends in a macro call, such as `format!("{}", $sum * 2)`, if any entry of
+//! the construction has an attribute. Write `($sum) * 2` there.
+//!
 //! `#[refieldable] type` aliases capture the target's schema at the alias definition site, so they
 //! may be declared in nested modules, imported under another name, and chained: the target only
 //! needs to be reachable from the alias's own module, and the alias's companion macro constructs

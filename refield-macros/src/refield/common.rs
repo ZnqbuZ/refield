@@ -289,6 +289,33 @@ pub fn lints(attrs: &[Attribute]) -> impl Iterator<Item = TokenStream> + '_ {
     })
 }
 
+/// `expr` without the invisible groups around the fragments that a `macro_rules!` passes
+/// on. Every expression that a user writes should be read through this.
+///
+/// `rustc` ignores such a group in the output of a procedural macro, so `$sum * 2` would
+/// be `1 + 1 * 2`. Without the group, `syn` prints the parentheses that the expression
+/// needs.
+pub fn ungroup(mut expr: Expr) -> Expr {
+    struct Ungroup;
+
+    impl VisitMut for Ungroup {
+        fn visit_expr_mut(&mut self, expr: &mut Expr) {
+            loop {
+                match expr {
+                    Expr::Group(group) if group.attrs.is_empty() => {
+                        *expr = mem::replace(&mut group.expr, Expr::PLACEHOLDER);
+                    }
+                    _ => break,
+                }
+            }
+            visit_mut::visit_expr_mut(self, expr);
+        }
+    }
+
+    Ungroup.visit_expr_mut(&mut expr);
+    expr
+}
+
 /// Whether `expr` is a name, or a field of one.
 ///
 /// It can be repeated, because that runs nothing that the user wrote. Any
@@ -299,7 +326,6 @@ pub fn is_name(expr: &Expr) -> bool {
         Expr::Path(_) => true,
         Expr::Field(field) => is_name(&field.base),
         Expr::Paren(paren) => is_name(&paren.expr),
-        Expr::Group(group) => is_name(&group.expr),
         _ => false,
     }
 }
@@ -312,7 +338,6 @@ pub fn is_const(expr: &Expr) -> bool {
             matches!(&block.block.stmts[..], [Stmt::Expr(expr, None)] if is_const(expr))
         }
         Expr::Paren(paren) => is_const(&paren.expr),
-        Expr::Group(group) => is_const(&group.expr),
         _ => false,
     }
 }

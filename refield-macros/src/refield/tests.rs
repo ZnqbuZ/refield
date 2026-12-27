@@ -1,6 +1,6 @@
 use super::*;
 use common::ToStringExt;
-use proc_macro2::{Delimiter, TokenTree};
+use proc_macro2::{Delimiter, Group, TokenTree};
 use quote::{ToTokens, quote};
 use syn::visit_mut::VisitMut;
 
@@ -1856,6 +1856,26 @@ fn proc_forwards_every_struct_level_argument() {
 // -----------------------------------------------------------------------
 // Bodies of the helper methods
 // -----------------------------------------------------------------------
+
+#[test]
+fn a_fragment_gets_parentheses_where_it_needs_them() {
+    let fragment = |tokens| Group::new(Delimiter::None, tokens);
+    let sum = fragment(quote! { 1 + 1 });
+    let literal = fragment(quote! { S { a: 1 } });
+    for (expr, expected) in [
+        (quote! { #sum * 2 }, "(1+1)*2"),
+        (quote! { 2 - #sum }, "2-(1+1)"),
+        (quote! { #sum.pow(2) }, "(1+1).pow(2)"),
+        (
+            quote! { if #literal == x { 1 } else { 2 } },
+            "if(S{a:1})==x{1}else{2}",
+        ),
+        (quote! { [#sum, 2 + #literal.a] }, "[1+1,2+S{a:1}.a]"),
+        (quote! { #sum }, "1+1"),
+    ] {
+        assert_eq!(compact(common::ungroup(parse2(expr).unwrap())), expected);
+    }
+}
 
 #[test]
 fn block_expressions_are_not_wrapped_in_extra_braces() {

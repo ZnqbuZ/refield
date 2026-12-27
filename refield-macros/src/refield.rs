@@ -5,7 +5,7 @@ mod context;
 mod extract;
 mod schema;
 
-use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
+use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
 use syn::spanned::Spanned;
@@ -164,18 +164,12 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
     let CallInput {
         requested,
         r#as,
-        span,
         body,
     } = parse2(input)?;
 
     // Every deferred-context arm forwards the caller's full request (with
     // generic arguments) plus the untouched body tokens.
     let requested = turbofish(requested);
-    let body = {
-        let mut body = Group::new(Delimiter::Brace, body);
-        body.set_span(span);
-        body
-    };
 
     let (target, constructor) = match r#as {
         // A qualified path (`<Ty as Trait>::Assoc`) is rejected in

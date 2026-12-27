@@ -3,7 +3,7 @@ use darling::util::{Override, SpannedValue};
 use syn::parse::{Parse, ParseStream};
 use syn::{Expr, Meta, Path, Result, WhereClause};
 
-use super::common::reread;
+use super::common::{reread, ungroup};
 
 /// The argument written as `default = ...`, or as `default(where T: Trait { ... })`
 /// if it needs more than the struct promises.
@@ -19,7 +19,7 @@ impl Parse for Default {
         Ok(Self {
             where_clause: Some(input.parse()?),
             // Only a block can be told apart from the end of the clause.
-            value: Expr::Block(input.parse()?),
+            value: ungroup(Expr::Block(input.parse()?)),
         })
     }
 }
@@ -30,7 +30,7 @@ impl FromMeta for Default {
             Meta::List(list) => Ok(list.parse_args()?),
             Meta::NameValue(value) => Ok(Self {
                 where_clause: None,
-                value: value.value.clone(),
+                value: ungroup(value.value.clone()),
             }),
             Meta::Path(_) => Err(darling::Error::unsupported_format("word")),
         }
