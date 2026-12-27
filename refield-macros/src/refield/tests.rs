@@ -488,6 +488,19 @@ fn a_callback_has_nothing_that_the_user_wrote() {
 }
 
 #[test]
+fn construct_touches_an_unused_place_once() {
+    let output = construct(construct_input(quote! { value: 1, ..raw }))
+        .expect("a construction may read nothing")
+        .to_string();
+    assert_eq!(output.matches("let _ = (raw) ;").count(), 1, "`{output}`");
+    // The place is touched before the literal, which stays the tail.
+    assert!(
+        output.find("let _ = (raw) ;") < output.find("Sample {"),
+        "`{output}`"
+    );
+}
+
+#[test]
 fn only_a_range_without_an_end_is_a_source() {
     let input = |body| construct(construct_input(body));
     for source in [
@@ -500,30 +513,6 @@ fn only_a_range_without_an_end_is_a_source() {
     for other in [quote! { raw..other }, quote! { raw..=other }] {
         assert!(input(other.clone()).is_err(), "`{other}`");
     }
-}
-
-#[test]
-fn construct_consumes_an_unused_place_once() {
-    let input = quote! {
-        __refield_check_test,
-        [
-            {
-                value, false, (), false
-            },
-        ],
-        (Sample),
-        (Sample),
-        { value: 1, ..raw }
-    };
-    let output = construct(input)
-        .expect("a construction that writes every field expands")
-        .to_string();
-    assert_eq!(output.matches("let _ = raw ;").count(), 1, "`{output}`");
-    // The place is touched before the literal, which stays the tail.
-    assert!(
-        output.find("let _ = raw ;") < output.find("Sample {"),
-        "`{output}`"
-    );
 }
 
 #[test]
