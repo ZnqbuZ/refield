@@ -7,8 +7,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 use syn::ext::IdentExt;
 use syn::parse::Parse;
+use syn::visit_mut::{self, VisitMut};
 use syn::{
-    Attribute, Data, DeriveInput, Error, Expr, ImplItem, Item, Member, Meta, MetaList, Path,
+    Attribute, Block, Data, DeriveInput, Error, Expr, Item, Member, Meta, MetaList, Path,
     PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp, parse2,
 };
 use unicode_ident::is_xid_continue;
@@ -292,58 +293,26 @@ pub(super) fn block(expr: &Expr) -> TokenStream {
     }
 }
 
-/// Keep only the attributes `keep` accepts, on the item, its fields, and its
-/// nested items.
-pub(super) fn retain(item: &mut Item, mut keep: impl FnMut(&Attribute) -> bool) {
-    let attrs = match item {
-        Item::Const(item) => &mut item.attrs,
-        Item::Enum(item) => {
-            for variant in &mut item.variants {
-                variant.attrs.retain(&mut keep);
-                for field in variant.fields.iter_mut() {
-                    field.attrs.retain(&mut keep);
-                }
-            }
-            &mut item.attrs
+/// Keep only the attributes `keep` accepts, on the item and its members.
+///
+/// Bodies are left alone: an item declared inside one keeps the attributes of
+/// its own derives.
+pub(super) fn retain(item: &mut Item, keep: impl FnMut(&Attribute) -> bool) {
+    struct Retain<Keep>(Keep);
+
+    impl<Keep: FnMut(&Attribute) -> bool> VisitMut for Retain<Keep> {
+        fn visit_attributes_mut(&mut self, attrs: &mut Vec<Attribute>) {
+            attrs.retain(&mut self.0);
         }
-        Item::ExternCrate(item) => &mut item.attrs,
-        Item::Fn(item) => &mut item.attrs,
-        Item::ForeignMod(item) => &mut item.attrs,
-        Item::Impl(item) => {
-            for item in &mut item.items {
-                let attrs = match item {
-                    ImplItem::Const(item) => &mut item.attrs,
-                    ImplItem::Fn(item) => &mut item.attrs,
-                    ImplItem::Type(item) => &mut item.attrs,
-                    ImplItem::Macro(item) => &mut item.attrs,
-                    _ => continue,
-                };
-                attrs.retain(&mut keep);
-            }
-            &mut item.attrs
-        }
-        Item::Macro(item) => &mut item.attrs,
-        Item::Mod(item) => &mut item.attrs,
-        Item::Static(item) => &mut item.attrs,
-        Item::Struct(item) => {
-            for field in item.fields.iter_mut() {
-                field.attrs.retain(&mut keep);
-            }
-            &mut item.attrs
-        }
-        Item::Trait(item) => &mut item.attrs,
-        Item::TraitAlias(item) => &mut item.attrs,
-        Item::Type(item) => &mut item.attrs,
-        Item::Union(item) => {
-            for field in &mut item.fields.named {
-                field.attrs.retain(&mut keep);
-            }
-            &mut item.attrs
-        }
-        Item::Use(item) => &mut item.attrs,
-        _ => return,
-    };
-    attrs.retain(keep);
+
+        fn visit_block_mut(&mut self, _: &mut Block) {}
+
+        fn visit_expr_mut(&mut self, _: &mut Expr) {}
+
+        fn visit_item_mut(&mut self, _: &mut Item) {}
+    }
+
+    visit_mut::visit_item_mut(&mut Retain(keep), item);
 }
 
 /// `item` with `attrs`, in which `$crate` is this crate if it has the hygiene of [`qs!`].
