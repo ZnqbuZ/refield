@@ -3,14 +3,14 @@ use darling::util::{Override, SpannedValue};
 use syn::parse::{Parse, ParseStream};
 use syn::{Expr, Meta, Path, Result, WhereClause};
 
-use super::utils::reread;
+use super::common::reread;
 
 /// The argument written as `default = ...`, or as `default(where T: Trait { ... })`
 /// if it needs more than the struct promises.
 #[derive(Debug)]
-pub(super) struct Default {
-    pub(super) where_clause: Option<WhereClause>,
-    pub(super) value: Expr,
+pub struct Default {
+    pub where_clause: Option<WhereClause>,
+    pub value: Expr,
 }
 
 /// Reads the form in parentheses.
@@ -39,27 +39,26 @@ impl FromMeta for Default {
 }
 
 #[derive(Debug, Default, FromMeta)]
-pub(super) struct StructArgs {
+pub struct StructArgs {
     /// Whether the fields that do not say it read the source by reference.
     #[darling(rename = "ref", default)]
-    pub(super) r#ref: bool,
+    pub r#ref: bool,
 }
 
 #[derive(Debug, Default, FromMeta)]
-#[darling(default)]
-pub(super) struct AliasArgs {
+pub struct AliasArgs {
     #[darling(
         rename = "as",
+        default,
         with = |meta: &Meta| reread(&meta.require_name_value()?.value).map(Some)
     )]
-    pub(super) r#as: Option<Path>,
+    pub r#as: Option<Path>,
 }
 
 #[derive(Debug, Default, FromMeta)]
-#[darling(default)]
-pub(super) struct FieldArgs {
+pub struct FieldArgs {
     /// Whether to read the source by reference.
     #[darling(rename = "ref")]
-    pub(super) r#ref: Option<bool>,
-    pub(super) default: Option<SpannedValue<Override<Default>>>,
+    pub r#ref: Option<bool>,
+    pub default: Option<SpannedValue<Override<Default>>>,
 }

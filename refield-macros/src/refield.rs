@@ -1,7 +1,9 @@
 mod args;
-mod codegen;
-mod field;
-mod utils;
+mod common;
+mod construct;
+mod context;
+mod extract;
+mod schema;
 
 use darling::FromMeta;
 use darling::ast::NestedMeta;
@@ -15,19 +17,25 @@ use syn::{
 };
 
 use args::AliasArgs;
-use codegen::{CallInput, Companion, ConstructInput, DerivedStruct, PreparedConstruct};
-use field::Schema;
-use utils::{
-    Errors, UniqueId, associated, attributed, bare, carried, carry, concrete, is_refield, is_self,
-    nominal, qs, retain, turbofish,
+use common::{
+    Errors, UniqueId, associated, attributed, bare, carried, carry, is_own, is_self, qs, retain,
+    turbofish,
 };
+use construct::{CallInput, ConstructInput, PreparedConstruct};
+use context::Context;
+use extract::{Companion, DerivedStruct};
+use schema::{Schema, concrete, nominal};
+
+/// The attribute that configures the macros.
+const NAME: &str = "refield";
 
 pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
-    match parse2::<Item>(input.clone())? {
+    match parse2(input.clone())? {
         Item::Struct(mut item) => {
             if !args.is_empty() {
                 item.attrs.push(parse_quote! { #[refield(#args)] });
             }
+            // The derive reports what is invalid, together with the fields.
             Ok(attributed(
                 &qs! { Span::call_site() => #[derive($crate::Refield)] },
                 &quote! { #item },
@@ -35,7 +43,7 @@ pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
         }
         Item::Type(item) => {
             let AliasArgs { r#as } = AliasArgs::from_list(&NestedMeta::parse_meta_list(args)?)?;
-            if let Some(attr) = item.attrs.iter().find(|attr| is_refield(attr)) {
+            if let Some(attr) = item.attrs.iter().find(|attr| is_own(attr)) {
                 return Err(Error::new_spanned(
                     attr,
                     "`refield` attributes are not supported on type aliases; pass arguments to `#[refieldable(...)]`",
@@ -93,7 +101,7 @@ pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
 pub fn strip(input: &TokenStream) -> TokenStream {
     match parse2::<Item>(input.clone()) {
         Ok(mut item) => {
-            retain(&mut item, |attr| !is_refield(attr));
+            retain(&mut item, |attr| !is_own(attr));
             quote! { #item }
         }
         Err(_) => input.clone(),
@@ -172,7 +180,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
             // check on the *requested* type, so a renamed trait import resolves
             // exactly like the written one, while `<Self as OtherTrait>::Assoc`
             // is rejected unless its schema is named explicitly.
-            let assoc = match &requested.qself {
+            if let Some(assoc) = match &requested.qself {
                 None => (segments.len() == 2
                     && segments[0].ident == "Self"
                     && segments[0].arguments.is_none())
@@ -185,8 +193,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
                         .then(|| &segments[qself.position]),
                     _ => None,
                 },
-            };
-            if let Some(assoc) = assoc {
+            } {
                 let key = assoc.ident.unraw();
                 return Ok(qs! { key.span() =>
                     __refield_self_requires_a_refieldable_impl! {
@@ -316,7 +323,7 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
         }
         Some((_, Stmt::Item(Item::Impl(item)))) => {
             let mut errors = Errors::default();
-            for attr in item.attrs.iter().filter(|attr| is_refield(attr)) {
+            for attr in item.attrs.iter().filter(|attr| is_own(attr)) {
                 errors.push(Error::new_spanned(
                     attr,
                     "`refield` attributes are not supported on `impl` blocks",
@@ -330,7 +337,7 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
                     ImplItem::Macro(item) => &item.attrs,
                     _ => continue,
                 };
-                for attr in attrs.iter().filter(|attr| is_refield(attr)) {
+                for attr in attrs.iter().filter(|attr| is_own(attr)) {
                     errors.push(Error::new_spanned(
                         attr,
                         "`refield` attributes are not supported on items inside an `impl` block",
@@ -339,69 +346,18 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
             }
             errors.finish_with(())?;
 
-            let target = nominal(&item.self_ty);
-            // Associated types are keyed by name only. Whether `<Self as Trait>::Assoc`
-            // really is the type this block defines is decided by the schema identity
-            // check on the requested type, not by matching the trait's spelling here.
-            let assoc = item
-                .items
-                .iter()
-                .filter_map(|item| match item {
-                    ImplItem::Type(item) => Some((item.ident.unraw(), nominal(&item.ty)?)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            if target.is_none() && assoc.is_empty() {
+            let context = Context::new(&item);
+            if context.target.is_none() && context.assoc.is_empty() {
                 return Err(Error::new_spanned(
                     &item.self_ty,
-                    "`refieldable` `impl` blocks require a nominal target `Self` type or associated type definitions with nominal paths",
+                    "`refieldable` `impl` blocks require a nominal target `Self` type \
+                    or associated type definitions with nominal paths",
                 ));
             }
 
-            let arms = {
-                let target = match &target {
-                    Some(target) => quote! {
-                        (@self $self_ident:ident, ($($requested:tt)+), { $($body:tt)* }) => {
-                            #target! {
-                                @__refield_call
-                                ($($requested)+),
-                                ($self_ident),
-                                { $($body)* }
-                            }
-                        };
-                    },
-                    None => quote! {
-                        (@self $($rest:tt)*) => {
-                            ::core::compile_error!(
-                                "cannot resolve struct schema from `Self` when the `impl` target type is not a struct or type alias path"
-                            )
-                        };
-                    },
-                };
-                let assoc = assoc.iter().map(|(key, target)| {
-                    quote! {
-                        (@assoc #key, ($($requested:tt)+), { $($body:tt)* }) => {
-                            #target! {
-                                @__refield_call
-                                ($($requested)+),
-                                (#target),
-                                { $($body)* }
-                            }
-                        };
-                    }
-                });
-                quote! { #target #(#assoc)* }
-            };
             Ok(quote! {
                 const _: () = {
-                    macro_rules! __refield_self_requires_a_refieldable_impl {
-                        #arms
-                        (@assoc $($rest:tt)*) => {
-                            ::core::compile_error!(
-                                "cannot resolve associated type schema from `Self::Assoc` or `<Self as Trait>::Assoc`; define the associated type in this `#[refieldable] impl` block or specify `as Schema`"
-                            )
-                        };
-                    }
+                    #context
                     #item
                 };
             })
@@ -415,7 +371,7 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
 pub fn recover(input: &TokenStream) -> TokenStream {
     match parse2(input.clone()).ok().and_then(carried) {
         Some((_, Stmt::Item(mut item))) => {
-            retain(&mut item, |attr| !is_refield(attr));
+            retain(&mut item, |attr| !is_own(attr));
             item.into_token_stream()
         }
         _ => TokenStream::new(),

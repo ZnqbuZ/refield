@@ -1,7 +1,7 @@
 use super::*;
+use common::ToStringExt;
 use proc_macro2::{Delimiter, TokenTree};
 use quote::{ToTokens, quote};
-use utils::ToStringExt;
 
 fn error_message<T, E: std::fmt::Display>(result: std::result::Result<T, E>) -> String {
     match result {
@@ -353,6 +353,17 @@ fn proc_rejects_struct_arguments_on_type_alias_and_impl() {
 }
 
 #[test]
+fn messages_name_members_without_the_raw_prefix() {
+    let expanded = construct(construct_input(quote! { r#value: _ }))
+        .expect("the missing default is reported in the expansion")
+        .to_string();
+    assert!(
+        expanded.contains("`value` declares no default"),
+        "`{expanded}`"
+    );
+}
+
+#[test]
 fn call_defers_bare_self_to_the_type_checker() {
     let output = call(quote! { Self { ..raw } })
         .expect("bare `Self` is deferred to the type checker")
@@ -625,17 +636,6 @@ fn a_placeholder_takes_the_default_that_the_field_declares() {
     // Only a value that is nothing but `_` is a placeholder.
     let output = expand(quote! { default }, quote! { { let _ = 1; 2 } });
     assert!(output.contains("value : { let _ = 1 ; 2 }"), "`{output}`");
-}
-
-#[test]
-fn messages_name_members_without_the_raw_prefix() {
-    let expanded = construct(construct_input(quote! { r#value: _ }))
-        .expect("the missing default is reported in the expansion")
-        .to_string();
-    assert!(
-        expanded.contains("`value` declares no default"),
-        "`{expanded}`"
-    );
 }
 
 #[test]
