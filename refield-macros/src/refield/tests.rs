@@ -156,7 +156,7 @@ fn proc_rejects_as_on_structs_and_impls() {
             quote! { as = Target },
             quote! { struct Sample { value: u8 } },
         ),
-        "Unknown field: `as`. Available values: `const`, `crate`, `ref`",
+        "Unknown field: `as`. Available values: `crate`, `ref`",
     );
     assert_error(
         expand_refieldable(
@@ -170,7 +170,7 @@ fn proc_rejects_as_on_structs_and_impls() {
             #[refield(as = Target)]
             struct Sample { value: u8 }
         }),
-        "Unknown field: `as`. Available values: `const`, `crate`, `ref`",
+        "Unknown field: `as`. Available values: `crate`, `ref`",
     );
 }
 
@@ -328,14 +328,14 @@ fn strip_refield_attrs_clears_struct_and_field_attributes() {
 }
 
 #[test]
-fn proc_rejects_const_on_type_alias_and_impl() {
+fn proc_rejects_struct_arguments_on_type_alias_and_impl() {
     assert_error(
-        expand_refieldable(quote! { const }, quote! { type Alias = Target; }),
-        "Unknown field: `const`. Available values: `as`, `crate`",
+        expand_refieldable(quote! { ref }, quote! { type Alias = Target; }),
+        "Unknown field: `ref`. Available values: `as`, `crate`",
     );
     assert_error(
-        expand_refieldable(quote! { const }, quote! { impl Target { fn sample() {} } }),
-        "Unknown field: `const`. Available values: `crate`",
+        expand_refieldable(quote! { ref }, quote! { impl Target { fn sample() {} } }),
+        "Unknown field: `ref`. Available values: `crate`",
     );
 }
 
@@ -1018,12 +1018,6 @@ fn default_preserves_string_literals_and_non_expr_keys_reject_strings() {
     .expect("`as = \"Target\"` reads the string as a path")
     .to_string();
     assert!(output.contains("Target"));
-
-    assert!(
-        derive_field_error(quote! { bound = "T: Clone", default = 1 })
-            .contains("expected `bound(...)`"),
-        "`bound` rejects name-value syntax"
-    );
 }
 
 // -----------------------------------------------------------------------
@@ -1034,7 +1028,6 @@ fn default_preserves_string_literals_and_non_expr_keys_reject_strings() {
 fn duplicate_keys_within_one_attribute_are_rejected() {
     for (attribute, key) in [
         (quote! { default, default = 1 }, "default"),
-        (quote! { const, const }, "const"),
         (quote! { ref, ref }, "ref"),
     ] {
         let message = derive_field_error(attribute);
@@ -1053,7 +1046,6 @@ fn duplicate_keys_across_default_attributes_are_rejected() {
     // duplicate exactly as if both keys had been written in one list.
     for (first, second, key) in [
         (quote! { default }, quote! { default = 1 }, "default"),
-        (quote! { const }, quote! { const }, "const"),
         (quote! { ref }, quote! { ref }, "ref"),
     ] {
         let message = error_message(derive(quote! {
@@ -1073,6 +1065,16 @@ fn duplicate_keys_across_default_attributes_are_rejected() {
 }
 
 #[test]
+fn a_default_in_parentheses_needs_a_where_clause() {
+    for value in [quote! { 1 }, quote! { const { 1 } }, quote! {}] {
+        let message = derive_field_error(quote! { default(#value) });
+        assert!(message.contains("expected `where`"), "`{value}`: {message}");
+    }
+    let message = derive_field_error(quote! { default(where u8: Copy) });
+    assert!(message.contains("expected curly braces"), "{message}");
+}
+
+#[test]
 fn unknown_field_attribute_is_rejected() {
     let message = derive_field_error(quote! { nonexistent });
     assert!(
@@ -1082,52 +1084,26 @@ fn unknown_field_attribute_is_rejected() {
 }
 
 #[test]
-fn bare_bound_is_rejected() {
-    let message = derive_field_error(quote! { bound });
-    assert!(message.contains("expected `bound(...)`"), "got `{message}`");
-}
-
-#[test]
-fn every_bound_spelling_attaches_a_where_clause() {
-    let cases = [
+fn a_default_says_what_it_needs() {
+    // The field, and the helper's `where` clause without `Sized`.
+    for (attribute, expected) in [
         (
-            quote! { bound(T: Clone, U: Default), default = todo!() },
-            vec!["T: Clone", "U: Default"],
+            quote! { default(where T: Clone, U: Default { make() }) },
+            "whereT:Clone,U:Default,",
         ),
-        (
-            quote! { bound(T: Clone), default = todo!() },
-            vec!["T: Clone"],
-        ),
-        (
-            quote! { bound(T: Clone), bound(U: Default), default = todo!() },
-            vec!["T: Clone", "U: Default"],
-        ),
-    ];
-    for (attribute, expected) in cases {
+        (quote! { default = make() }, "where"),
+    ] {
         let file = derive_file(quote! {
             struct Sample<T, U> {
                 #[refield(#attribute)]
                 value: T,
-                #[allow(dead_code)]
                 marker: U,
             }
         });
-        let helper = helper_method(derived_impl(&file), "__refield_default_value");
-        let where_clause = helper
-            .sig
-            .generics
-            .where_clause
-            .as_ref()
-            .expect("`bound` must emit a where clause");
-        let rendered = where_clause.to_token_stream().to_string();
-        let normalized = rendered.replace(' ', "");
-        for predicate in expected {
-            let predicate = predicate.replace(' ', "");
-            assert!(
-                normalized.contains(&predicate),
-                "expected `{predicate}` in `{rendered}`"
-            );
-        }
+        let method = helper_method(derived_impl(&file), "__refield_default_value");
+        let clause = compact(&method.sig.generics.where_clause);
+        let sized = "(T):::core::marker::Sized,";
+        assert_eq!(clause.replace(sized, ""), expected, "`{attribute}`");
     }
 }
 
@@ -1170,6 +1146,31 @@ fn call_rejects_associated_types_in_the_schema_position() {
 // -----------------------------------------------------------------------
 
 #[test]
+fn a_default_is_const_if_it_is_a_const_block() {
+    for (attribute, konst) in [
+        (quote! { default = 1 }, false),
+        (quote! { default = const { 1 } }, true),
+        // Parentheses and braces do not matter, but anything else may run code.
+        (quote! { default = ({ const { 1 } }) }, true),
+        (
+            quote! { default(where u8: Make { const { u8::NEW } }) },
+            true,
+        ),
+        (quote! { default = const { 1 } + make() }, false),
+        (quote! { default = { make(); const { 1 } } }, false),
+    ] {
+        let file = derive_file(quote! {
+            struct Sample {
+                #[refield(#attribute)]
+                value: u8,
+            }
+        });
+        let method = helper_method(derived_impl(&file), "__refield_default_value");
+        assert_eq!(method.sig.constness.is_some(), konst, "`{attribute}`");
+    }
+}
+
+#[test]
 fn a_field_says_whether_to_borrow() {
     let file = derive_file(quote! {
         #[refield(ref)]
@@ -1184,31 +1185,6 @@ fn a_field_says_whether_to_borrow() {
     assert!(schema.contains("owned , false ,"), "`{schema}`");
 }
 
-// -----------------------------------------------------------------------
-// Struct-level `const`
-// -----------------------------------------------------------------------
-
-#[test]
-fn struct_level_const_promotes_every_helper() {
-    let file = derive_file(quote! {
-        #[refield(const)]
-        struct Sample {
-            #[refield(default = 1 + 1)]
-            a: u8,
-            #[refield(default = 1)]
-            b: u8,
-        }
-    });
-    let item_impl = derived_impl(&file);
-    for method in impl_methods(item_impl) {
-        let rendered = method.to_token_stream().to_string();
-        assert!(
-            rendered.contains("const fn"),
-            "struct-level `const` must promote every helper: `{rendered}`"
-        );
-    }
-}
-
 #[test]
 fn struct_level_keys_are_rejected_on_type_aliases() {
     for (args, expected) in [
@@ -1217,8 +1193,8 @@ fn struct_level_keys_are_rejected_on_type_aliases() {
             "Unknown field: `default`. Available values: `as`, `crate`",
         ),
         (
-            quote! { const },
-            "Unknown field: `const`. Available values: `as`, `crate`",
+            quote! { ref },
+            "Unknown field: `ref`. Available values: `as`, `crate`",
         ),
     ] {
         assert_error(
@@ -1241,10 +1217,8 @@ fn struct_level_keys_are_rejected_on_type_aliases() {
 #[test]
 fn struct_level_duplicate_and_unknown_keys_are_rejected() {
     for (attribute, expected) in [
-        (quote! { const, const }, "Duplicate field `const`"),
         (quote! { ref, ref }, "Duplicate field `ref`"),
         (quote! { default }, "Unknown field: `default`"),
-        (quote! { bound(T: Clone) }, "Unknown field: `bound`"),
         (quote! { nonexistent }, "Unknown field: `nonexistent`"),
     ] {
         let message = error_message(derive(quote! {
@@ -1316,25 +1290,20 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
     let struct_cases: &[(&str, &str, (Position, Position))] = &[
         (
             "#[refield(unknown)]\nstruct Sample { value: u8 }\n",
-            "Unknown field: `unknown`. Available values: `const`, `crate`, `ref`",
+            "Unknown field: `unknown`. Available values: `crate`, `ref`",
             ((1, 10), (1, 17)),
         ),
         // Struct-level keys that only exist per field point at the key.
         (
             "#[refield(default)]\nstruct Sample { value: u8 }\n",
-            "Unknown field: `default`. Available values: `const`, `crate`, `ref`",
+            "Unknown field: `default`. Available values: `crate`, `ref`",
             ((1, 10), (1, 17)),
-        ),
-        (
-            "#[refield(bound(T: Clone))]\nstruct Sample { value: u8 }\n",
-            "Unknown field: `bound`. Available values: `const`, `crate`, `ref`",
-            ((1, 10), (1, 25)),
         ),
         // A duplicate key points at the second occurrence, on line 2.
         (
-            "#[refield(const)]\n#[refield(const)]\nstruct Sample { value: u8 }\n",
-            "Duplicate field `const`",
-            ((2, 10), (2, 15)),
+            "#[refield(ref)]\n#[refield(ref)]\nstruct Sample { value: u8 }\n",
+            "Duplicate field `ref`",
+            ((2, 10), (2, 13)),
         ),
     ];
     for (source, expected, span) in struct_cases {
@@ -1348,14 +1317,14 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
         // The error points at the key inside the field attribute.
         (
             "struct Sample {\n    #[refield(nonexistent)]\n    value: u8,\n}\n",
-            "Unknown field: `nonexistent`. Available values: `bound`, `const`, `default`, `ref`",
+            "Unknown field: `nonexistent`. Available values: `default`, `ref`",
             ((2, 14), (2, 25)),
         ),
-        // `bound` without parentheses points at the key.
+        // A value that means nothing points at the value.
         (
-            "struct Sample {\n    #[refield(bound)]\n    value: u8,\n}\n",
-            "expected `bound(...)`",
-            ((2, 14), (2, 19)),
+            "struct Sample {\n    #[refield(ref = \"yes\")]\n    value: u8,\n}\n",
+            "Unknown value: `yes`",
+            ((2, 20), (2, 25)),
         ),
     ];
     for (source, expected, span) in field_cases {
@@ -1507,7 +1476,7 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
     // the struct-level diagnostic with the accumulated field diagnostics,
     // producing exactly three errors in source order, each with its own
     // span and no duplicates.
-    let source = "#[refield(unknown_struct)]\nstruct Sample {\n    #[refield(unknown_field)]\n    a: u8,\n    #[refield(const, const)]\n    b: u8,\n}\n";
+    let source = "#[refield(unknown_struct)]\nstruct Sample {\n    #[refield(unknown_field)]\n    a: u8,\n    #[refield(ref, ref)]\n    b: u8,\n}\n";
     let error = derive(parse_fixture(source)).unwrap_err();
     assert_eq!(error_count(&error), 3);
 
@@ -1515,9 +1484,9 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
     assert_eq!(
         messages,
         [
-            "Unknown field: `unknown_struct`. Available values: `const`, `crate`, `ref`",
-            "Unknown field: `unknown_field`. Available values: `bound`, `const`, `default`, `ref`",
-            "Duplicate field `const`",
+            "Unknown field: `unknown_struct`. Available values: `crate`, `ref`",
+            "Unknown field: `unknown_field`. Available values: `default`, `ref`",
+            "Duplicate field `ref`",
         ]
     );
 
@@ -1528,7 +1497,7 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
         .collect();
     assert_eq!(
         spans,
-        [((1, 10), (1, 24)), ((3, 14), (3, 27)), ((5, 21), (5, 26)),],
+        [((1, 10), (1, 24)), ((3, 14), (3, 27)), ((5, 19), (5, 22)),],
         "each diagnostic keeps the span of its own tokens"
     );
 }
@@ -1536,15 +1505,15 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
 #[test]
 fn multiple_field_errors_accumulate_without_duplicates() {
     // Two bad fields: two errors, in field order.
-    let source = "struct Sample {\n    #[refield(const, unknown_a)]\n    a: u8,\n    #[refield(untyped)]\n    b: u8,\n}\n";
+    let source = "struct Sample {\n    #[refield(ref, unknown_a)]\n    a: u8,\n    #[refield(untyped)]\n    b: u8,\n}\n";
     let error = derive(parse_fixture(source)).unwrap_err();
     assert_eq!(error_count(&error), 2);
     let messages = error_messages(&error);
     assert_eq!(
         messages,
         [
-            "Unknown field: `unknown_a`. Available values: `bound`, `const`, `default`, `ref`",
-            "Unknown field: `untyped`. Available values: `bound`, `const`, `default`, `ref`",
+            "Unknown field: `unknown_a`. Available values: `default`, `ref`",
+            "Unknown field: `untyped`. Available values: `default`, `ref`",
         ]
     );
     let spans: Vec<_> = error
@@ -1552,7 +1521,7 @@ fn multiple_field_errors_accumulate_without_duplicates() {
         .into_iter()
         .map(|error| token_span(&error.to_compile_error()))
         .collect();
-    assert_eq!(spans, [((2, 21), (2, 30)), ((4, 14), (4, 21))]);
+    assert_eq!(spans, [((2, 19), (2, 28)), ((4, 14), (4, 21))]);
 }
 
 #[test]
@@ -1583,7 +1552,7 @@ fn unparsable_attributes_do_not_consume_following_attributes() {
     // following line untouched: the parser reports one error for the broken
     // expression, not at line 2.
     let error = derive(parse_fixture(
-        "#[refield(crate = 1 +)]\n#[refield(const)]\nstruct Sample { value: u8 }\n",
+        "#[refield(crate = 1 +)]\n#[refield(ref)]\nstruct Sample { value: u8 }\n",
     ))
     .unwrap_err();
     assert_eq!(error_count(&error), 1);
@@ -1594,9 +1563,9 @@ fn unparsable_attributes_do_not_consume_following_attributes() {
     assert_eq!(token_span(&error.to_compile_error()), ((1, 0), (1, 0)));
 
     let error = derive(parse_fixture(
-            "struct Sample {\n    #[refield(default = 1 +)]\n    #[refield(const)]\n    value: u8,\n}\n",
-        ))
-        .unwrap_err();
+        "struct Sample {\n    #[refield(default = 1 +)]\n    #[refield(ref)]\n    value: u8,\n}\n",
+    ))
+    .unwrap_err();
     assert_eq!(error_count(&error), 1);
     assert_eq!(token_span(&error.to_compile_error()), ((1, 0), (1, 0)));
 }
@@ -1818,15 +1787,15 @@ fn malformed_carriers_are_reported_by_prepare_but_tolerated_on_cleanup() {
 #[test]
 fn proc_forwards_every_struct_level_argument() {
     let carrier = proc(
-        parse_fixture("crate = ::refield,\nconst"),
+        parse_fixture("crate = ::refield,\nref"),
         &parse_fixture("struct Sample { value: u8 }\n"),
     )
     .expect("`proc` forwards the arguments")
     .to_string();
     // The forwarded arguments keep the order that they were written in.
     let crate_pos = carrier.find("crate = ").expect("crate");
-    let const_pos = carrier.rfind("const").expect("const");
-    assert!(crate_pos < const_pos, "`{carrier}`");
+    let ref_pos = carrier.rfind("ref").expect("ref");
+    assert!(crate_pos < ref_pos, "`{carrier}`");
 }
 
 // -----------------------------------------------------------------------

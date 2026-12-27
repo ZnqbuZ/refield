@@ -86,9 +86,9 @@ is in scope under its original name.
 | Source written first | `refield!(Config { make_raw()?.., port: 1 })` | Reads the source before the written fields; any expression may come first. |
 | Renamed and nested fields | `refield!(Config { cert: raw.tls.cert, ..raw })` | Moves only that field, so the rest of `raw.tls` stays usable. |
 | Read by reference | `#[refield(ref)]` | Stores `&raw.field`, for a view that copies nothing. Also works on the struct, where a field with `ref = false` is still moved. |
-| Per-field bounds | `#[refield(bound(T: Trait))]` | Adds `where` predicates to the generated helper, without constraining the struct. Parentheses syntax only. |
-| `const` helpers | `#[refield(const)]`, `#[refieldable(const)]` | Generates `const fn` default helpers, so the call works in `const` contexts. |
 | Default value | `#[refield(default = 60)]` | Initializes omitted fields without `..source`. |
+| `const` default | `#[refield(default = const { 60 })]` | Can be used in `const` contexts. |
+| Default with bounds | `#[refield(default(where T: Default { T::default() }))]` | Only the helper requires the bound, not the struct. |
 | Default on demand | `refield!(Config { ttl: _, ..raw })` | Takes the declared default where the source does not have the field. |
 | Type aliases | `#[refieldable] type Alias = Target;` | Adds a companion macro under the alias's name. |
 | `Self` in impls | `#[refieldable] impl Target { ... }` | Resolves `refield!(Self { ... })` to the impl's type. |
@@ -165,7 +165,7 @@ fn main() {
 The API documentation covers each topic in depth:
 
 - [Field and struct attributes](https://docs.rs/refield/latest/refield/#field-and-struct-attributes),
-  including views, defaults and `const` helpers
+  including views and defaults
 - [Evaluation order and temporaries](https://docs.rs/refield/latest/refield/#evaluation-order-and-temporaries),
   including value sources, `Deref` wrappers, and nested calls
 - [Generics, aliases, and `Self`](https://docs.rs/refield/latest/refield/#generics-aliases-and-self)

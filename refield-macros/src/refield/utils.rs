@@ -148,6 +148,19 @@ pub(super) fn is_place(expr: &Expr) -> bool {
     }
 }
 
+/// Whether `expr` is a `const { ... }` block, in whatever parentheses or braces.
+pub(super) fn is_const(expr: &Expr) -> bool {
+    match expr {
+        Expr::Const(_) => true,
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+            matches!(&block.block.stmts[..], [Stmt::Expr(expr, None)] if is_const(expr))
+        }
+        Expr::Paren(paren) => is_const(&paren.expr),
+        Expr::Group(group) => is_const(&group.expr),
+        _ => false,
+    }
+}
+
 pub(super) fn member_to_string(member: &Member) -> String {
     match member {
         Member::Named(ident) => ident.unraw().to_string(),

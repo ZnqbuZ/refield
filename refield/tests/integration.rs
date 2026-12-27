@@ -1534,12 +1534,11 @@ fn private_helper_functions_resolve_at_the_definition_site() {
     );
 }
 
-// `T` has no bound on the struct itself: the per-field `bound` is attached to
-// the generated helper method, so naming `T` in the default expression is
-// legal.
+// `T` has no bound on the struct itself: the default says what it needs of it, and
+// only the generated helper method requires that.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct BoundedTarget<T> {
-    #[refield(bound(T: Default), default = T::default())]
+    #[refield(default(where T: Default { T::default() }))]
     value: T,
 }
 
@@ -1561,9 +1560,7 @@ fn string_literal_default_works_as_string_literal_value() {
     assert_eq!(target, StringLiteralDefaultTarget { host: "localhost" });
 }
 
-// `const` promotes a helper to `const fn`; a literal `default` is promoted
-// automatically, and the flag also works per field instead of struct-wide.
-// The helper must be callable from a `const` item.
+// A default that says that it is `const` can be used in a `const` item.
 const fn const_double(value: u16) -> u16 {
     value * 2
 }
@@ -1571,7 +1568,7 @@ const fn const_double(value: u16) -> u16 {
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct ConstHelperTarget {
     doubled: u16,
-    #[refield(const, default = const_double(2) + 1)]
+    #[refield(default = const { const_double(2) + 1 })]
     port: u16,
 }
 
@@ -1597,29 +1594,48 @@ fn const_helpers_evaluate_in_const_contexts() {
     );
 }
 
-// Struct-level `#[refield(const)]` promotes every literal/`const fn` helper.
+// Each default speaks for itself: here, one of the two could not be `const`.
 #[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(const)]
-struct StructConstTarget {
-    doubled: u16,
-    #[refield(default = const_double(3) + 1)]
+struct HalfConstTarget {
+    #[refield(default = const { const_double(40) })]
     port: u16,
+    #[refield(default = "9".parse().unwrap())]
+    retries: u16,
 }
 
-const STRUCT_CONST: StructConstTarget = refield!(StructConstTarget {
-    ConstHelperRaw { doubled: 4 }..,
-    port: _,
-});
+const HALF_CONST: HalfConstTarget = refield!(HalfConstTarget { retries: 1 });
 
 #[test]
-fn struct_level_const_promotes_every_helper() {
+fn a_default_is_const_whatever_the_other_one_is() {
+    let port = 80;
+    assert_eq!(HALF_CONST, HalfConstTarget { port, retries: 1 });
     assert_eq!(
-        STRUCT_CONST,
-        StructConstTarget {
-            doubled: 4,
-            port: 7,
-        }
+        refield!(HalfConstTarget {}),
+        HalfConstTarget { port, retries: 9 }
     );
+}
+
+// A `const` block is evaluated at compile time, with the parameters of the struct
+// and what the default says that it needs.
+#[derive(Refield, Debug, PartialEq, Eq)]
+struct AssociatedConstTarget<T> {
+    #[refield(default(where T: Initial { const { T::INITIAL } }))]
+    value: T,
+}
+
+trait Initial {
+    const INITIAL: Self;
+}
+
+impl Initial for u8 {
+    const INITIAL: Self = 7;
+}
+
+const ASSOCIATED_CONST: AssociatedConstTarget<u8> = refield!(AssociatedConstTarget {});
+
+#[test]
+fn a_const_default_can_use_a_type_parameter() {
+    assert_eq!(ASSOCIATED_CONST, AssociatedConstTarget { value: 7 });
 }
 
 // Helpers are inherited through type aliases: `Alias::__refield_default_...`
@@ -1637,30 +1653,6 @@ type AliasHelper = AliasHelperTarget;
 fn helpers_resolve_through_type_aliases() {
     let target = refield!(AliasHelper {});
     assert_eq!(target, AliasHelperTarget { length: 5 });
-}
-
-// `const` is also accepted as a `#[refieldable]` macro argument.
-#[refieldable(const)]
-#[derive(Debug, PartialEq, Eq)]
-struct ProcConstTarget {
-    doubled: u16,
-    #[refield(default = const_double(3))]
-    port: u16,
-}
-const PROC_CONST: ProcConstTarget = refield!(ProcConstTarget {
-    ConstHelperRaw { doubled: 3 }..,
-    port: _,
-});
-
-#[test]
-fn refieldable_const_argument_promotes_helpers() {
-    assert_eq!(
-        PROC_CONST,
-        ProcConstTarget {
-            doubled: 3,
-            port: 6,
-        }
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2509,12 +2501,10 @@ fn renamed_and_absolute_macro_paths_resolve_inside_annotated_impl() {
     assert_eq!(target, ImportModeTarget { a: 3, b: 9 });
 }
 
-// `#[refield(const)]` promotes the helpers, so the whole construction can run
-// in an associated constant and an inline `const` block. A non-capturing
+// The whole construction can run in an associated constant and an inline `const` block. A non-capturing
 // closure coerced to `fn(Raw) -> Self` proves the expansion really is a plain
 // expression with no captured state.
 #[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(const)]
 struct ConstImplTarget {
     a: i32,
     b: i32,
@@ -2946,7 +2936,7 @@ mod krate_struct {
     use crate::patches_reexport::patches;
     use crate::patches_reexport::{refield, refieldable};
 
-    #[refieldable(const, crate = patches)]
+    #[refieldable(ref = false, crate = patches)]
     #[derive(Debug, PartialEq, Eq)]
     pub struct Target {
         pub value: u8,
@@ -3103,7 +3093,7 @@ struct UnsizedHolder<T: ?Sized> {
     head: u8,
     // The helper returns the `T: ?Sized` itself by value. It requires `T` to be
     // `Sized`, so the attribute only says what the default needs.
-    #[refield(bound(T: Default), default = T::default())]
+    #[refield(default(where T: Default { T::default() }))]
     tail: T,
 }
 
@@ -3704,7 +3694,7 @@ mod prepared_flow {
         }
     }
 
-    // `#[refield(const)]` helpers and the carrier both work in a `const fn`.
+    // `const` helpers and the carrier both work in a `const fn`.
     pub const fn build_const(raw: PreparedRaw) -> PreparedTarget {
         refield!(PreparedTarget {
             #[cfg(all())]
@@ -5173,7 +5163,7 @@ mod written_placeholders {
     #[derive(Refield)]
     struct ConstConfig {
         port: u16,
-        #[refield(default = 60)]
+        #[refield(default = const { 60 })]
         ttl: u32,
     }
 

@@ -6,11 +6,11 @@ use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Error, Expr, Field, Fields, Index, Member, Result, Token, UnOp};
+use syn::{Error, Field, Fields, Index, Member, Result, Token};
 
-use super::args::{FieldArgs, StructArgs};
+use super::args::{self, FieldArgs, StructArgs};
 use super::codegen::Helper;
-use super::utils::{block, combine, is_refield, member_to_string, parse, qs};
+use super::utils::{block, combine, is_const, is_refield, member_to_string, parse, qs};
 
 /// How a missing field value is produced.
 pub(super) enum DefaultRule {
@@ -114,40 +114,27 @@ impl FieldIr {
         let default = match &args.default {
             Some(default) => match &**default {
                 Override::Inherit => DefaultRule::Trait(default.span()),
-                Override::Explicit(expr) => {
-                    let expr = &expr.0;
+                Override::Explicit(args::Default {
+                    where_clause,
+                    value,
+                }) => {
                     // The helper's name points at the user's expression in
                     // diagnostics, but carries the macro's hygiene, so lints on
                     // the name itself are not reported against user code.
                     let ident = format_ident!(
                         "{check}_default_{}",
                         member_to_string(&target),
-                        span = Span::mixed_site().located_at(expr.span())
+                        span = Span::mixed_site().located_at(default.span())
                     );
-                    // A literal, possibly negated, can always be `const`.
-                    let konst = args.konst.is_present()
-                        || base.konst.is_present()
-                        || match expr {
-                            Expr::Lit(_) => true,
-                            Expr::Unary(unary) => {
-                                matches!(unary.op, UnOp::Neg(_) | UnOp::Not(_))
-                                    && matches!(&*unary.expr, Expr::Lit(_))
-                            }
-                            _ => false,
-                        };
                     helpers.push(
                         Helper {
                             attrs: &field.attrs,
                             vis: &field.vis,
                             ident: &ident,
                             output: &field.ty,
-                            body: block(expr),
-                            bounds: &args
-                                .bounds
-                                .iter()
-                                .flat_map(|bounds| bounds.iter().cloned())
-                                .collect::<Vec<_>>(),
-                            konst,
+                            where_clause: where_clause.as_ref(),
+                            body: block(value),
+                            konst: is_const(value),
                         }
                         .into_token_stream(),
                     );

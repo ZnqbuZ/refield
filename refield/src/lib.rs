@@ -173,9 +173,7 @@
 //! | Attribute | Scope | Effect |
 //! | --- | --- | --- |
 //! | `ref` | field, struct | Stores `&source.field` instead of moving the field. `ref = false` moves the field although the struct says `ref`. See [Reading by reference](#reading-by-reference). |
-//! | `default` / `default = expr` | field | Initializes the field when there is no `..source`, or when it is written as `field: _`. See [When a default is used](#when-a-default-is-used). |
-//! | `bound(...)` | field | Adds `where` predicates to the generated helper method. Parentheses syntax only. |
-//! | `const` | field, struct | Generates `const fn` helper methods. On a struct, applies to every helper. |
+//! | `default` / `default = expr` / `default(where ... { ... })` | field | Initializes the field when there is no `..source`, or when it is written as `field: _`. See [When a default is used](#when-a-default-is-used). A `where` clause says what the value needs, and `const { ... }` makes it [`const`](#const-defaults). |
 //! | `crate = path` | struct | Redirects generated paths to a renamed or re-exported `refield` crate. |
 //!
 //! Attributes only apply to **automatically extracted** fields. A field written explicitly in the
@@ -357,8 +355,9 @@
 //! assert_eq!(config.fallback, String::new());
 //! ```
 //!
-//! Because the helper is an ordinary method, its `where` clause can be extended per field with
-//! `bound`, without constraining the struct itself:
+//! Because the helper is an ordinary method, it can have a `where` clause of its own, which does not
+//! constrain the struct. It cannot follow `=`, so such a default is written in parentheses, with the
+//! value in a block:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -366,21 +365,17 @@
 //! #[derive(Refield, Debug, PartialEq)]
 //! struct Config<T> {
 //!     // `T` has no `Default` bound on the struct; only this helper requires it.
-//!     #[refield(bound(T: Default), default = T::default())]
+//!     #[refield(default(where T: Default { T::default() }))]
 //!     fallback: T,
 //! }
 //!
 //! assert_eq!(refield!(Config::<u32> {}), Config { fallback: 0 });
 //! ```
 //!
-//! `bound(T: Trait)` adds predicates; repeat the key or separate predicates with commas to add
-//! several. Parentheses syntax `bound(...)` is required.
+//! ### `const` defaults
 //!
-//! ### `const` helpers
-//!
-//! A custom default expression is not `const`-callable by default. Mark the field with
-//! `#[refield(const, default = ...)]` to generate a `const fn` helper, or mark the whole struct with `#[refield(const)]` (`#[refieldable(const)]`
-//! when using the attribute macro) to promote every helper at once:
+//! A custom default can be used in a `const` context if it says that it is `const`, as a `const`
+//! block. Each speaks for itself, so the ones of other fields may run any code:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -390,21 +385,21 @@
 //! }
 //!
 //! #[derive(Refield, Debug, PartialEq)]
-//! #[refield(const)]
 //! struct Config {
-//!     #[refield(default = double(30))]
+//!     #[refield(default = const { double(30) })]
 //!     ttl: u16,
-//!     #[refield(default = 80)]
+//!     #[refield(default = "80".parse().unwrap())]
 //!     port: u16,
 //! }
 //!
 //! const CONFIG: Config = refield!(Config { port: 8080 });
 //! assert_eq!(CONFIG, Config { ttl: 60, port: 8080 });
+//! assert_eq!(refield!(Config {}), Config { ttl: 60, port: 80 });
 //! ```
 //!
-//! A pure literal default such as `default = 60` is turned into a `const fn` automatically, so
-//! it needs no `const` flag. The flag is required when the expression calls something that is
-//! not itself a literal.
+//! `const` is needed whatever the expression is, even for a literal such as `default = 60`. As
+//! everywhere in Rust, a `const` block is evaluated at compile time, so a panic in it is a compile
+//! error. In parentheses, it is inside the block: `default(where ... { const { ... } })`.
 //!
 //! ### When a default is used
 //!
@@ -1375,8 +1370,8 @@
 //! crate's hidden support module. It works on Rust 1.88 and later, from both edition 2021 and
 //! edition 2024 crates.
 //!
-//! [`refield!`] supports every struct shape above in `const` contexts, as long as the default
-//! expressions themselves are `const`.
+//! [`refield!`] supports every struct shape above in `const` contexts, as long as the defaults that it
+//! uses are [`const`](#const-defaults).
 
 #![no_std]
 
@@ -1403,9 +1398,6 @@ extern crate self as refield;
 ///
 /// - `#[refield(ref)]`: stores a reference to every automatic field of the source, for a view.
 ///   A field with `ref = false` is still moved.
-/// - `#[refield(const)]`: generates the custom `default` helpers as `const fn`, so the
-///   whole `refield!` call can run in a `const` context. Literal defaults are already `const fn`
-///   without the flag.
 /// - `#[refield(crate = path)]`: uses `path` instead of `::refield` for generated support paths.
 ///   Needed when the crate is renamed or re-exported.
 ///
@@ -1414,12 +1406,10 @@ extern crate self as refield;
 /// - `#[refield(ref)]`: stores `&source.field` instead of moving the field. `ref = false` moves the
 ///   field although the struct says `ref`.
 /// - `#[refield(default)]` / `#[refield(default = expr)]`: initializes the field when there is no
-///   `..source`, or when it is written as `field: _`.
-/// - `#[refield(bound(T: Trait))]`: adds `where` predicates to the helper method generated for this
-///   field's `default` expression, without constraining the struct itself. Parentheses
-///   syntax `bound(...)` is required.
-/// - `#[refield(const)]`: generates this field's helper as a `const fn`. Equivalent to the
-///   struct-level flag, applied per field: `#[refield(const, default = ...)]`.
+///   `..source`, or when it is written as `field: _`. If the value needs more than the struct
+///   promises, a `where` clause says so
+///   (`#[refield(default(where T: Default { T::default() }))]`). A `const` block
+///   (`#[refield(default = const { 60 })]`) can be used in a `const` context.
 ///
 /// Attributes only affect automatic extraction; explicitly written fields bypass them.
 ///
@@ -1513,10 +1503,9 @@ pub use refield_macros::refield;
 /// assert_eq!(config, Config { port: 8080 });
 /// ```
 ///
-/// Struct-level arguments are `ref` (store a reference to every automatic field), `const` (generate
-/// every custom `default` helper as a `const fn`) and `crate = path` (redirect generated support
-/// paths). `#[refield(...)]` attributes on the struct add to them. Field-level ones work exactly as
-/// with the derive.
+/// Struct-level arguments are `ref` (store a reference to every automatic field) and `crate = path`
+/// (redirect generated support paths). `#[refield(...)]` attributes on the struct add to them.
+/// Field-level ones work exactly as with the derive.
 ///
 /// ```rust
 /// use refield::{refieldable, refield};

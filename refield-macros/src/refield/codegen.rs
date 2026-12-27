@@ -6,7 +6,7 @@ use syn::spanned::Spanned;
 use syn::token::Brace;
 use syn::{
     Attribute, Error, Expr, FieldValue, Member, Path, RangeLimits, Result, Token, Type, TypePath,
-    Visibility, WherePredicate, braced,
+    Visibility, WhereClause, braced,
 };
 
 use super::args::Crate;
@@ -140,8 +140,8 @@ pub(super) struct Helper<'f> {
     pub(super) vis: &'f Visibility,
     pub(super) ident: &'f Ident,
     pub(super) output: &'f Type,
+    pub(super) where_clause: Option<&'f WhereClause>,
     pub(super) body: TokenStream,
-    pub(super) bounds: &'f [WherePredicate],
     pub(super) konst: bool,
 }
 
@@ -152,11 +152,12 @@ impl ToTokens for Helper<'_> {
             vis,
             ident,
             output,
+            where_clause,
             body,
-            bounds,
             konst,
         } = self;
         let lints = lints(attrs);
+        let predicates = where_clause.iter().flat_map(|clause| &clause.predicates);
         let konst = konst.then(|| quote! { const });
         // The body is the user's expression, so only the lints of the
         // generated signature are allowed. Lints on the generated
@@ -169,7 +170,7 @@ impl ToTokens for Helper<'_> {
             #[allow(private_interfaces, private_bounds)]
             #vis #konst fn #ident(_: ::core::marker::PhantomData<Self>) -> #output
             where
-                #(#bounds,)*
+                #(#predicates,)*
                 (#output): ::core::marker::Sized,
             {
                 #body

@@ -1,12 +1,10 @@
-use darling::util::{Flag, Override, PreservedStrExpr, SpannedValue};
+use darling::util::{Override, SpannedValue};
 use darling::{FromAttributes, FromMeta};
-use derive_more::Deref;
 use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident};
 use syn::parse::{Parse, ParseStream};
-use syn::punctuated::Punctuated;
-use syn::{Expr, ExprLit, Lit, Meta, Path, Result, Token, WherePredicate, parse_quote, parse2};
+use syn::{Expr, ExprLit, Lit, Meta, Path, Result, WhereClause, parse_quote, parse2};
 
 #[derive(Debug, FromMeta)]
 #[darling(default)]
@@ -17,7 +15,7 @@ impl Crate {
     ///
     /// `None` means this crate has no usable `refield` dependency entry, so a
     /// caller that needs to tell a real call-site entry from the definition-site
-    /// default can fall back to [`Default::default`] explicitly.
+    /// default can fall back to `Default::default` explicitly.
     pub(super) fn infer() -> Option<Self> {
         match crate_name("refield") {
             Ok(FoundCrate::Name(name)) => {
@@ -32,7 +30,7 @@ impl Crate {
     }
 }
 
-impl Default for Crate {
+impl std::default::Default for Crate {
     fn default() -> Self {
         Self(parse_quote! { ::refield })
     }
@@ -50,23 +48,37 @@ impl ToTokens for Crate {
     }
 }
 
-#[derive(Debug, Deref)]
-pub(super) struct Bounds(Punctuated<WherePredicate, Token![,]>);
+/// The argument written as `default = ...`, or as `default(where T: Trait { ... })`
+/// if it needs more than the struct promises.
+#[derive(Debug)]
+pub(super) struct Default {
+    pub(super) where_clause: Option<WhereClause>,
+    pub(super) value: Expr,
+}
 
-impl FromMeta for Bounds {
-    fn from_meta(meta: &Meta) -> darling::Result<Self> {
-        match meta {
-            Meta::List(list) => Ok(Self(list.parse_args_with(Punctuated::parse_terminated)?)),
-            _ => Err(darling::Error::custom("expected `bound(...)`").with_span(meta)),
-        }
+/// Reads the form in parentheses.
+impl Parse for Default {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        Ok(Self {
+            where_clause: Some(input.parse()?),
+            // Only a block can be told apart from the end of the clause.
+            value: Expr::Block(input.parse()?),
+        })
     }
 }
 
-#[derive(Debug, Default, FromMeta)]
-#[darling(default)]
-pub(super) struct GeneralArgs {
-    #[darling(rename = "const")]
-    pub(super) konst: Flag,
+impl FromMeta for Default {
+    fn from_meta(meta: &Meta) -> darling::Result<Self> {
+        match meta {
+            Meta::List(list) => Ok(list.parse_args()?),
+            Meta::NameValue(value) => Ok(Self {
+                where_clause: None,
+                value: value.value.clone(),
+            }),
+            Meta::Path(_) => Err(darling::Error::unsupported_format("word")),
+        }
+        .map_err(|error| error.with_span(meta))
+    }
 }
 
 /// A type written directly or as a string, read with the `Parsed` grammar.
@@ -90,12 +102,9 @@ impl<Parsed: Parse> FromMeta for TypeArg<Parsed> {
     }
 }
 
-#[derive(Debug, Default, Deref, FromAttributes)]
+#[derive(Debug, Default, FromAttributes)]
 #[darling(default, attributes(refield))]
 pub(super) struct StructArgs {
-    #[deref]
-    #[darling(flatten)]
-    pub(super) general: GeneralArgs,
     /// Whether the fields that do not say it read the source by reference.
     #[darling(rename = "ref")]
     pub(super) r#ref: bool,
@@ -119,16 +128,11 @@ pub(super) struct ImplArgs {
     pub(super) krate: Option<Crate>,
 }
 
-#[derive(Debug, Default, Deref, FromMeta)]
+#[derive(Debug, Default, FromMeta)]
 #[darling(default)]
 pub(super) struct FieldArgs {
-    #[deref]
-    #[darling(flatten)]
-    pub(super) general: GeneralArgs,
     /// Whether to read the source by reference.
     #[darling(rename = "ref")]
     pub(super) r#ref: Option<bool>,
-    pub(super) default: Option<SpannedValue<Override<PreservedStrExpr>>>,
-    #[darling(multiple, rename = "bound")]
-    pub(super) bounds: Vec<Bounds>,
+    pub(super) default: Option<SpannedValue<Override<Default>>>,
 }
