@@ -1655,34 +1655,6 @@ pub use refield_macros::refieldable;
 #[doc(hidden)]
 pub mod __private {
     pub use refield_macros::{Prepare, alias, construct, discard, prepared};
-
-    /// Rust 2021 braces for the whole expansion.
-    ///
-    /// A block's tail-expression temporary scope follows the edition of the
-    /// block's own braces. These braces come from this Rust 2021 crate, so
-    /// temporaries in the tail of a `refield!` expansion live to the end of
-    /// the caller's statement, exactly as they would in a plain struct
-    /// literal. Braces emitted by `refield-macros` would carry its edition.
-    ///
-    /// A construction is passed as `{ statements } { tail }`. Only the tail
-    /// is exempt from `clippy::needless_update`, which its `..base` type tie
-    /// always triggers; the statements, which evaluate the user's source,
-    /// keep every lint the caller enables.
-    #[doc(hidden)]
-    #[macro_export]
-    macro_rules! __refield_block {
-        ({ $($statements:tt)* } { $($tail:tt)* }) => {{
-            $($statements)*
-            #[allow(clippy::needless_update)]
-            {
-                $($tail)*
-            }
-        }};
-        ($($body:tt)*) => {{
-            $($body)*
-        }};
-    }
-    pub use crate::__refield_block as block;
 }
 
 // `cargo test --doc` compiles and runs the examples of the README as well.

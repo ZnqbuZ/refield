@@ -11,7 +11,10 @@ members = [
 [workspace.package]
 repository = "https://github.com/ZnqbuZ/refield"
 version = "0.2.0"
-edition = "2024"
+# Deliberately Rust 2021: the braces around a construction keep Rust 2021
+# tail-expression temporary scopes, wherever the macro is expanded. Move to
+# 2024 once `super let` is stable.
+edition = "2021"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 keywords = ["struct", "projection", "spread", "macro", "derive"]

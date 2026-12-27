@@ -2,10 +2,7 @@
 name = "refield"
 repository.workspace = true
 version.workspace = true
-# Deliberately Rust 2021: the braces `__private::block!` emits keep Rust 2021
-# tail-expression temporary scopes, wherever the macro is expanded. Move to
-# 2024 once `super let` is stable.
-edition = "2021"
+edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 keywords.workspace = true

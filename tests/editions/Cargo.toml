@@ -2,4 +2,4 @@
 # including compile-fail cases checked by their diagnostics. Run `./run.sh`.
 [workspace]
 resolver = "2"
-members = ["e2021", "e2024"]
+members = ["e2021", "e2024", "library2021", "library2024"]

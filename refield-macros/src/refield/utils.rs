@@ -261,7 +261,7 @@ pub(super) fn turbofish(mut ty: TypePath) -> TypePath {
 ///
 /// The item itself fulfills an `expect`, so that only allows the lint here, and
 /// under `forbid` the generated code could not allow the lints that it has to.
-pub(super) fn lints(attrs: &[Attribute]) -> impl Iterator<Item = TokenStream> {
+pub(super) fn lints(attrs: &[Attribute]) -> impl Iterator<Item = TokenStream> + '_ {
     attrs.iter().filter_map(|attr| {
         let Meta::List(MetaList { path, tokens, .. }) = &attr.meta else {
             return None;

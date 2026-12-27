@@ -291,9 +291,9 @@ impl Parse for ConstructBody {
         // A value written last would have to be evaluated after the written
         // fields, yet bound before the automatic fields read it. Without
         // written fields, there is nothing to evaluate before it.
-        if !front
-            && !fields.is_empty()
-            && let Some(rest) = rest.as_ref().filter(|rest| !is_place(rest))
+        if let Some(rest) = rest
+            .as_ref()
+            .filter(|rest| !front && !fields.is_empty() && !is_place(rest))
         {
             return Err(Error::new_spanned(
                 rest,
@@ -325,7 +325,7 @@ impl ConstructInput {
     /// automatic fields are excluded by member alone.
     pub(super) fn expand(&self) -> TokenStream {
         let Self {
-            krate,
+            krate: _,
             check,
             schema,
             requested,
@@ -513,22 +513,23 @@ impl ConstructInput {
             .filter(|_| place && !reads)
             .map(|rest| quote! { let _ = #rest; });
 
-        // The block's braces come from a Rust 2021 crate, so temporaries in
-        // the literal live to the end of the caller's statement, as they do
-        // for a plain struct literal in every edition. Only the tail is exempt
-        // from `clippy::needless_update`, which its `..base` always triggers.
-        quote! {
-            #krate::__private::block! {
-                {
-                    let #marker = ::core::marker::PhantomData;
-                    let #base;
-                    if false {
-                        #base = #requested::#check(#marker);
-                        loop {}
-                    }
-                    #bind
-                    #touch
+        // How long the temporaries in the tail of a block live depends on the edition of
+        // its braces. In these ones of a Rust 2021 crate, they live to the end of the
+        // caller's statement, as they do in a plain struct literal in every edition.
+        //
+        // The `..base` in the tail always triggers the lint. The statements evaluate the
+        // user's source, so they keep every lint that the caller enables.
+        qs! { Span::call_site() =>
+            {
+                let #marker = ::core::marker::PhantomData;
+                let #base;
+                if false {
+                    #base = #requested::#check(#marker);
+                    loop {}
                 }
+                #bind
+                #touch
+                #[allow(clippy::needless_update)]
                 {
                     #constructor {
                         #(#fills,)*

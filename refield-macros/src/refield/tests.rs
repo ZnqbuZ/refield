@@ -105,17 +105,14 @@ fn assert_error<T, E: std::fmt::Display>(result: std::result::Result<T, E>, expe
 /// or `prepare` for carriers generated from `impl` blocks.
 fn expand_refieldable(args: TokenStream, input: TokenStream) -> Result<TokenStream> {
     let expanded = proc(args, &input)?;
-    if let Ok(file) = parse2::<syn::File>(expanded.clone())
-        && let Some(Item::Struct(s)) = file.items.first()
-    {
-        if s.ident == "__Carrier" {
-            return prepare(&expanded);
-        }
-        if file.items.len() == 1 {
-            return derive(expanded);
-        }
+    match parse2::<syn::File>(expanded.clone()) {
+        Ok(file) => match &file.items[..] {
+            [Item::Struct(s), ..] if s.ident == "__Carrier" => prepare(&expanded),
+            [Item::Struct(_)] => derive(expanded),
+            _ => Ok(expanded),
+        },
+        Err(_) => Ok(expanded),
     }
-    Ok(expanded)
 }
 
 fn construct_input(body: TokenStream) -> TokenStream {
@@ -510,21 +507,6 @@ fn a_callback_has_nothing_that_the_user_wrote() {
         compact(prepare(&carrier).expect("the carrier is prepared")),
         "#[allow(unused_macros)]macro_rules!__cb{($($request:tt)*)=>{::refield::__private::prepared!{[0,2],$($request)*}};}"
     );
-}
-
-#[test]
-fn construct_takes_its_braces_from_the_block_shim() {
-    // The shim crate supplies Rust 2021 braces and allows the numbered
-    // fields and the `..base` update that every expansion may contain.
-    for body in [quote! { ..raw }, quote! { #[cfg(all())] value: 1 }] {
-        let output = construct(construct_input(body))
-            .expect("a construction expands")
-            .to_string();
-        assert!(
-            output.starts_with(":: refield :: __private :: block ! {"),
-            "`{output}`"
-        );
-    }
 }
 
 #[test]

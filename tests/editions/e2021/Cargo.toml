@@ -5,17 +5,19 @@ edition = "2021"
 publish = false
 
 [dependencies]
+library2021 = { path = "../library2021" }
+library2024 = { path = "../library2024" }
 refield = { path = "../../../refield" }
 refield-test-models = { path = "../../../refield/tests/fixtures/models" }
 
 [lints.rust]
 # Negative cases are switched on with `--cfg` by `../run.sh`.
 unexpected_cfgs = { level = "warn", check-cfg = [
-    "cfg(field_allow)", "cfg(field_expect)", "cfg(source_field)", "cfg(all_written)", "cfg(deprecated_target)",
+    "cfg(attributed)", "cfg(field_allow)", "cfg(field_expect)", "cfg(source_field)", "cfg(all_written)", "cfg(deprecated_target)",
     "cfg(fields)", "cfg(misplaced)",
     "cfg(unknown)", "cfg(duplicate)", "cfg(wrong_type)", "cfg(malformed)", "cfg(no_default)",
     "cfg(missing)", "cfg(mismatch)", "cfg(behind)", "cfg(primitive)",
-    "cfg(deprecated_place)", "cfg(destructor)", "cfg(unused_in_default)",
+    "cfg(deprecated_last)", "cfg(deprecated_place)", "cfg(unused_in_default)", "cfg(destructor)",
     "cfg(private_field)", "cfg(non_exhaustive)",
 ] }
 
@@ -70,3 +72,7 @@ path = "../cases/target_diagnostics.rs"
 [[bin]]
 name = "keyword_names_e2021"
 path = "../cases/keyword_names.rs"
+
+[[bin]]
+name = "other_edition_e2021"
+path = "../cases/other_edition.rs"

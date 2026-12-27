@@ -1,0 +1,11 @@
+[package]
+name = "library2021"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "../library.rs"
+
+[dependencies]
+refield = { path = "../../../refield" }

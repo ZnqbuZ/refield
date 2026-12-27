@@ -19,7 +19,7 @@ use codegen::{CallInput, ConstructInput, PreparedConstruct, SchemaMacro};
 use field::FieldIr;
 use utils::{
     UniqueId, associated, bare, carried, carry, combine, concrete, is_refield, is_self, lints,
-    nominal, retain, span, turbofish,
+    nominal, qs, retain, span, turbofish,
 };
 
 pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
@@ -359,10 +359,13 @@ pub fn construct(input: TokenStream) -> Result<TokenStream> {
             let index = Index::from(index);
             quote! { #(#attrs)* #index: () }
         });
-    let krate = &construct.krate;
-    let carrier = carry(krate, &callback, &quote! { __Entries { #(#entries),* }; });
-    Ok(quote! {
-        #krate::__private::block! {
+    let carrier = carry(
+        &construct.krate,
+        &callback,
+        &quote! { __Entries { #(#entries),* }; },
+    );
+    Ok(qs! { Span::call_site() =>
+        {
             #carrier
             #callback! { #input }
         }

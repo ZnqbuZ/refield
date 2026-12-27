@@ -19,6 +19,7 @@ cases=(
   source_diagnostics
   target_diagnostics
   keyword_names
+  other_edition
 )
 # `cfg case expected`: each must fail to compile with diagnostics containing
 # every ` && `-separated part of `expected` (spans as `file:line:column`), and
