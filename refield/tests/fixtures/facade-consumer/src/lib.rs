@@ -21,13 +21,14 @@ pub fn build(raw: Raw) -> Target {
 }
 
 #[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(crate = facade, with = |v| facade::support::bump(v))]
-pub struct ConvertedTarget {
+#[refield(crate = facade)]
+pub struct DefaultTarget {
+    #[refield(default = facade::support::fallback())]
     pub value: u8,
 }
 
-pub fn build_converted(raw: Raw) -> ConvertedTarget {
-    refield!(ConvertedTarget { ..raw })
+pub fn build_default() -> DefaultTarget {
+    refield!(DefaultTarget {})
 }
 
 // A carrier routes the written field through `#[derive(Prepare)]`, which must

@@ -1,5 +1,4 @@
 use super::*;
-use crate::refield::args::PseudoClosure;
 use quote::{ToTokens, quote};
 
 fn error_message<T, E: std::fmt::Display>(result: std::result::Result<T, E>) -> String {
@@ -40,8 +39,8 @@ fn impl_methods(item_impl: &syn::ItemImpl) -> Vec<&syn::ImplItemFn> {
 /// Whether a generated method matches `name`.
 ///
 /// Helper methods are prefixed with the schema identity (`#check_ident`),
-/// which is unique per derive. A lookup written as `__refield_with_a_0`
-/// therefore matches `__refield_check_Sample_<hash>_<seq>_with_a_0` by
+/// which is unique per derive. A lookup written as `__refield_default_a_0`
+/// therefore matches `__refield_check_Sample_<hash>_<seq>_default_a_0` by
 /// suffix, while any other name must match exactly.
 fn helper_name_matches(actual: &str, name: &str) -> bool {
     if name.starts_with("__refield_") {
@@ -133,7 +132,7 @@ fn construct_input(body: TokenStream) -> TokenStream {
         [
             {
                 value,
-                { value, false, (), () },
+                { value, false, () },
                 [],
                 false,
             },
@@ -162,8 +161,8 @@ fn construct_profile_input(profiles: TokenStream, body: TokenStream) -> TokenStr
         [
             {
                 value,
-                { value, false, (), () },
-                [ ([ #(#profile_paths),* ], { value, false, (), () }) ],
+                { value, false, () },
+                [ ([ #(#profile_paths),* ], { value, false, () }) ],
                 false,
             },
         ],
@@ -196,7 +195,7 @@ fn proc_rejects_as_on_structs_and_impls() {
             quote! { as = Target },
             quote! { struct Sample { value: u8 } },
         ),
-        "Unknown field: `as`. Available values: `const`, `crate`, `name`, `with`",
+        "Unknown field: `as`. Available values: `const`, `crate`, `name`",
     );
     assert_error(
         expand_refieldable(
@@ -210,7 +209,7 @@ fn proc_rejects_as_on_structs_and_impls() {
             #[refield(as = Target)]
             struct Sample { value: u8 }
         }),
-        "Unknown field: `as`. Available values: `const`, `crate`, `name`, `with`",
+        "Unknown field: `as`. Available values: `const`, `crate`, `name`",
     );
 }
 
@@ -381,18 +380,13 @@ fn proc_rejects_const_on_type_alias_and_impl() {
 
 #[test]
 fn field_rejects_skip_combined_with_other_attributes() {
-    for attribute in [
-        quote! { skip, with = |value: u8| value },
-        quote! { skip, name = "value" },
-    ] {
-        let input = quote! {
-            struct Sample {
-                #[refield(#attribute)]
-                value: u8,
-            }
-        };
-        assert_error(derive(input), "`skip` can only be combined with `default`");
-    }
+    let input = quote! {
+        struct Sample {
+            #[refield(skip, name = "value")]
+            value: u8,
+        }
+    };
+    assert_error(derive(input), "`skip` can only be combined with `default`");
 }
 
 #[test]
@@ -466,33 +460,15 @@ fn multiple_on_attributes_with_distinct_keys_merge() {
     let file = derive_file(quote! {
         struct Sample {
             #[refield(on(fast), name = "a")]
-            #[refield(on(fast), with = |v: u8| v + 1)]
+            #[refield(on(fast), default = 1)]
             value: u8,
         }
     });
     let schema = companion_macro(&file, "Sample").mac.tokens.to_string();
     assert!(schema.contains("a , false"), "got `{schema}`");
-    assert!(schema.contains("_with_value_1"), "got `{schema}`");
+    assert!(schema.contains("_default_value_1"), "got `{schema}`");
     let item_impl = derived_impl(&file);
-    assert_eq!(helper_count(item_impl, "__refield_with_value_1"), 1);
-}
-
-#[test]
-fn on_subset_merges_with_while_keeping_other_profile() {
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(on(fast, slow), name = "a")]
-            #[refield(on(fast), with = |v: u8| v + 1)]
-            value: u8,
-        }
-    });
-    let schema = companion_macro(&file, "Sample").mac.tokens.to_string();
-    assert!(schema.contains("[fast]"), "got `{schema}`");
-    assert!(schema.contains("[slow]"), "got `{schema}`");
-    assert!(schema.contains("a , false"), "got `{schema}`");
-    assert!(schema.contains("_with_value_1"), "got `{schema}`");
-    let item_impl = derived_impl(&file);
-    assert_eq!(helper_count(item_impl, "__refield_with_value_1"), 1);
+    assert_eq!(helper_count(item_impl, "__refield_default_value_1"), 1);
 }
 
 #[test]
@@ -578,8 +554,8 @@ fn multi_segment_path_profile_works_end_to_end() {
         [
             {
                 value,
-                { value, false, (), () },
-                [([mode::fast], { fast_v, false, (), () })],
+                { value, false, () },
+                [([mode::fast], { fast_v, false, () })],
                 false,
             },
         ],
@@ -656,7 +632,7 @@ fn profile_rule_round_trips_through_the_schema_protocol() {
 
     let file = derive_file(quote! {
         struct Sample {
-            #[refield(on(fast, thorough), with = |v| v + 1)]
+            #[refield(on(fast, thorough), default = 1)]
             value: u8,
         }
     });
@@ -671,13 +647,13 @@ fn profile_rule_round_trips_through_the_schema_protocol() {
     // The same protocol parses both spellings back.
     let single =
         <syn::punctuated::Punctuated<field::ProfileRule, syn::Token![,]>>::parse_terminated
-            .parse_str("([fast], { value, false, (), () })")
+            .parse_str("([fast], { value, false, () })")
             .expect("`[fast]` parses");
     assert_eq!(single.len(), 1);
 
     let multiple =
         <syn::punctuated::Punctuated<field::ProfileRule, syn::Token![,]>>::parse_terminated
-            .parse_str("([fast, thorough], { value, false, (), () })")
+            .parse_str("([fast, thorough], { value, false, () })")
             .expect("`[fast, thorough]` parses");
     assert_eq!(multiple.len(), 1);
     let rendered = multiple[0].to_token_stream().to_string();
@@ -685,39 +661,8 @@ fn profile_rule_round_trips_through_the_schema_protocol() {
 }
 
 #[test]
-fn one_profile_attribute_emits_one_helper() {
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(on(fast, thorough), with = |v| v + 1, default = 1)]
-            value: u8,
-        }
-    });
-    let item_impl = derived_impl(&file);
-    let names: Vec<String> = impl_methods(item_impl)
-        .iter()
-        .map(|method| method.sig.ident.to_string())
-        .collect();
-    assert!(
-        names.iter().any(|name| name.contains("_with_value_1")),
-        "one `with` helper for the one profile rule: `{names:?}`"
-    );
-    assert!(
-        names.iter().any(|name| name.contains("_default_value_1")),
-        "one `default` helper for the one profile rule: `{names:?}`"
-    );
-    assert_eq!(
-        names
-            .iter()
-            .filter(|name| name.contains("_with_value_"))
-            .count(),
-        1,
-        "the default rule has no `with`, so only one helper exists: `{names:?}`"
-    );
-}
-
-#[test]
 fn duplicate_profiles_within_one_attribute_are_rejected() {
-    let message = derive_field_error(quote! { on(fast, fast), with = |v: u8| v });
+    let message = derive_field_error(quote! { on(fast, fast), default = 1 });
     assert!(
         message.contains("duplicate profile `fast`"),
         "got `{message}`"
@@ -728,7 +673,7 @@ fn duplicate_profiles_within_one_attribute_are_rejected() {
 fn schema_field_parses_back_into_the_shared_model() {
     let file = derive_file(quote! {
         struct Sample {
-            #[refield(name = "raw", with = |v: u8| v + 1, default = 1)]
+            #[refield(name = "raw", default = 1)]
             value: u8,
             #[refield(on(fast))]
             other: u8,
@@ -861,7 +806,7 @@ fn construct_consumes_an_unused_place_once() {
         [
             {
                 value,
-                { value, true, (), (default) },
+                { value, true, (default) },
                 [],
                 false,
             },
@@ -898,8 +843,8 @@ fn construct_pair_input(body: TokenStream) -> TokenStream {
         (::refield),
         __refield_check_test,
         [
-            { value, { value, false, (), () }, [], false },
-            { other, { other, false, (), () }, [], false },
+            { value, { value, false, () }, [], false },
+            { other, { other, false, () }, [], false },
         ],
         (Sample),
         (Sample),
@@ -1029,7 +974,7 @@ fn prepared_carriers_keep_the_source_position() {
     assert!(output.contains(".. make_raw ()"), "`{output}`");
 
     let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, true, (::refield), __refield_check_test, [ { value, { value, false, (), () }, [], false }, { other, { other, false, (), () }, [], false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2, ..make_raw() }; 0 }]);",
+        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, true, (::refield), __refield_check_test, [ { value, { value, false, () }, [], false }, { other, { other, false, () }, [], false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2, ..make_raw() }; 0 }]);",
     );
     let rendered = prepare(&carrier)
         .expect("the carrier is prepared")
@@ -1053,15 +998,15 @@ fn helper_is_shared_by_every_profile_of_one_rule() {
     // entries reference one helper; it must be emitted exactly once.
     let file = derive_file(quote! {
         struct Sample {
-            #[refield(on(fast, thorough), with = |v| v + 1)]
+            #[refield(on(fast, thorough), default = 1)]
             value: u8,
         }
     });
     let item_impl = derived_impl(&file);
 
-    assert_eq!(helper_count(item_impl, "__refield_with_value_1"), 1);
-    let helper = helper_method(item_impl, "__refield_with_value_1");
-    assert_eq!(helper.sig.inputs.len(), 2, "value plus `PhantomData<Self>`");
+    assert_eq!(helper_count(item_impl, "__refield_default_value_1"), 1);
+    let helper = helper_method(item_impl, "__refield_default_value_1");
+    assert_eq!(helper.sig.inputs.len(), 1, "only `PhantomData<Self>`");
 
     // Both profile entries in one schema point at that same helper. The
     // companion macro repeats its schema in every arm, so restrict the
@@ -1073,7 +1018,7 @@ fn helper_is_shared_by_every_profile_of_one_rule() {
         .and_then(|rest| rest.split("@ __refield_alias").next())
         .expect("the companion macro has a call arm");
     assert_eq!(
-        call_arm.matches("_with_value_1").count(),
+        call_arm.matches("_default_value_1").count(),
         1,
         "one helper, two profiles: `{call_arm}`"
     );
@@ -1087,25 +1032,25 @@ fn helper_is_shared_by_every_profile_of_one_rule() {
 fn separate_profile_rules_get_distinct_helpers() {
     let file = derive_file(quote! {
         struct Sample {
-            #[refield(on(fast), with = |v: u8| v + 1)]
-            #[refield(on(thorough), with = |v: u8| v + 2)]
+            #[refield(on(fast), default = 1 + 1)]
+            #[refield(on(thorough), default = 1 + 2)]
             value: u8,
         }
     });
     let item_impl = derived_impl(&file);
 
-    assert_eq!(helper_count(item_impl, "__refield_with_value_1"), 1);
-    assert_eq!(helper_count(item_impl, "__refield_with_value_2"), 1);
+    assert_eq!(helper_count(item_impl, "__refield_default_value_1"), 1);
+    assert_eq!(helper_count(item_impl, "__refield_default_value_2"), 1);
 
-    let fast = helper_method(item_impl, "__refield_with_value_1")
+    let fast = helper_method(item_impl, "__refield_default_value_1")
         .to_token_stream()
         .to_string();
-    let thorough = helper_method(item_impl, "__refield_with_value_2")
+    let thorough = helper_method(item_impl, "__refield_default_value_2")
         .to_token_stream()
         .to_string();
-    assert!(fast.contains("v + 1"), "fast helper body: `{fast}`");
+    assert!(fast.contains("1 + 1"), "fast helper body: `{fast}`");
     assert!(
-        thorough.contains("v + 2"),
+        thorough.contains("1 + 2"),
         "thorough helper body: `{thorough}`"
     );
 }
@@ -1118,11 +1063,11 @@ fn separate_profile_rules_get_distinct_helpers() {
 fn helper_visibility_matches_the_field_visibility() {
     let file = derive_file(quote! {
         pub struct Sample {
-            #[refield(with = |v| v, default = 1)]
+            #[refield(default = 1)]
             a: u8,
-            #[refield(with = |v| v, default = 2)]
+            #[refield(default = 2)]
             pub(crate) b: u8,
-            #[refield(with = |v| v, default = 3)]
+            #[refield(default = 3)]
             pub c: u8,
         }
     });
@@ -1136,14 +1081,11 @@ fn helper_visibility_matches_the_field_visibility() {
             .replace(' ', "")
     };
     assert_eq!(
-        vis_of("__refield_with_a_0"),
+        vis_of("__refield_default_a_0"),
         "",
         "private field, private fn"
     );
-    assert_eq!(vis_of("__refield_default_a_0"), "");
-    assert_eq!(vis_of("__refield_with_b_0"), "pub(crate)");
     assert_eq!(vis_of("__refield_default_b_0"), "pub(crate)");
-    assert_eq!(vis_of("__refield_with_c_0"), "pub");
     assert_eq!(vis_of("__refield_default_c_0"), "pub");
 
     // The schema identity method is always callable from other crates.
@@ -1159,9 +1101,9 @@ fn helper_visibility_matches_the_field_visibility() {
 fn helper_visibility_covers_restricted_forms() {
     let file = derive_file(quote! {
         pub struct Sample {
-            #[refield(with = |v| v)]
+            #[refield(default = 1)]
             pub(super) a: u8,
-            #[refield(with = |v| v)]
+            #[refield(default = 1)]
             pub(in crate::nested) b: u8,
         }
     });
@@ -1173,8 +1115,8 @@ fn helper_visibility_covers_restricted_forms() {
             .to_string()
             .replace(' ', "")
     };
-    assert_eq!(vis_of("__refield_with_a_0"), "pub(super)");
-    assert_eq!(vis_of("__refield_with_b_0"), "pub(incrate::nested)");
+    assert_eq!(vis_of("__refield_default_a_0"), "pub(super)");
+    assert_eq!(vis_of("__refield_default_b_0"), "pub(incrate::nested)");
 }
 
 #[test]
@@ -1184,12 +1126,12 @@ fn generated_helpers_allow_private_interface_lints() {
     // signature mentions that type too; the generated method therefore
     // carries `#[allow(private_interfaces, private_bounds)]` so the
     // expansion stays clean under a crate-level `deny`. The integration
-    // test exercises the same shape. A helper's body is the user's `with`
-    // or `default` expression, so it allows nothing else: the user's own
+    // test exercises the same shape. A helper's body is the user's
+    // expression, so it allows nothing else: the user's own
     // lints must still fire there.
     let file = derive_file(quote! {
         pub struct Sample {
-            #[refield(with = |v| v, default = Default::default())]
+            #[refield(default = Default::default())]
             pub value: u8,
         }
     });
@@ -1201,7 +1143,7 @@ fn generated_helpers_allow_private_interface_lints() {
             "every generated method must allow the private-interface lints: `{rendered}`"
         );
         let name = method.sig.ident.to_string();
-        if name.contains("_with_") || name.contains("_default_") {
+        if name.contains("_default_") {
             assert!(
                 !rendered.contains("clippy")
                     && !rendered.contains("unused_variables")
@@ -1332,13 +1274,11 @@ fn default_preserves_string_literals_and_non_expr_keys_reject_strings() {
 
     let file = derive_file(quote! {
         #[refield(crate = "::refield")]
-        struct SampleWith {
-            #[refield(with = "|x| x")]
+        struct SampleCrate {
             value: u8,
         }
     });
-    let item_impl = derived_impl(&file);
-    assert_eq!(helper_count(item_impl, "__refield_with_value_0"), 1);
+    assert_eq!(impl_methods(derived_impl(&file)).len(), 1);
 
     let output = expand_refieldable(
         quote! { as = "Target" },
@@ -1362,21 +1302,9 @@ fn default_preserves_string_literals_and_non_expr_keys_reject_strings() {
 // -----------------------------------------------------------------------
 
 #[test]
-fn with_closure_must_take_exactly_one_parameter() {
-    for attribute in [quote! { with = || 1 }, quote! { with = |a, b| a }] {
-        let message = derive_field_error(attribute);
-        assert!(
-            message.contains("`with` closure must take exactly one parameter"),
-            "got `{message}`"
-        );
-    }
-}
-
-#[test]
 fn duplicate_keys_within_one_attribute_are_rejected() {
     for (attribute, key) in [
         (quote! { name = "a", name = "b" }, "name"),
-        (quote! { with = |v: u8| v, with = |v: u8| v }, "with"),
         (quote! { skip, skip }, "skip"),
         (quote! { default, default = 1 }, "default"),
         (quote! { const, const }, "const"),
@@ -1398,11 +1326,6 @@ fn duplicate_keys_across_default_attributes_are_rejected() {
     // duplicate exactly as if both keys had been written in one list.
     for (first, second, key) in [
         (quote! { name = "a" }, quote! { name = "b" }, "name"),
-        (
-            quote! { with = |v: u8| v },
-            quote! { with = |v: u8| v },
-            "with",
-        ),
         (quote! { skip }, quote! { skip }, "skip"),
         (quote! { default }, quote! { default = 1 }, "default"),
         (quote! { const }, quote! { const }, "const"),
@@ -1442,15 +1365,15 @@ fn bare_bound_is_rejected() {
 fn every_bound_spelling_attaches_a_where_clause() {
     let cases = [
         (
-            quote! { bound(T: Clone, U: Default), with = |v: T| v },
+            quote! { bound(T: Clone, U: Default), default = todo!() },
             vec!["T: Clone", "U: Default"],
         ),
         (
-            quote! { bound(T: Clone), with = |v: T| v },
+            quote! { bound(T: Clone), default = todo!() },
             vec!["T: Clone"],
         ),
         (
-            quote! { bound(T: Clone), bound(U: Default), with = |v: T| v },
+            quote! { bound(T: Clone), bound(U: Default), default = todo!() },
             vec!["T: Clone", "U: Default"],
         ),
     ];
@@ -1463,7 +1386,7 @@ fn every_bound_spelling_attaches_a_where_clause() {
                 marker: U,
             }
         });
-        let helper = helper_method(derived_impl(&file), "__refield_with_value_0");
+        let helper = helper_method(derived_impl(&file), "__refield_default_value_0");
         let where_clause = helper
             .sig
             .generics
@@ -1517,7 +1440,11 @@ fn call_rejects_associated_types_in_the_schema_position() {
 }
 
 // -----------------------------------------------------------------------
-// Struct-level `name`, `with`, `from = Type`, and `const`
+// Struct-level keys
+// -----------------------------------------------------------------------
+
+// -----------------------------------------------------------------------
+// Struct-level `name` and `const`
 // -----------------------------------------------------------------------
 
 /// The field's rendered schema entry, from the `@__refield_call` arm.
@@ -1576,64 +1503,11 @@ fn struct_level_name_renames_every_automatic_source() {
 }
 
 #[test]
-fn struct_level_with_generates_one_helper_per_automatic_field() {
-    let file = derive_file(quote! {
-        #[refield(with = |v| v + 1)]
-        struct Sample {
-            a: u8,
-            b: u8,
-            #[refield(with = |v| v + 2)]
-            c: u8,
-            #[refield(skip, default = 0)]
-            d: u8,
-        }
-    });
-    let item_impl = derived_impl(&file);
-    assert_eq!(helper_count(item_impl, "__refield_with_a_0"), 1);
-    assert_eq!(helper_count(item_impl, "__refield_with_b_0"), 1);
-    assert_eq!(helper_count(item_impl, "__refield_with_c_0"), 1);
-    // Skipped fields do not get a conversion helper.
-    assert_eq!(helper_count(item_impl, "__refield_with_d_0"), 0);
-
-    let a = helper_method(item_impl, "__refield_with_a_0")
-        .to_token_stream()
-        .to_string();
-    let c = helper_method(item_impl, "__refield_with_c_0")
-        .to_token_stream()
-        .to_string();
-    assert!(a.contains("v + 1"), "struct-level body: `{a}`");
-    assert!(c.contains("v + 2"), "field-level override: `{c}`");
-}
-
-#[test]
-fn struct_level_with_closure_type_uses_the_declared_input_type() {
-    let file = derive_file(quote! {
-        #[refield(with = |s: &'a str| parse(s))]
-        struct Sample<'a> {
-            label: String,
-            marker: &'a str,
-        }
-    });
-    let helper = helper_method(derived_impl(&file), "__refield_with_label_0");
-    let rendered = helper.to_token_stream().to_string();
-    assert!(
-        rendered.contains(": & 'a str"),
-        "the struct-level input type must be used: `{rendered}`"
-    );
-    let marker = helper_method(derived_impl(&file), "__refield_with_marker_0")
-        .to_token_stream()
-        .to_string();
-    assert!(
-        marker.contains(": & 'a str"),
-        "every field shares the declared input type: `{marker}`"
-    );
-}
-
-#[test]
 fn struct_level_const_promotes_every_helper() {
     let file = derive_file(quote! {
-        #[refield(const, with = |v| v * 2)]
+        #[refield(const)]
         struct Sample {
+            #[refield(default = 1 + 1)]
             a: u8,
             #[refield(default = 1)]
             b: u8,
@@ -1647,27 +1521,6 @@ fn struct_level_const_promotes_every_helper() {
             "struct-level `const` must promote every helper: `{rendered}`"
         );
     }
-}
-
-#[test]
-fn struct_level_with_applies_to_profile_rules_too() {
-    // A profile rule only overrides `name`; the struct-level conversion is
-    // still inherited, and each rule gets its own helper method.
-    let file = derive_file(quote! {
-        #[refield(with = |v| v + 1)]
-        struct Sample {
-            #[refield(on(fast), name = "fast_value")]
-            value: u8,
-        }
-    });
-    let item_impl = derived_impl(&file);
-    assert_eq!(helper_count(item_impl, "__refield_with_value_0"), 1);
-    assert_eq!(helper_count(item_impl, "__refield_with_value_1"), 1);
-    let schema = companion_macro(&file, "Sample").mac.tokens.to_string();
-    assert!(
-        schema.contains("fast_value"),
-        "the profile source comes from the profile rule: `{schema}`"
-    );
 }
 
 #[test]
@@ -1696,8 +1549,8 @@ fn struct_level_keys_are_rejected_on_type_aliases() {
             "Unknown field: `name`. Available values: `as`, `crate`",
         ),
         (
-            quote! { with = parse },
-            "Unknown field: `with`. Available values: `as`, `crate`",
+            quote! { ref },
+            "Unknown field: `ref`. Available values: `as`, `crate`",
         ),
         (
             quote! { const },
@@ -1722,24 +1575,9 @@ fn struct_level_keys_are_rejected_on_type_aliases() {
 }
 
 #[test]
-fn struct_level_with_is_validated_like_field_with() {
-    assert_error(
-        derive(quote! {
-            #[refield(with = |a, b| a)]
-            struct Sample { value: u8 }
-        }),
-        "`with` closure must take exactly one parameter",
-    );
-}
-
-#[test]
 fn struct_level_duplicate_and_unknown_keys_are_rejected() {
     for (attribute, expected) in [
         (quote! { name = "a", name = "b" }, "Duplicate field `name`"),
-        (
-            quote! { with = |x| x, with = |x| x },
-            "Duplicate field `with`",
-        ),
         (quote! { const, const }, "Duplicate field `const`"),
         (quote! { on(fast) }, "Unknown field: `on`"),
         (quote! { skip }, "Unknown field: `skip`"),
@@ -1816,18 +1654,18 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
     let struct_cases: &[(&str, &str, (Position, Position))] = &[
         (
             "#[refield(unknown)]\nstruct Sample { value: u8 }\n",
-            "Unknown field: `unknown`. Available values: `const`, `crate`, `name`, `with`",
+            "Unknown field: `unknown`. Available values: `const`, `crate`, `name`",
             ((1, 10), (1, 17)),
         ),
         // Struct-level keys that only exist per field point at the key.
         (
             "#[refield(skip)]\nstruct Sample { value: u8 }\n",
-            "Unknown field: `skip`. Available values: `const`, `crate`, `name`, `with`",
+            "Unknown field: `skip`. Available values: `const`, `crate`, `name`",
             ((1, 10), (1, 14)),
         ),
         (
             "#[refield(bound(T: Clone))]\nstruct Sample { value: u8 }\n",
-            "Unknown field: `bound`. Available values: `const`, `crate`, `name`, `with`",
+            "Unknown field: `bound`. Available values: `const`, `crate`, `name`",
             ((1, 10), (1, 25)),
         ),
         // A duplicate key points at the second occurrence, on line 2.
@@ -1835,12 +1673,6 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
             "#[refield(const)]\n#[refield(const)]\nstruct Sample { value: u8 }\n",
             "Duplicate field `const`",
             ((2, 10), (2, 15)),
-        ),
-        // The `with` closure span covers the whole closure expression.
-        (
-            "#[refield(with = |a, b| a)]\nstruct Sample { value: u8 }\n",
-            "`with` closure must take exactly one parameter",
-            ((1, 18), (1, 22)),
         ),
     ];
     for (source, expected, span) in struct_cases {
@@ -1854,12 +1686,12 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
         // The error points at the key inside the field attribute.
         (
             "struct Sample {\n    #[refield(nonexistent)]\n    value: u8,\n}\n",
-            "Unknown field: `nonexistent`. Available values: `bound`, `const`, `default`, `name`, `skip`, `with`",
+            "Unknown field: `nonexistent`. Available values: `bound`, `const`, `default`, `name`, `skip`",
             ((2, 14), (2, 25)),
         ),
-        // `skip` combined with `with` points at `skip`.
+        // `skip` combined with `name` points at `skip`.
         (
-            "struct Sample {\n    #[refield(skip, with = |x| x)]\n    value: u8,\n}\n",
+            "struct Sample {\n    #[refield(skip, name = \"x\")]\n    value: u8,\n}\n",
             "`skip` can only be combined with `default`",
             ((2, 14), (2, 18)),
         ),
@@ -1944,7 +1776,7 @@ fn type_alias_and_impl_diagnostic_spans() {
 
     let error = proc(
         TokenStream::new(),
-        &parse_fixture("#[refield(with = parse)]\ntype Alias = Target;\n"),
+        &parse_fixture("#[refield(ref)]\ntype Alias = Target;\n"),
     )
     .unwrap_err();
     assert_eq!(error_count(&error), 1);
@@ -1952,7 +1784,7 @@ fn type_alias_and_impl_diagnostic_spans() {
         error.to_string(),
         "`refield` attributes are not supported on type aliases; pass arguments to `#[refieldable(...)]`"
     );
-    assert_eq!(token_span(&error.to_compile_error()), ((1, 0), (1, 24)));
+    assert_eq!(token_span(&error.to_compile_error()), ((1, 0), (1, 15)));
 
     // The offending attribute inside the `impl` block is highlighted, not
     // the whole block.
@@ -2044,7 +1876,7 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
     // the struct-level diagnostic with the accumulated field diagnostics,
     // producing exactly three errors in source order, each with its own
     // span and no duplicates.
-    let source = "#[refield(unknown_struct)]\nstruct Sample {\n    #[refield(unknown_field)]\n    a: u8,\n    #[refield(skip, with = |x| x)]\n    b: u8,\n}\n";
+    let source = "#[refield(unknown_struct)]\nstruct Sample {\n    #[refield(unknown_field)]\n    a: u8,\n    #[refield(skip, name = \"x\")]\n    b: u8,\n}\n";
     let error = derive(parse_fixture(source)).unwrap_err();
     assert_eq!(error_count(&error), 3);
 
@@ -2052,8 +1884,8 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
     assert_eq!(
         messages,
         [
-            "Unknown field: `unknown_struct`. Available values: `const`, `crate`, `name`, `with`",
-            "Unknown field: `unknown_field`. Available values: `bound`, `const`, `default`, `name`, `skip`, `with`",
+            "Unknown field: `unknown_struct`. Available values: `const`, `crate`, `name`",
+            "Unknown field: `unknown_field`. Available values: `bound`, `const`, `default`, `name`, `skip`",
             "`skip` can only be combined with `default`",
         ]
     );
@@ -2081,8 +1913,8 @@ fn multiple_field_errors_accumulate_without_duplicates() {
     assert_eq!(
         messages,
         [
-            "Unknown field: `unknown_a`. Available values: `bound`, `const`, `default`, `name`, `skip`, `with`",
-            "Unknown field: `untyped`. Available values: `bound`, `const`, `default`, `name`, `skip`, `with`",
+            "Unknown field: `unknown_a`. Available values: `bound`, `const`, `default`, `name`, `skip`",
+            "Unknown field: `untyped`. Available values: `bound`, `const`, `default`, `name`, `skip`",
         ]
     );
     let spans: Vec<_> = error
@@ -2123,7 +1955,7 @@ fn unparsable_attributes_do_not_consume_following_attributes() {
     // following line untouched: the parser reports one error for the broken
     // expression, not at line 2.
     let error = derive(parse_fixture(
-        "#[refield(with = |x| x +)]\n#[refield(const)]\nstruct Sample { value: u8 }\n",
+        "#[refield(name = 1 +)]\n#[refield(const)]\nstruct Sample { value: u8 }\n",
     ))
     .unwrap_err();
     assert_eq!(error_count(&error), 1);
@@ -2134,7 +1966,7 @@ fn unparsable_attributes_do_not_consume_following_attributes() {
     assert_eq!(token_span(&error.to_compile_error()), ((1, 0), (1, 0)));
 
     let error = derive(parse_fixture(
-            "struct Sample {\n    #[refield(with = |x| x +)]\n    #[refield(const)]\n    value: u8,\n}\n",
+            "struct Sample {\n    #[refield(default = 1 +)]\n    #[refield(const)]\n    value: u8,\n}\n",
         ))
         .unwrap_err();
     assert_eq!(error_count(&error), 1);
@@ -2196,7 +2028,7 @@ fn construct_diagnostic_spans() {
     assert_eq!(error.to_string(), "unknown profile `unknown`");
     assert_eq!(token_span(&error.to_compile_error()), ((6, 3), (6, 10)));
 
-    let profile_after_fields = "(::refield),\n__refield_check_test,\n[\n    {\n        value,\n        { value, false, (), () },\n        [([fast], { value, false, (), () })],\n        false,\n    },\n],\n(Sample),\n(Sample),\n{ value: 1, @fast, ..raw }\n";
+    let profile_after_fields = "(::refield),\n__refield_check_test,\n[\n    {\n        value,\n        { value, false, () },\n        [([fast], { value, false, () })],\n        false,\n    },\n],\n(Sample),\n(Sample),\n{ value: 1, @fast, ..raw }\n";
     let error = construct(parse_fixture(profile_after_fields)).unwrap_err();
     assert_eq!(error_count(&error), 1);
     assert_eq!(
@@ -2281,7 +2113,7 @@ fn strip_prepared_attrs_recovers_the_original_item() {
 #[test]
 fn prepared_carriers_rebuild_the_construction_from_the_stripped_fields() {
     let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, { value, false, (), () }, [], false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2 }; 0 }]);",
+        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, { value, false, () }, [], false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2 }; 0 }]);",
     );
     let output = prepare(&carrier).expect("the carrier is prepared");
     let rendered = output.to_token_stream().to_string();
@@ -2317,7 +2149,7 @@ fn prepared_callbacks_escape_user_dollars_through_a_token_argument() {
     // `$` tokens: each one is rewritten to the callback's `$` metavariable,
     // which the caller restores by passing a single `$`.
     let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, { value, false, (), () }, [], false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: { macro_rules! pair { ($($a:expr),*) => { 0 $(+ $a)* }; } pair!(1, 2) } }; 0 }]);",
+        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, { value, false, () }, [], false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: { macro_rules! pair { ($($a:expr),*) => { 0 $(+ $a)* }; } pair!(1, 2) } }; 0 }]);",
     );
     let rendered = prepare(&carrier)
         .expect("the carrier is prepared")
@@ -2378,220 +2210,40 @@ fn malformed_carriers_are_reported_by_prepare_but_tolerated_on_cleanup() {
 #[test]
 fn proc_forwards_every_struct_level_argument() {
     let carrier = proc(
-        parse_fixture("crate = ::refield,\nname = \"raw_{}\",\nwith = |v| v as u32,\nconst"),
+        parse_fixture("crate = ::refield,\nname = \"raw_{}\",\nconst"),
         &parse_fixture("struct Sample { value: u8 }\n"),
     )
     .expect("`proc` forwards the arguments")
     .to_string();
     assert!(carrier.contains("name = \"raw_{}\""), "`{carrier}`");
-    assert!(carrier.contains("with = | v | v as u32"), "`{carrier}`");
     assert!(carrier.contains("const"), "`{carrier}`");
     // The forwarded attributes keep the order they were declared in.
     let name_pos = carrier.find("name = ").expect("name");
-    let with_pos = carrier.find("with = ").expect("with");
     let const_pos = carrier.rfind("const").expect("const");
-    assert!(name_pos < with_pos && with_pos < const_pos);
+    assert!(name_pos < const_pos);
 }
 
 // -----------------------------------------------------------------------
 // Attributes are classified by syntax, not by token scanning
 // -----------------------------------------------------------------------
 
-#[test]
-fn with_expression_mentioning_on_is_not_a_profile_rule() {
-    // `on` is a variant name inside the generic arguments of `bump`, so it
-    // belongs to the `with` expression. A raw-token scan mistook it for a
-    // top-level `on` key and dropped the whole rule.
-    // The expansion is not type-checked here, so `bump` and `On` only have
-    // to parse the way a generic call would.
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(with = |v| bump::<(), On>(v))]
-            value: u8,
-        }
-    });
-    let item_impl = derived_impl(&file);
-    assert_eq!(
-        helper_count(item_impl, "__refield_with_value_0"),
-        1,
-        "the conversion must stay on the default rule"
-    );
-    let schema = companion_macro(&file, "Sample").mac.tokens.to_string();
-    assert!(
-        !schema.contains("(["),
-        "no profile rule may be created: `{schema}`"
-    );
-}
-
-#[test]
-fn lowercase_on_type_argument_is_not_a_profile_rule() {
-    // The exact spelling from the review: the bare type name `on` inside
-    // the turbofish. It is parsed as part of the expression, so the whole
-    // attribute is a plain default rule.
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(with = |v| bump::<(), on>(v), default = 1)]
-            value: u8,
-        }
-    });
-    let item_impl = derived_impl(&file);
-    assert_eq!(helper_count(item_impl, "__refield_with_value_0"), 1);
-    assert_eq!(helper_count(item_impl, "__refield_default_value_0"), 1);
-    let schema = companion_macro(&file, "Sample").mac.tokens.to_string();
-    assert!(
-        !schema.contains("(["),
-        "no profile rule may be created: `{schema}`"
-    );
-}
-
 // -----------------------------------------------------------------------
-// `with`: pseudo-closure shorthand
+// Bodies of the helper methods
 // -----------------------------------------------------------------------
-
-fn parse_pseudo_closure(source: &str) -> PseudoClosure {
-    syn::parse_str::<PseudoClosure>(source)
-        .unwrap_or_else(|error| panic!("`{source}` should parse: {error}"))
-}
-
-#[test]
-fn pseudo_closure_parses_closures() {
-    let typed = parse_pseudo_closure("|v: u8| v + 1");
-    assert!(typed.generics.params.is_empty());
-    assert!(typed.generics.where_clause.is_none());
-    assert_eq!(typed.param.pat.to_token_stream().to_string(), "v");
-    assert_eq!(typed.param.ty.to_token_stream().to_string(), "u8");
-    assert_eq!(typed.body.to_token_stream().to_string(), "v + 1");
-
-    let untyped = parse_pseudo_closure("|v| v + 1");
-    assert_eq!(untyped.param.pat.to_token_stream().to_string(), "v");
-    assert!(matches!(*untyped.param.ty, syn::Type::Infer(_)));
-
-    let infer = parse_pseudo_closure("|v: _| v + 1");
-    assert!(matches!(*infer.param.ty, syn::Type::Infer(_)));
-
-    assert_eq!(
-        error_message(syn::parse_str::<PseudoClosure>(
-            "|v: u8| -> u16 { u16::from(v) }"
-        )),
-        "`with` closure cannot declare a return type; it always returns the field type"
-    );
-
-    let from_string = PseudoClosure::from_meta(&syn::parse_quote!(with = "|v: u8| v + 1"))
-        .expect("string spelling is supported");
-    assert_eq!(from_string.param.ty.to_token_stream().to_string(), "u8");
-
-    let bad_string = PseudoClosure::from_meta(&syn::parse_quote!(with = "|a, b| a"));
-    assert!(
-        bad_string.is_err(),
-        "a string must satisfy the same grammar as the bare value"
-    );
-}
-
-#[test]
-fn pseudo_closure_rejects_every_other_shape() {
-    for source in [
-        "negate",
-        "core::convert::identity",
-        "crate::module::convert",
-        "bump::<(), on>",
-        "<Target as Trait>::convert",
-        "<Target as Trait>::convert::<u8>",
-        "(|v: u8| v)",
-        "async |v: u8| v",
-        "move |v: u8| v",
-        "for<'a> |v: &'a u8| *v",
-        "const |v: u8| v",
-        "make_converter()",
-        "{ |v: u8| v }",
-        "1 + 2",
-    ] {
-        assert!(
-            syn::parse_str::<PseudoClosure>(source).is_err(),
-            "`{source}` is outside the `with` grammar"
-        );
-    }
-
-    for source in ["|| 1", "|a, b| a"] {
-        let error = syn::parse_str::<PseudoClosure>(source).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "`with` closure must take exactly one parameter",
-            "`{source}`"
-        );
-    }
-}
-
-#[test]
-fn underscore_closure_inputs_take_the_field_type() {
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(with = |v: _| v + 1)]
-            value: u8,
-        }
-    });
-    let helper = helper_method(derived_impl(&file), "__refield_with_value_0");
-    let rendered = helper.to_token_stream().to_string();
-    assert!(
-        rendered.contains("v : u8"),
-        "`_` input falls back to the field type: `{rendered}`"
-    );
-    assert!(
-        !rendered.contains("v : _"),
-        "`_` must not reach the method signature: `{rendered}`"
-    );
-    let sized = helper
-        .sig
-        .generics
-        .where_clause
-        .as_ref()
-        .map(|clause| clause.to_token_stream().to_string())
-        .unwrap_or_default();
-    assert!(
-        !sized.contains("_ : :: core :: marker :: Sized"),
-        "no `_` predicate is emitted: `{sized}`"
-    );
-}
-
-#[test]
-fn explicit_closure_return_type_is_rejected() {
-    for attribute in [
-        quote! { with = |v: u8| -> u16 { u16::from(v) } },
-        quote! { with = |v: u8| -> _ { v } },
-        quote! { with(|v: u8| -> u16 { u16::from(v) }) },
-        quote! { with(<T> |v: T| -> u8 where T: Into<u8> { v.into() }) },
-    ] {
-        let message = derive_field_error(attribute.clone());
-        assert!(
-            message.contains(
-                "`with` closure cannot declare a return type; it always returns the field type"
-            ),
-            "`{attribute}`: got `{message}`"
-        );
-    }
-    for source in ["|v: u8| -> u16 { u16::from(v) }", "|v: u8| -> _ { v }"] {
-        assert_eq!(
-            error_message(syn::parse_str::<PseudoClosure>(source)),
-            "`with` closure cannot declare a return type; it always returns the field type",
-            "`{source}`"
-        );
-    }
-}
 
 #[test]
 fn block_expressions_are_not_wrapped_in_extra_braces() {
     let file = derive_file(quote! {
         struct Sample {
-            #[refield(with = |v: u8| { v + 1 }, default = { 1 + 1 })]
+            #[refield(default = { 1 + 1 })]
             block_val: u8,
-            #[refield(with = |v: u8| v + 1, default = 1 + 1)]
+            #[refield(default = 1 + 1)]
             plain_val: u8,
         }
     });
     let item_impl = derived_impl(&file);
     for name in [
-        "__refield_with_block_val_0",
         "__refield_default_block_val_0",
-        "__refield_with_plain_val_0",
         "__refield_default_plain_val_0",
     ] {
         let helper = helper_method(item_impl, name);
@@ -2608,245 +2260,8 @@ fn block_expressions_are_not_wrapped_in_extra_braces() {
     }
 }
 
-// -----------------------------------------------------------------------
-// `with(...)`: generic pseudo-closures
-// -----------------------------------------------------------------------
-
 fn compact(tokens: impl ToTokens) -> String {
     tokens.to_token_stream().to_string().replace(' ', "")
-}
-
-#[test]
-fn pseudo_closure_parses_generics_and_where_clauses() {
-    let closure =
-        parse_pseudo_closure("<'a, T: ?Sized> |v: &'a T| where &'a T: Into<u8> { v.into() }");
-    assert_eq!(compact(&closure.generics.params), "'a,T:?Sized");
-    assert_eq!(
-        closure
-            .generics
-            .where_clause
-            .as_ref()
-            .map(|clause| compact(&clause.predicates)),
-        Some("&'aT:Into<u8>".to_owned())
-    );
-    assert_eq!(compact(&closure.param.ty), "&'aT");
-    assert!(matches!(closure.body, syn::Expr::Block(_)));
-
-    // Without a `where` clause the body need not be a block.
-    let closure = parse_pseudo_closure("<const N: usize> |v: [u8; N]| N");
-    assert_eq!(compact(&closure.generics.params), "constN:usize");
-    assert!(closure.generics.where_clause.is_none());
-    assert!(matches!(closure.body, syn::Expr::Path(_)));
-
-    // An untyped parameter is still read as `pattern: _`.
-    let closure = parse_pseudo_closure("<'a> |v| v");
-    assert!(matches!(*closure.param.ty, syn::Type::Infer(_)));
-
-    // The list form takes the same grammar, with or without generics.
-    let list = PseudoClosure::from_meta(
-        &syn::parse_quote!(with(<T> |v: T| where T: Into<u8> { v.into() })),
-    )
-    .expect("the list form is supported");
-    assert_eq!(compact(&list.generics.params), "T");
-    assert!(list.generics.where_clause.is_some());
-    let list = PseudoClosure::from_meta(&syn::parse_quote!(with(|v: u8| v + 1)))
-        .expect("the list form works without generics");
-    assert!(list.generics.params.is_empty());
-    assert_eq!(compact(&list.param.ty), "u8");
-
-    // A string carries the full grammar as well.
-    let string = PseudoClosure::from_meta(&syn::parse_quote!(
-        with = "<T> |v: T| where T: Into<u8> { v.into() }"
-    ))
-    .expect("a string may carry generics");
-    assert_eq!(compact(&string.generics.params), "T");
-}
-
-#[test]
-fn pseudo_closure_rejects_malformed_generic_forms() {
-    // A `where` clause needs a block body.
-    assert_error(
-        syn::parse_str::<PseudoClosure>("<T> |v: T| where T: Into<u8> v.into()"),
-        "expected curly braces",
-    );
-    // A return type is rejected in the list form too.
-    assert_error(
-        syn::parse_str::<PseudoClosure>("<T> |v: T| -> u8 where T: Into<u8> { v.into() }"),
-        "`with` closure cannot declare a return type; it always returns the field type",
-    );
-    // Generic parameters without a closure.
-    assert_error(
-        syn::parse_str::<PseudoClosure>("<T> convert"),
-        "expected pseudo-closure `|pattern: Type| body`",
-    );
-    // A bare `with` has no closure.
-    assert_error(
-        PseudoClosure::from_meta(&syn::parse_quote!(with)),
-        "Unexpected meta-item format `word`",
-    );
-    // The parameter count is checked in the list form as well.
-    for attribute in [
-        quote! { with(<T> || 1) },
-        quote! { with(<T> |a: T, b: T| a) },
-    ] {
-        let message = derive_field_error(attribute.clone());
-        assert!(
-            message.contains("`with` closure must take exactly one parameter"),
-            "`{attribute}`: got `{message}`"
-        );
-    }
-    // Everything outside the grammar stays rejected in parentheses, and so
-    // do trailing tokens after the body.
-    for attribute in [
-        quote! { with(negate) },
-        quote! { with(move |v: u8| v) },
-        quote! { with(for<'a> |v: &'a u8| *v) },
-        quote! { with(|v: u8| v, |w: u8| w) },
-        quote! { with(<Target as Trait>::convert) },
-    ] {
-        assert!(
-            derive(quote! {
-                struct Sample {
-                    #[refield(#attribute)]
-                    value: u8,
-                }
-            })
-            .is_err(),
-            "`{attribute}` is outside the `with` grammar"
-        );
-    }
-    // Generic parameters cannot start the value after `=`.
-    assert!(
-        derive(quote! {
-            struct Sample {
-                #[refield(with = <T> |v: T| v)]
-                value: u8,
-            }
-        })
-        .is_err()
-    );
-}
-
-#[test]
-fn generic_with_closures_become_generic_helpers() {
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(
-                bound(u8: Copy),
-                with(<'a, T: ?Sized> |v: &'a T| where &'a T: Into<u8> { v.into() })
-            )]
-            value: u8,
-            #[refield(with(<'a> |v| v), default = 1)]
-            plain: u8,
-        }
-    });
-    let item_impl = derived_impl(&file);
-
-    let helper = helper_method(item_impl, "__refield_with_value_0");
-    assert_eq!(compact(&helper.sig.generics.params), "'a,T:?Sized");
-    let predicates = helper
-        .sig
-        .generics
-        .where_clause
-        .as_ref()
-        .expect("helpers always have a `where` clause")
-        .predicates
-        .iter()
-        .map(compact)
-        .collect::<Vec<_>>();
-    for expected in ["Self:::core::marker::Sized", "u8:Copy", "&'aT:Into<u8>"] {
-        assert!(
-            predicates.iter().any(|predicate| predicate == expected),
-            "missing `{expected}` in `{predicates:?}`"
-        );
-    }
-    let input = match helper.sig.inputs.first() {
-        Some(syn::FnArg::Typed(input)) => compact(&input.ty),
-        other => panic!("expected a typed parameter, got `{}`", compact(other)),
-    };
-    assert_eq!(input, "&'aT");
-    assert_eq!(
-        compact(&helper.sig.output),
-        "->u8",
-        "the helper returns the field type"
-    );
-
-    // An untyped parameter of a generic closure takes the field type.
-    let helper = helper_method(item_impl, "__refield_with_plain_0");
-    assert_eq!(compact(&helper.sig.generics.params), "'a");
-    let input = match helper.sig.inputs.first() {
-        Some(syn::FnArg::Typed(input)) => compact(&input.ty),
-        other => panic!("expected a typed parameter, got `{}`", compact(other)),
-    };
-    assert_eq!(input, "u8");
-
-    // `default` helpers never take generics.
-    let helper = helper_method(item_impl, "__refield_default_plain_0");
-    assert!(helper.sig.generics.params.is_empty());
-}
-
-#[test]
-fn struct_level_generic_with_gives_one_generic_helper_per_field() {
-    let file = derive_file(quote! {
-        #[refield(with(<T> |v: T| where u64: From<T> { u64::from(v) }))]
-        struct Stats {
-            a: u64,
-            b: u64,
-            #[refield(skip)]
-            c: u64,
-        }
-    });
-    let item_impl = derived_impl(&file);
-    for name in ["__refield_with_a_0", "__refield_with_b_0"] {
-        assert_eq!(helper_count(item_impl, name), 1, "`{name}`");
-        let helper = helper_method(item_impl, name);
-        assert_eq!(compact(&helper.sig.generics.params), "T", "`{name}`");
-        assert!(
-            compact(&helper.sig.generics.where_clause).contains("u64:From<T>"),
-            "`{name}`"
-        );
-    }
-    assert_eq!(helper_count(item_impl, "__refield_with_c_0"), 0);
-}
-
-#[test]
-fn generic_with_parameters_are_forwarded() {
-    for attribute in [
-        quote! { with(<T> |v: T| where T: Into<u8> { v.into() }) },
-        // Through an associated type binding.
-        quote! { with(<T, U> |v: T| where T: IntoIterator<Item = U> { 0 }) },
-        // Through a bound on another type.
-        quote! { with(<T> |v: u8| where u8: From<T> { v }) },
-        // Through an inline bound.
-        quote! { with(<T: IntoIterator<Item = U>, U> |v: T| 0) },
-        quote! { with(<'a, T: ?Sized> |v: &'a T| where &'a T: Into<u8> { v.into() }) },
-        quote! { with(<const N: usize> |v: [u8; N]| N as u8) },
-        quote! { with(<'a> |v| v) },
-    ] {
-        if let Err(error) = derive(quote! {
-            struct Sample {
-                #[refield(#attribute)]
-                value: u8,
-            }
-        }) {
-            panic!("`{attribute}` should be accepted: {error}");
-        }
-    }
-}
-
-#[test]
-fn generic_with_closures_use_the_structs_parameters() {
-    // struct 的泛型参数可直接使用，无需重新声明。
-    if let Err(error) = derive(quote! {
-        struct Sample<'a, T> {
-            #[refield(with(<U> |v: U| where T: From<U> { T::from(v) }))]
-            value: T,
-            #[refield(with(<'b> |v: &'b &'a u8| *v))]
-            other: &'a u8,
-        }
-    }) {
-        panic!("the struct's own parameters need no declaration: {error}");
-    }
 }
 
 // -----------------------------------------------------------------------
@@ -2873,7 +2288,7 @@ fn derive_does_not_define_a_fallback_context_macro() {
 fn generated_helpers_use_the_schema_identity_as_prefix() {
     let file = derive_file(quote! {
         struct Sample {
-            #[refield(with = |v| v, default = 1)]
+            #[refield(default = 1)]
             a: u8,
         }
     });
@@ -2897,7 +2312,7 @@ fn user_methods_named_like_old_helpers_do_not_collide() {
     // method that happens to use the old fixed pattern is untouched.
     let file = derive_file(quote! {
         struct Sample {
-            #[refield(with = |v| v + 1, default = 1)]
+            #[refield(default = 1)]
             a: u8,
         }
     });
@@ -2909,14 +2324,9 @@ fn user_methods_named_like_old_helpers_do_not_collide() {
         .map(|method| method.sig.ident.to_string())
         .collect();
     assert!(
-        !names.iter().any(|name| name == "__refield_with_a_0"),
-        "the generated helper must not use the user-facing name: `{names:?}`"
-    );
-    assert!(
         !names.iter().any(|name| name == "__refield_default_a_0"),
         "the generated helper must not use the user-facing name: `{names:?}`"
     );
-    assert_eq!(helper_count(generated, "__refield_with_a_0"), 1);
     assert_eq!(helper_count(generated, "__refield_default_a_0"), 1);
 }
 
@@ -2929,7 +2339,7 @@ fn identity_check_is_sized_but_the_struct_need_not_be() {
     let file = derive_file(quote! {
         struct Sample<T: ?Sized> {
             head: u8,
-            #[refield(with = |v| v)]
+            #[refield(default = make())]
             tail: T,
         }
     });
@@ -2951,50 +2361,14 @@ fn identity_check_is_sized_but_the_struct_need_not_be() {
         where_clause = where_clause.to_token_stream()
     );
 
-    let helper = helper_method(item_impl, "__refield_with_tail_0");
+    let helper = helper_method(item_impl, "__refield_default_tail_0");
     let where_clause = helper
         .sig
         .generics
         .where_clause
         .as_ref()
-        .expect("every helper requires `Self: Sized`");
-    let rendered = where_clause.to_token_stream().to_string().replace(' ', "");
-    assert!(
-        rendered.contains("Self:::core::marker::Sized"),
-        "`{rendered}`"
-    );
-    assert!(
-        rendered.contains("T:::core::marker::Sized"),
-        "the value positions need `T: Sized`: `{rendered}`"
-    );
-}
-
-#[test]
-fn reference_helpers_do_not_add_a_sized_bound_for_the_referent() {
-    let file = derive_file(quote! {
-        struct Sample<'a, T: ?Sized> {
-            #[refield(with = |v: &'a T| v)]
-            value: &'a T,
-        }
-    });
-    let helper = helper_method(derived_impl(&file), "__refield_with_value_0");
-    let rendered = helper
-        .sig
-        .generics
-        .where_clause
-        .as_ref()
-        .expect("`Self: Sized` is always present")
-        .to_token_stream()
-        .to_string()
-        .replace(' ', "");
-    assert!(
-        rendered.contains("Self:::core::marker::Sized"),
-        "`{rendered}`"
-    );
-    assert!(
-        !rendered.contains("&'aT:::core::marker::Sized"),
-        "a reference output is already `Sized`: `{rendered}`"
-    );
+        .expect("the returned value needs `T: Sized`");
+    assert_eq!(compact(where_clause), "where(T):::core::marker::Sized,");
 }
 
 // -----------------------------------------------------------------------

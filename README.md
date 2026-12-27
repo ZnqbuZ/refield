@@ -28,11 +28,11 @@ reference and has an example for every feature.
   consumed, so they can move, borrow, or parse individual source fields. The remaining
   fields are still moved automatically.
 - **No `Clone`, no allocation.** Automatic fields are moved by name. Nothing needs
-  `Clone`, `Default`, or a conversion trait unless you ask for one.
+  `Clone` or a conversion trait, and only a `default` that you ask for needs `Default`.
 - **Fallible conversions fit naturally.** Write `port: raw.port.parse()?` and let the rest
   of the fields flow across with `..raw`, including inside `TryFrom` implementations.
-- **Conversions when you want them.** `name`, `with`, `default`, and `skip` describe
-  per-field extraction, so the common wire-to-domain mapping is declarative.
+- **Declarative extraction.** `name`, `default`, and `skip` say once where each field comes
+  from.
 - **Any struct shape.** Named, tuple, and unit structs, and mappings between them;
   generics, type aliases, `const fn`, and `no_std`.
 
@@ -86,11 +86,8 @@ is in scope under its original name.
 | Explicit overrides | `refield!(Config { port: parse(raw.port)?, ..raw })` | Written fields bypass all automatic rules. |
 | Source written first | `refield!(Config { make_raw()?.., port: 1 })` | Reads the source before the written fields; any expression may come first. |
 | Rename the source | `#[refield(name = "raw_{}")]` | Reads `raw_port` for `port`; `{}` expands to the field name. On a struct, applies to every automatic field. |
-| Convert values | `#[refield(with = value)]` | Apply a pseudo-closure helper to extracted values. |
-| Heterogeneous conversion | `#[refield(with = \|s: &str\| title_case(s))]` | Names the input type in the pseudo-closure parameter when it differs from the target field type. Also works on the struct. |
-| Generic conversion | `#[refield(with(<T> \|v: T\| where u64: From<T> { u64::from(v) }))]` | Accepts every source type the bounds allow. Generic parameters and `where` only fit in `with(...)`. Also works on the struct. |
 | Per-field bounds | `#[refield(bound(T: Trait))]` | Adds `where` predicates to the generated helper, without constraining the struct. Parentheses syntax only. |
-| `const` helpers | `#[refield(const)]`, `#[refieldable(const)]` | Generates `const fn` conversion/default helpers, so the call works in `const` contexts. |
+| `const` helpers | `#[refield(const)]`, `#[refieldable(const)]` | Generates `const fn` default helpers, so the call works in `const` contexts. |
 | Default value | `#[refield(default = 60)]` | Initializes omitted fields without `..source`, or when marked `skip`. |
 | Skip + default | `#[refield(skip, default = expr)]` | Never reads the source; initializes from the default. |
 | Per-profile rules | `#[refield(on(fast), name = "fast_{}")]` | Declares a rule for a profile; `refield!(Config { @fast ..raw })` selects it. |
@@ -110,13 +107,12 @@ use refield::{Refield, refield};
 
 struct Raw {
     port: Option<&'static str>,
-    host: &'static str,
+    host: String,
 }
 
 #[derive(Refield, Debug, PartialEq)]
 struct Config {
     port: u16,
-    #[refield(with = |host: &'static str| host.into())]
     host: String,
 }
 
@@ -132,7 +128,7 @@ impl TryFrom<Raw> for Config {
 }
 
 fn main() {
-    let config = Config::try_from(Raw { port: Some("8080"), host: "localhost" }).unwrap();
+    let config = Config::try_from(Raw { port: Some("8080"), host: "localhost".into() }).unwrap();
     assert_eq!(config, Config { port: 8080, host: "localhost".into() });
 }
 ```
@@ -142,8 +138,7 @@ the automatic spread coexist. Neither type needs `Clone`.
 
 ### One rule for the whole struct
 
-`name` and `with` can be declared once on the struct. A field-level attribute overrides them
-for that field:
+`name` can be declared once on the struct. A field-level attribute overrides it for that field:
 
 ```rust
 use refield::{Refield, refield};
@@ -151,12 +146,12 @@ use refield::{Refield, refield};
 struct Raw { raw_port: u16, raw_retries: u16, legacy_name: String }
 
 #[derive(Refield, Debug, PartialEq)]
-#[refield(name = "raw_{}", with = |value: u16| u32::from(value))]
+#[refield(name = "raw_{}")]
 struct Config {
-    port: u32,
-    retries: u32,
-    // Reads `legacy_name` instead of `raw_name`, and moves it unchanged.
-    #[refield(name = "legacy_name", with = |name| name)]
+    port: u16,
+    retries: u16,
+    // Reads `legacy_name` instead of `raw_name`.
+    #[refield(name = "legacy_name")]
     name: String,
 }
 
@@ -182,20 +177,14 @@ struct Raw {
     host: String,
     fast_host: String,
     port: u16,
-    label: &'static str,
 }
 
 #[derive(Refield, Debug, PartialEq)]
 struct Config {
     #[refield(on(fast), name = "fast_host")]
     host: String,
-    #[refield(on(fast), with = |port: u16| port / 2)]
-    #[refield(on(thorough), with = |port: u16| port * 2)]
+    #[refield(on(fast), skip, default = 50)]
     port: u16,
-    // No `on`: this attribute contributes to the default rule.
-    #[refield(with = |label: &'static str| label.to_string())]
-    #[refield(on(fast, thorough), with = |label: &str| label.to_uppercase())]
-    label: String,
     #[refield(skip, default = 1)]
     version: u8,
 }
@@ -205,18 +194,15 @@ fn main() {
         host: "default.example".into(),
         fast_host: "fast.example".into(),
         port: 100,
-        label: "node",
     };
 
     let plain = refield!(Config { ..raw() });
     assert_eq!(plain.host, "default.example");
     assert_eq!(plain.port, 100);
-    assert_eq!(plain.label, "node");
 
     let fast = Config! { @fast ..raw() };
     assert_eq!(fast.host, "fast.example");
     assert_eq!(fast.port, 50);
-    assert_eq!(fast.label, "NODE");
 }
 ```
 
@@ -225,7 +211,7 @@ fn main() {
 The API documentation covers each topic in depth:
 
 - [Field and struct attributes](https://docs.rs/refield/latest/refield/#field-and-struct-attributes),
-  including conversions, defaults, `const` helpers, and
+  including defaults, `const` helpers, and
   [profiles](https://docs.rs/refield/latest/refield/#profiles-per-call-source-rules)
 - [Evaluation order and temporaries](https://docs.rs/refield/latest/refield/#evaluation-order-and-temporaries),
   including value sources, `Deref` wrappers, and nested calls

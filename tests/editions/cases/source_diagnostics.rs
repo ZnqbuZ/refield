@@ -45,13 +45,13 @@ fn legacy() -> Legacy {
     refield!(Legacy { ..OLD })
 }
 
-// A `with` closure keeps the lints of the code the user wrote.
-#[cfg(unused_closure)]
+// A default keeps the lints of the code the user wrote.
+#[cfg(unused_in_default)]
 #[deny(unused_variables)]
-mod closure {
+mod default {
     #[derive(refield::Refield)]
-    struct Closure {
-        #[refield(with = |x: u8| 5)]
+    struct Defaulted {
+        #[refield(default = { let x = 1; 5 })]
         a: u8,
     }
 }
@@ -61,7 +61,7 @@ mod closure {
 mod clean {
     #[derive(refield::Refield)]
     pub struct Helped {
-        #[refield(with = |a: u8| a + 1)]
+        #[refield(default = 1)]
         pub a: u8,
         #[refield(skip, default = 7)]
         pub c: u8,
@@ -83,7 +83,7 @@ fn main() {
     let _ = refield!(Target { 5u8.. });
     let small = Small { a: 1 };
     let helped = refield!(clean::Helped { ..small });
-    assert_eq!((helped.a, helped.c), (2, 7));
+    assert_eq!((helped.a, helped.c), (1, 7));
     let target = refield!(Target { ..raw });
     assert_eq!((target.a, target.b.len()), (1, 0));
     println!("source diagnostics ok");

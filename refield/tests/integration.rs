@@ -1,7 +1,6 @@
 // `#[cfg(all())]` is deliberately used to mark an always-true candidate branch.
 #![allow(clippy::non_minimal_cfg)]
 
-use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
@@ -80,15 +79,14 @@ fn works_in_const_fn() {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Field attributes: `name`, `from`, `with`, `default`, `skip`
+// 2. Field attributes: `name`, `default`, `skip`
 // ---------------------------------------------------------------------------
 
 struct RawConfig {
     origin: Option<String>,
     ttl: u32,
-    zone: Vec<&'static str>,
+    zone: Vec<String>,
     raw_port: u16,
-    count: i32,
 }
 
 #[refieldable]
@@ -97,12 +95,10 @@ struct ParsedConfig {
     origin: String,
     #[refield(default = 300)]
     ttl: u32,
-    #[refield(name = "zone", with = |v: Vec<&str>| v.into_iter().map(str::to_owned).collect(), default)]
+    #[refield(name = "zone", default)]
     zones: Vec<String>,
-    #[refield(name = "raw_{}", with = |p: u16| p as u32)]
-    port: u32,
-    #[refield(with = |x: i32| x * 2)]
-    count: i32,
+    #[refield(name = "raw_{}")]
+    port: u16,
     #[refield(skip, default = String::from("cached"))]
     cache_tag: String,
     #[refield(skip)]
@@ -110,13 +106,12 @@ struct ParsedConfig {
 }
 
 #[test]
-fn field_attributes_transform_unwrap_and_skip_as_configured() {
+fn field_attributes_rename_default_and_skip_as_configured() {
     let raw = RawConfig {
         origin: Some("example.com.".into()),
         ttl: 300,
-        zone: vec!["@ IN A 10.0.0.1"],
+        zone: vec!["@ IN A 10.0.0.1".into()],
         raw_port: 5353,
-        count: 21,
     };
 
     let origin = raw.origin.unwrap();
@@ -129,7 +124,6 @@ fn field_attributes_transform_unwrap_and_skip_as_configured() {
             ttl: 300,
             zones: vec!["@ IN A 10.0.0.1".into()],
             port: 5353,
-            count: 42,
             cache_tag: "cached".into(),
             hits: 0,
         }
@@ -141,7 +135,6 @@ fn field_attributes_transform_unwrap_and_skip_as_configured() {
         ttl: 60,
         zone: vec![],
         raw_port: 80,
-        count: 1,
     };
     let parsed2 = ParsedConfig! {
         origin: "override.test.".into(),
@@ -152,7 +145,6 @@ fn field_attributes_transform_unwrap_and_skip_as_configured() {
     assert_eq!(parsed2.ttl, 60);
     assert!(parsed2.zones.is_empty());
     assert_eq!(parsed2.port, 80);
-    assert_eq!(parsed2.count, 2);
     assert_eq!(parsed2.cache_tag, "custom-tag");
     assert_eq!(parsed2.hits, 99);
 
@@ -161,40 +153,10 @@ fn field_attributes_transform_unwrap_and_skip_as_configured() {
         origin: "no-raw.test.".into(),
         zones: vec!["@ IN A 127.0.0.1".into()],
         port: 8080,
-        count: 10,
     });
     assert_eq!(parsed3.ttl, 300);
     assert_eq!(parsed3.cache_tag, "cached");
     assert_eq!(parsed3.hits, 0);
-}
-
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct StructLevelFrom {
-    #[refield(with = |a: i32| a as i64)]
-    a: i64,
-    #[refield(with = |b: &'static str| b.into())]
-    b: String,
-}
-
-struct StructLevelFromRaw {
-    a: i32,
-    b: &'static str,
-}
-
-#[test]
-fn field_level_with_converts_all_remaining_fields() {
-    let raw = StructLevelFromRaw {
-        a: 7,
-        b: "converted",
-    };
-    let target = refield!(StructLevelFrom { ..raw });
-    assert_eq!(
-        target,
-        StructLevelFrom {
-            a: 7,
-            b: "converted".into(),
-        }
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -202,42 +164,40 @@ fn field_level_with_converts_all_remaining_fields() {
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
-struct TupleTarget(
-    i32,
-    #[refield(with = |s: &'static str| s.into())] String,
-    u8,
-);
+struct TupleTarget(i32, String, u8);
 
 #[allow(dead_code)]
-struct TupleSource(i32, &'static str, u8, bool);
+struct TupleSource(i32, String, u8, bool);
 
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct NamedFromTuple {
     #[refield(name = "0")]
     first: i32,
-    #[refield(name = "1", with = |s: &'static str| s.into())]
+    #[refield(name = "1")]
     second: String,
 }
 
+struct NamedSource {
+    a: i32,
+    b: String,
+}
+
 #[derive(Refield, Debug, PartialEq, Eq)]
-struct TupleFromNamed(
-    #[refield(name = "a")] i64,
-    #[refield(name = "b", with = |s: &'static str| s.into())] String,
-);
+struct TupleFromNamed(#[refield(name = "a")] i64, #[refield(name = "b")] String);
 
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct UnitTarget;
 
 #[test]
 fn tuple_and_unit_structs_and_cross_shape_mappings() {
-    let src = TupleSource(10, "tuple", 3, true);
+    let src = TupleSource(10, "tuple".into(), 3, true);
     let t = refield!(TupleTarget {
         0: src.0 + 5,
         ..src
     });
     assert_eq!(t, TupleTarget(15, "tuple".into(), 3));
 
-    let src2 = TupleSource(42, "named", 0, false);
+    let src2 = TupleSource(42, "named".into(), 0, false);
     let named = refield!(NamedFromTuple { ..src2 });
     assert_eq!(
         named,
@@ -247,9 +207,9 @@ fn tuple_and_unit_structs_and_cross_shape_mappings() {
         }
     );
 
-    let named_raw = StructLevelFromRaw {
+    let named_raw = NamedSource {
         a: 99,
-        b: "into_tuple",
+        b: "into_tuple".into(),
     };
     let tuple_from_named = refield!(TupleFromNamed {
         0: i64::from(named_raw.a) + 1,
@@ -410,7 +370,7 @@ fn visibility_and_import_renaming_and_cross_crate_work() {
 
 struct GenericRaw<T> {
     first: T,
-    raw_second: &'static str,
+    raw_second: String,
 }
 
 #[refieldable]
@@ -436,7 +396,7 @@ impl<T: From<u8>> From<GenericRaw<T>> for models::nested::GenericModel<T, String
 fn generics_type_aliases_and_impl_self_work() {
     let raw = GenericRaw {
         first: 42_i32,
-        raw_second: "hello",
+        raw_second: "hello".into(),
     };
     // Both `Type<Args> { ... }` (without `::`) and `Type::<Args> { ... }` work!
     let m1 = refield!(models::nested::GenericModel < i32, String > { ..raw });
@@ -446,7 +406,7 @@ fn generics_type_aliases_and_impl_self_work() {
 
     let raw2 = GenericRaw {
         first: 7_i64,
-        raw_second: "world",
+        raw_second: "world".into(),
     };
     let m2 = refield!(LocalSpecialized::<i64> { ..raw2 });
     assert_eq!(m2.first, 7);
@@ -456,7 +416,7 @@ fn generics_type_aliases_and_impl_self_work() {
     // Chained cross-crate type alias
     let raw3 = GenericRaw {
         first: 5_i64,
-        raw_second: "chained",
+        raw_second: "chained".into(),
     };
     let m3 = refield!(models::ChainedAlias { ..raw3 });
     assert_eq!(m3.first, 5_i64);
@@ -466,7 +426,7 @@ fn generics_type_aliases_and_impl_self_work() {
     type UnannotatedAlias = models::nested::GenericModel<i64, String>;
     let raw4 = GenericRaw {
         first: 8_i64,
-        raw_second: "explicit-as",
+        raw_second: "explicit-as".into(),
     };
     let m4 = refield!(UnannotatedAlias as models::nested::GenericModel { ..raw4 });
     assert_eq!(m4.first, 8_i64);
@@ -475,7 +435,7 @@ fn generics_type_aliases_and_impl_self_work() {
     // `#[refieldable] impl` with `Self`
     let raw5 = GenericRaw {
         first: 1_u16,
-        raw_second: "from-impl",
+        raw_second: "from-impl".into(),
     };
     let m5 = models::nested::GenericModel::<u16, String>::from(raw5);
     assert_eq!(m5.first, 10);
@@ -680,8 +640,8 @@ struct CfgTarget {
     #[cfg(any())]
     #[refield(invalid_attr)]
     removed: NonExistentType,
-    #[cfg_attr(all(), refield(name = "raw_{}", with = |x: i32| x as i64))]
-    active: i64,
+    #[cfg_attr(all(), refield(name = "raw_{}"))]
+    active: i32,
     #[allow(non_snake_case)]
     __refield_source: i32,
     r#type: String,
@@ -1084,7 +1044,7 @@ trait GenericAssoc {
 }
 
 #[derive(Refield, Debug, PartialEq, Eq)]
-struct PairTarget<T>(T, #[refield(with = |s: &str| s.into())] String);
+struct PairTarget<T>(T, String);
 
 struct PairRaw<'a>(u8, &'a str);
 
@@ -1095,7 +1055,10 @@ impl GenericAssoc for PairService {
     type Item<T> = PairTarget<T>;
 
     fn build(raw: PairRaw<'_>) -> Self::Item<u8> {
-        refield!(Self::Item::<u8> { ..raw })
+        refield!(Self::Item::<u8> {
+            1: raw.1.into(),
+            ..raw
+        })
     }
 }
 
@@ -1106,59 +1069,7 @@ fn refieldable_impl_handles_generic_associated_types() {
 }
 
 // ---------------------------------------------------------------------------
-// 10. `with` transforms: boolean polarity inversion and conversions
-// ---------------------------------------------------------------------------
-
-fn normalize_name(value: &'static str) -> String {
-    value.trim().to_uppercase()
-}
-
-struct ToggleRaw {
-    enabled: bool,
-    name: &'static str,
-    raw_port: u16,
-}
-
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct ToggleTarget {
-    #[refield(name = "enabled", with = |enabled: bool| !enabled)]
-    disabled: bool,
-    #[refield(with = |s: &'static str| normalize_name(s))]
-    name: String,
-    #[refield(name = "raw_port", with = |p: u16| p as u32)]
-    port: u32,
-}
-
-#[test]
-fn boolean_polarity_inversion_and_string_with_construct_from_raw() {
-    let raw = ToggleRaw {
-        enabled: true,
-        name: "  gateway ",
-        raw_port: 8080,
-    };
-    let target = refield!(ToggleTarget { ..raw });
-    assert_eq!(
-        target,
-        ToggleTarget {
-            disabled: false,
-            name: "GATEWAY".into(),
-            port: 8080,
-        }
-    );
-
-    let raw = ToggleRaw {
-        enabled: false,
-        name: " edge ",
-        raw_port: 53,
-    };
-    let target = ToggleTarget! { ..raw };
-    assert!(target.disabled);
-    assert_eq!(target.name, "EDGE");
-    assert_eq!(target.port, 53);
-}
-
-// ---------------------------------------------------------------------------
-// 11. Multi-source profile mapping: per-profile rules with default fallback
+// 10. Multi-source profile mapping: per-profile rules with default fallback
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)]
@@ -1167,31 +1078,34 @@ struct ProfileRaw {
     fast_host: String,
     thorough_host: String,
     port: u16,
+    fast_port: u16,
     timeout: u32,
     verbose: bool,
-    label: &'static str,
+    raw_label: String,
 }
 
+// Clippy does not know that `on(...)` tells the rules apart.
+#[allow(clippy::duplicated_attributes)]
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct ProfileTarget {
     // Rules for two profiles; selecting any other profile falls back to `host`.
     #[refield(on(fast), name = "fast_host")]
     #[refield(on(thorough), name = "thorough_host")]
     host: String,
-    // The default rule is the identity; each profile transforms it differently.
-    #[refield(on(fast), with = |port: u16| port / 2)]
-    #[refield(on(thorough), with = |port: u16| port * 2)]
-    #[refield(on(minimal), with = |port: u16| port + 1000)]
+    // Each profile says something else: another source, or a value of its own.
+    #[refield(on(fast), name = "fast_port")]
+    #[refield(on(thorough), skip, default = 200)]
+    #[refield(on(minimal), skip, default = 1100)]
     port: u16,
     // No profile rule at all: always falls back to the default rule.
-    #[refield(default = 30, with = |timeout: u32| timeout + 1)]
+    #[refield(default = 30)]
     timeout: u32,
     // A single attribute binds the same rule to several profiles; `minimal`
-    // is not listed and must fall back to the identity default rule.
-    #[refield(on(fast, thorough), with = |verbose: bool| !verbose)]
+    // is not listed and must fall back to the default rule.
+    #[refield(on(fast, thorough), skip)]
     verbose: bool,
     // Plain source mapping, no profile involvement.
-    #[refield(name = "label", with = |s: &'static str| s.into())]
+    #[refield(name = "raw_{}")]
     label: String,
 }
 
@@ -1201,9 +1115,10 @@ fn profile_raw() -> ProfileRaw {
         fast_host: "fast.example".into(),
         thorough_host: "thorough.example".into(),
         port: 100,
+        fast_port: 50,
         timeout: 29,
         verbose: true,
-        label: "profile",
+        raw_label: "profile".into(),
     }
 }
 
@@ -1213,17 +1128,17 @@ fn profile_rules_select_sources_and_fall_back_to_defaults() {
     let target = refield!(ProfileTarget { ..profile_raw() });
     assert_eq!(target.host, "default.example");
     assert_eq!(target.port, 100);
-    // `None` takes the declared default; `with` only transforms `Some` values.
-    assert_eq!(target.timeout, 30);
+    // The default is only for constructions that do not read the source.
+    assert_eq!(target.timeout, 29);
     assert!(target.verbose);
     assert_eq!(target.label, "profile");
 
-    // `fast`: dedicated sources and transforms, plus defaults for `timeout`
-    // and `label`, which declare no `fast` rule.
+    // `fast`: dedicated sources, plus the default rules of `timeout` and
+    // `label`, which declare no `fast` rule.
     let target = refield!(ProfileTarget { @fast ..profile_raw() });
     assert_eq!(target.host, "fast.example");
     assert_eq!(target.port, 50);
-    assert_eq!(target.timeout, 30);
+    assert_eq!(target.timeout, 29);
     assert!(!target.verbose);
     assert_eq!(target.label, "profile");
 
@@ -1231,7 +1146,7 @@ fn profile_rules_select_sources_and_fall_back_to_defaults() {
     let target = ProfileTarget! { @thorough ..profile_raw() };
     assert_eq!(target.host, "thorough.example");
     assert_eq!(target.port, 200);
-    assert_eq!(target.timeout, 30);
+    assert_eq!(target.timeout, 29);
     assert!(!target.verbose);
 
     // A profile that only some fields know about: `port` has a `minimal`
@@ -1239,25 +1154,29 @@ fn profile_rules_select_sources_and_fall_back_to_defaults() {
     let target = refield!(ProfileTarget { @minimal ..profile_raw() });
     assert_eq!(target.host, "default.example");
     assert_eq!(target.port, 1100);
-    assert_eq!(target.timeout, 30);
+    assert_eq!(target.timeout, 29);
     assert!(target.verbose);
 }
 
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct KeywordProfileTarget {
     // A keyword is a valid profile name; the internal schema must accept it too.
-    #[refield(on(r#type), with = |value: u16| value + 1)]
+    #[refield(on(r#type), name = "other")]
     value: u16,
 }
 
 #[allow(dead_code)]
 struct KeywordProfileRaw {
     value: u16,
+    other: u16,
 }
 
 #[test]
 fn keyword_profile_names_work_through_the_internal_schema() {
-    let raw = KeywordProfileRaw { value: 41 };
+    let raw = KeywordProfileRaw {
+        value: 41,
+        other: 42,
+    };
     let target = refield!(KeywordProfileTarget { @r#type, ..raw });
     assert_eq!(target, KeywordProfileTarget { value: 42 });
 }
@@ -1265,9 +1184,8 @@ fn keyword_profile_names_work_through_the_internal_schema() {
 #[test]
 fn profile_rules_leave_explicit_fields_untouched() {
     let raw = ProfileRaw {
-        port: 8,
+        fast_port: 4,
         timeout: 5,
-        verbose: false,
         ..profile_raw()
     };
     let target = ProfileTarget! {
@@ -1280,7 +1198,7 @@ fn profile_rules_leave_explicit_fields_untouched() {
     assert_eq!(target.host, "explicit.example");
     assert_eq!(target.timeout, 99);
     assert_eq!(target.port, 4);
-    assert!(target.verbose);
+    assert!(!target.verbose);
 }
 
 // `profile` only selects a rule; value expressions still see `raw` normally.
@@ -1293,23 +1211,25 @@ fn profile_selection_works_with_a_value_rest_expression() {
             fast_host: "fast.example".into(),
             thorough_host: "thorough.example".into(),
             port: 16,
+            fast_port: 8,
             timeout: 7,
             verbose: false,
-            label: "temp",
+            raw_label: "temp".into(),
         }
     };
     assert_eq!(target.host, "temp.example");
-    assert_eq!(target.port, 1016);
-    assert_eq!(target.timeout, 8);
+    assert_eq!(target.port, 1100);
+    assert_eq!(target.timeout, 7);
     assert!(!target.verbose);
     assert_eq!(target.label, "temp");
 }
 
 // Omitting `..source` keeps the profile selection: fields with a rule for the
 // selected profile use it, and the rest are filled from their `default` rules.
+#[allow(clippy::duplicated_attributes)]
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct ProfileDefaults {
-    #[refield(on(alt), with = |port: u16| port + 1, default = 1)]
+    #[refield(on(alt), default = 1)]
     #[refield(default = 2)]
     port: u16,
     #[refield(default = 3)]
@@ -1361,13 +1281,13 @@ fn profile_selection_applies_without_a_rest_expression() {
 }
 
 // ---------------------------------------------------------------------------
-// 12. Nested `refield!` and cross-layer partial moves
+// 11. Nested `refield!` and cross-layer partial moves
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)]
 struct LayerInnerRaw {
     value: i32,
-    label: &'static str,
+    label: String,
     dropped: NonClone,
 }
 
@@ -1382,7 +1302,6 @@ struct LayerOuterRaw {
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct LayerInner {
     value: i32,
-    #[refield(with = |s: &'static str| s.into())]
     label: String,
 }
 
@@ -1401,7 +1320,7 @@ fn nested_refield_expands_inner_and_outer_layers_across_types() {
         tag: NonClone("moved-tag".into()),
         inner: LayerInnerRaw {
             value: 1,
-            label: "inner",
+            label: "inner".into(),
             dropped: NonClone("inner-unused".into()),
         },
         count: 2,
@@ -1436,66 +1355,8 @@ fn nested_refield_expands_inner_and_outer_layers_across_types() {
     );
 }
 
-// Profile rules participate in hygiene: a `with` expression may reuse the
-// names the macro uses for its own temporaries.
-struct HygieneRaw {
-    value: u32,
-    flag: bool,
-}
-
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct HygieneTarget {
-    #[refield(
-        on(fast),
-        with = |__refield_value: u32| __refield_value + 1,
-        default = 10,
-    )]
-    #[refield(with = |__refield_value: u32| __refield_value * 2, default = 10)]
-    value: u32,
-    #[refield(on(fast), with = |__refield_source: bool| !__refield_source)]
-    flag: bool,
-}
-
-#[test]
-fn profile_rules_are_hygienic_against_macro_temporaries() {
-    let raw = HygieneRaw {
-        value: 4,
-        flag: true,
-    };
-    let target = refield!(HygieneTarget { @fast ..raw });
-    assert_eq!(
-        target,
-        HygieneTarget {
-            value: 5,
-            flag: false
-        }
-    );
-
-    let raw = HygieneRaw {
-        value: 4,
-        flag: true,
-    };
-    let target = refield!(HygieneTarget { ..raw });
-    assert_eq!(
-        target,
-        HygieneTarget {
-            value: 8,
-            flag: true
-        }
-    );
-
-    let target = refield!(HygieneTarget { flag: true });
-    assert_eq!(
-        target,
-        HygieneTarget {
-            value: 10,
-            flag: true
-        }
-    );
-}
-
 // ---------------------------------------------------------------------------
-// 13. `#[cfg]`-gated associated type definitions inside `#[refieldable] impl`
+// 12. `#[cfg]`-gated associated type definitions inside `#[refieldable] impl`
 // ---------------------------------------------------------------------------
 
 // Multiple `type Config = ...;` definitions may coexist in one `impl` block as
@@ -1615,7 +1476,7 @@ fn refieldable_impl_expands_two_live_cfg_candidates() {
 }
 
 // ---------------------------------------------------------------------------
-// 14. `#[refieldable] type` aliases in nested modules, renames, and chains
+// 13. `#[refieldable] type` aliases in nested modules, renames, and chains
 // ---------------------------------------------------------------------------
 
 mod alias_scope {
@@ -1624,13 +1485,12 @@ mod alias_scope {
 
         pub struct NestedRaw {
             pub port: u16,
-            pub host: &'static str,
+            pub host: String,
         }
 
         #[derive(Refield, Debug, PartialEq, Eq)]
         pub struct NestedConfig {
             pub port: u16,
-            #[refield(with = |h: &'static str| h.into())]
             pub host: String,
         }
 
@@ -1694,7 +1554,7 @@ fn nested_module_aliases_work_through_renames_chains_and_custom_crate_paths() {
 
     let raw = || alias_scope::schema::NestedRaw {
         port: 8080,
-        host: "nested",
+        host: "nested".into(),
     };
 
     // Renamed import through `refield!`.
@@ -1738,20 +1598,19 @@ fn nested_module_aliases_work_through_renames_chains_and_custom_crate_paths() {
 }
 
 // ---------------------------------------------------------------------------
-// 15. Schema identity: the requested type must own the schema
+// 14. Schema identity: the requested type must own the schema
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct GenericInferenceConfig<T> {
     value: T,
-    #[refield(with = |l: &'static str| l.into())]
     label: String,
 }
 
 #[allow(dead_code)]
 struct GenericInferenceRaw {
     value: u32,
-    label: &'static str,
+    label: String,
 }
 
 trait GenericInferenceService {
@@ -1781,7 +1640,7 @@ impl GenericInferenceService for InferenceService {
 fn schema_check_preserves_generic_inference_of_the_requested_type() {
     let config = InferenceService::build(GenericInferenceRaw {
         value: 1,
-        label: "inferred",
+        label: "inferred".into(),
     });
     assert_eq!(
         config,
@@ -1795,7 +1654,7 @@ fn schema_check_preserves_generic_inference_of_the_requested_type() {
 }
 
 // ---------------------------------------------------------------------------
-// 16. Definition-site helpers: generics, private functions, closures, bounds
+// 15. Definition-site helpers: generics, private functions, `const`, bounds
 // ---------------------------------------------------------------------------
 
 // A `default = expr` helper is defined inside `impl<T> GenericDefaultTarget<T>`,
@@ -1846,15 +1705,11 @@ fn generic_default_expressions_resolve_struct_type_parameters() {
     );
 }
 
-// Custom conversions become inherent methods on the target struct, so private
-// items stay reachable even when the `refield!` call is written outside the
-// module that defines them.
+// Custom defaults become inherent methods on the target struct, so private items
+// stay reachable even when the `refield!` call is written outside the module that
+// defines them.
 mod private_helpers {
     use refield::Refield;
-
-    fn parse_tag(value: &str) -> String {
-        value.trim().to_uppercase()
-    }
 
     fn fallback_port() -> u16 {
         8080
@@ -1862,98 +1717,25 @@ mod private_helpers {
 
     #[derive(Refield, Debug, PartialEq, Eq)]
     pub struct CrossModConfig {
-        #[refield(with = |tag: &str| parse_tag(tag))]
         pub tag: String,
-        #[refield(with = |enabled| !enabled)]
-        pub enabled: bool,
         #[refield(skip, default = fallback_port())]
         pub port: u16,
     }
 }
 
 struct CrossModRaw {
-    tag: &'static str,
-    enabled: bool,
+    tag: String,
 }
 
 #[test]
 fn private_helper_functions_resolve_at_the_definition_site() {
-    let raw = CrossModRaw {
-        tag: "  node ",
-        enabled: true,
-    };
+    let raw = CrossModRaw { tag: "node".into() };
     let config = refield!(private_helpers::CrossModConfig { ..raw });
     assert_eq!(
         config,
         private_helpers::CrossModConfig {
-            tag: "NODE".into(),
-            enabled: false,
+            tag: "node".into(),
             port: 8080,
-        }
-    );
-}
-
-// Untyped closures default to the target field type, and closures whose input
-// differs from the field type annotate the closure parameter.
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct ClosureTarget {
-    #[refield(with = |x| x * 3)]
-    triple: i32,
-    #[refield(with = |s: &str| s.len())]
-    length: usize,
-}
-
-#[allow(dead_code)]
-struct ClosureRaw {
-    triple: i32,
-    length: &'static str,
-}
-
-#[test]
-fn untyped_closures_use_the_field_or_from_type_as_input() {
-    let target = refield!(ClosureTarget {
-        ..ClosureRaw {
-            triple: 7,
-            length: "four",
-        }
-    });
-    assert_eq!(
-        target,
-        ClosureTarget {
-            triple: 21,
-            length: 4,
-        }
-    );
-}
-
-// Borrowed outputs require the struct lifetime in the input type; the helper
-// method lives inside `impl<'a> BorrowedTarget<'a>`, so `'a` is in scope.
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct BorrowedTarget<'a> {
-    #[refield(with = |s| s.trim())]
-    name: &'a str,
-    #[refield(with = |b: &'a [u8]| core::str::from_utf8(b).unwrap())]
-    body: &'a str,
-}
-
-#[allow(dead_code)]
-struct BorrowedRaw<'a> {
-    name: &'a str,
-    body: &'a [u8],
-}
-
-#[test]
-fn borrowed_conversions_keep_the_struct_lifetime() {
-    let raw = BorrowedRaw {
-        name: "  gateway ",
-        body: b"payload",
-    };
-    let target = refield!(BorrowedTarget { ..raw });
-    assert_eq!(
-        target,
-        BorrowedTarget {
-            name: "gateway",
-            body: "payload",
         }
     );
 }
@@ -1987,16 +1769,15 @@ fn string_literal_default_works_as_string_literal_value() {
 
 // `const` promotes a helper to `const fn`; a literal `default` is promoted
 // automatically, and the flag also works per field instead of struct-wide.
-// Both helpers must be callable from a `const` item.
+// The helper must be callable from a `const` item.
 const fn const_double(value: u16) -> u16 {
     value * 2
 }
 
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct ConstHelperTarget {
-    #[refield(const, with = |value| const_double(value))]
     doubled: u16,
-    #[refield(skip, const, default = 2 + 3)]
+    #[refield(skip, const, default = const_double(2) + 1)]
     port: u16,
 }
 
@@ -2006,7 +1787,9 @@ struct ConstHelperRaw {
 }
 
 const CONST_HELPER: ConstHelperTarget = refield!(ConstHelperTarget {
-    ..ConstHelperRaw { doubled: 21 }
+    ..ConstHelperRaw {
+        doubled: const_double(21),
+    }
 });
 
 #[test]
@@ -2024,9 +1807,8 @@ fn const_helpers_evaluate_in_const_contexts() {
 #[derive(Refield, Debug, PartialEq, Eq)]
 #[refield(const)]
 struct StructConstTarget {
-    #[refield(with = |value| const_double(value))]
     doubled: u16,
-    #[refield(skip, default = 7)]
+    #[refield(skip, default = const_double(3) + 1)]
     port: u16,
 }
 
@@ -2039,33 +1821,26 @@ fn struct_level_const_promotes_every_helper() {
     assert_eq!(
         STRUCT_CONST,
         StructConstTarget {
-            doubled: 8,
+            doubled: 4,
             port: 7,
         }
     );
 }
 
-// Helpers are inherited through type aliases: `Alias::__refield_with_...`
+// Helpers are inherited through type aliases: `Alias::__refield_default_...`
 // resolves to the inherent method on the aliased struct.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct AliasHelperTarget {
-    #[refield(with = |value: &str| value.len())]
+    #[refield(default = "alias".len())]
     length: usize,
 }
 
 #[refieldable]
 type AliasHelper = AliasHelperTarget;
 
-#[allow(dead_code)]
-struct AliasHelperRaw {
-    length: &'static str,
-}
-
 #[test]
 fn helpers_resolve_through_type_aliases() {
-    let target = refield!(AliasHelper {
-        ..AliasHelperRaw { length: "alias" }
-    });
+    let target = refield!(AliasHelper {});
     assert_eq!(target, AliasHelperTarget { length: 5 });
 }
 
@@ -2073,12 +1848,10 @@ fn helpers_resolve_through_type_aliases() {
 #[refieldable(const)]
 #[derive(Debug, PartialEq, Eq)]
 struct ProcConstTarget {
-    #[refield(with = |value| const_double(value))]
     doubled: u16,
-    #[refield(skip, default = 1)]
+    #[refield(skip, default = const_double(3))]
     port: u16,
 }
-
 const PROC_CONST: ProcConstTarget = refield!(ProcConstTarget {
     ..ConstHelperRaw { doubled: 3 }
 });
@@ -2088,14 +1861,14 @@ fn refieldable_const_argument_promotes_helpers() {
     assert_eq!(
         PROC_CONST,
         ProcConstTarget {
-            doubled: 6,
-            port: 1,
+            doubled: 3,
+            port: 6,
         }
     );
 }
 
 // ---------------------------------------------------------------------------
-// 17. Deferred context resolution: macro transparency and trait disambiguation
+// 16. Deferred context resolution: macro transparency and trait disambiguation
 // ---------------------------------------------------------------------------
 
 // `refield!` expands at its own location: the surrounding macro sees the
@@ -2105,14 +1878,13 @@ fn refieldable_const_argument_promotes_helpers() {
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct TransparentConfig {
     port: u16,
-    #[refield(with = |h: &'static str| h.into())]
     host: String,
 }
 
 #[allow(dead_code)]
 struct TransparentRaw {
     port: u16,
-    host: &'static str,
+    host: String,
 }
 
 // A user macro that simply forwards its input back out.
@@ -2155,7 +1927,7 @@ impl ServiceTrait for TransparentServiceConfig {
 fn refield_call_is_transparent_inside_refieldable_impl() {
     let raw = || TransparentRaw {
         port: 8080,
-        host: "transparent",
+        host: "transparent".into(),
     };
     let (target, rendered, wrapped) = TransparentConfig::build(raw());
     assert_eq!(
@@ -2293,7 +2065,7 @@ fn cfg_attr_on_associated_type_survives_prepare() {
 }
 
 // ---------------------------------------------------------------------------
-// 18. Renamed trait imports in `<Self as Trait>::Assoc`
+// 17. Renamed trait imports in `<Self as Trait>::Assoc`
 // ---------------------------------------------------------------------------
 
 // The context macro keys associated types by name only; the schema identity
@@ -2336,7 +2108,7 @@ fn renamed_trait_alias_resolves_associated_type() {
 }
 
 // ---------------------------------------------------------------------------
-// 19. Custom `Deref` wrappers: `..&wrapper as &Raw`
+// 18. Custom `Deref` wrappers: `..&wrapper as &Raw`
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2436,7 +2208,7 @@ fn custom_deref_wrapper_reads_every_field_from_one_deref() {
 }
 
 // ---------------------------------------------------------------------------
-// 20. Temporary wrapper from a factory: `..&make_wrapper() as &Raw`
+// 19. Temporary wrapper from a factory: `..&make_wrapper() as &Raw`
 // ---------------------------------------------------------------------------
 
 struct DropLogger {
@@ -2451,7 +2223,7 @@ impl Drop for DropLogger {
 }
 
 // The wrapper records its own dereferences so the event sequence proves that
-// both `Deref` layers run once, inside `refield!`, before any conversion.
+// both `Deref` layers run once, inside `refield!`, before any field.
 struct DerefLogWrapper {
     raw: DerefRaw,
 }
@@ -2479,9 +2251,8 @@ impl Deref for OuterLogWrapper {
     }
 }
 
-// `with` expressions are compiled into inherent helper methods on the target
-// struct, so they run in the definition-site scope and cannot capture a test
-// local. Module-level logs carry the event sequence instead.
+// Neither a `Deref` implementation nor a default can capture a test local.
+// Module-level logs carry the event sequence instead.
 thread_local!(static DEREF_LOG: Events = const { Events::new(Vec::new()) });
 thread_local!(static PANIC_LOG: Events = const { Events::new(Vec::new()) });
 
@@ -2509,10 +2280,6 @@ fn make_outer_wrapper() -> OuterLogWrapper {
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct FactoryTarget {
     a: i32,
-    #[refield(with = |value| {
-        record(&DEREF_LOG, "convert b");
-        value + 1
-    })]
     b: i32,
 }
 
@@ -2522,7 +2289,7 @@ fn temporary_wrapper_from_factory_is_pinned_for_the_whole_call() {
     let target = refield!(FactoryTarget {
         // The cast pins the final `&DerefRaw` and Rust extends the temporary's
         // lifetime to the end of the expansion, so the wrapper stays alive
-        // while the automatic fields are converted and the explicit fields run.
+        // while the automatic fields are read and the explicit fields run.
         &make_outer_wrapper() as &DerefRaw..,
         a: {
             record(&DEREF_LOG, "explicit a");
@@ -2531,14 +2298,13 @@ fn temporary_wrapper_from_factory_is_pinned_for_the_whole_call() {
     });
     record(&DEREF_LOG, "after refield");
 
-    assert_eq!(target, FactoryTarget { a: 99, b: 21 });
+    assert_eq!(target, FactoryTarget { a: 99, b: 20 });
     assert_eq!(
         recorded_events(&DEREF_LOG),
         [
             "make_wrapper",
             "deref outer",
             "deref inner",
-            "convert b",
             "explicit a",
             "drop wrapper",
             "after refield",
@@ -2547,7 +2313,7 @@ fn temporary_wrapper_from_factory_is_pinned_for_the_whole_call() {
 }
 
 // ---------------------------------------------------------------------------
-// 21. Drop order when a conversion panics
+// 20. Drop order when a default panics
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)]
@@ -2560,10 +2326,8 @@ struct PanicRaw {
 #[allow(dead_code)]
 #[derive(Refield)]
 struct PanicTarget {
-    // Dropping `v` happens while this call unwinds, before the caller's
-    // `raw` starts dropping its remaining fields.
-    #[refield(with = |v| panic!("convert a failed: {}", v.label))]
     a: DropLogger,
+    #[refield(skip, default = panic!("no value for b"))]
     b: DropLogger,
 }
 
@@ -2576,7 +2340,7 @@ fn build_panicking(raw: PanicRaw) {
 }
 
 #[test]
-fn conversion_panic_keeps_remaining_fields_in_declaration_order() {
+fn a_panicking_default_keeps_remaining_fields_in_declaration_order() {
     PANIC_LOG.take();
     let raw = PanicRaw {
         a: DropLogger {
@@ -2596,20 +2360,20 @@ fn conversion_panic_keeps_remaining_fields_in_declaration_order() {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_panicking(raw)));
     assert!(result.is_err());
 
-    // `a` is moved into the panicking conversion, which drops its parameter.
-    // The fields still inside `raw` were never moved out, so they drop in
-    // `PanicRaw`'s declaration order rather than in target order.
+    // `a` was already moved out for the target and drops first. The fields still
+    // inside `raw` were never moved out, so they drop in `PanicRaw`'s declaration
+    // order.
     assert_eq!(recorded_events(&PANIC_LOG), ["a", "spare", "b"]);
 }
 
 // ---------------------------------------------------------------------------
-// 22. Cross-crate definition-site helpers and generic inference
+// 21. Cross-crate definition-site helpers and generic inference
 // ---------------------------------------------------------------------------
 
-// `normalize_host` and `default_retries` are private to `refield-test-models`;
-// the derived helper methods must still resolve them from this crate.
+// `default_retries` is private to `refield-test-models`; the derived helper
+// method must still resolve it from this crate.
 struct CrossCrateRaw<T> {
-    host: &'static str,
+    host: String,
     retries: u8,
     payload: T,
 }
@@ -2632,7 +2396,7 @@ fn cross_crate_private_helpers_and_generic_defaults_resolve_at_definition_site()
     // to the schema identity check infers `T` from the annotation, even though
     // the helpers themselves live in another crate.
     let raw = CrossCrateRaw {
-        host: "  NoTurbofish.Example ",
+        host: "noturbofish.example".into(),
         retries: 9,
         payload: vec![1_u8, 2],
     };
@@ -2654,55 +2418,52 @@ fn cross_crate_private_helpers_and_generic_defaults_resolve_at_definition_site()
 #[test]
 fn cross_crate_tuple_struct_alias_and_local_counterpart_preserve_shape() {
     #[allow(dead_code)]
-    struct TupleRaw(i32, &'static str);
+    struct TupleRaw(i32, String);
 
     // Cross-crate alias to a tuple struct: the alias macro forwards the
     // target's tuple shape and field rules.
     let model = refield!(models::TupleModelAlias {
-        TupleRaw(1, "cross-crate")..,
+        TupleRaw(1, "cross-crate".into())..,
         0: 5,
     });
     assert_eq!(model, models::nested::TupleModel(5, "cross-crate".into()));
 
     use models::TupleModelAlias;
     let model = TupleModelAlias! {
-        TupleRaw(1, "companion")..,
+        TupleRaw(1, "companion".into())..,
         0: 6,
     };
     assert_eq!(model, models::nested::TupleModel(6, "companion".into()));
 
     // Local tuple alias.
     let model = refield!(LocalTupleAlias {
-        TupleRaw(1, "local")..,
+        TupleRaw(1, "local".into())..,
         0: 7,
     });
     assert_eq!(model, LocalTupleAliasTarget(7, "local".into()));
 
     let model = LocalTupleAlias! {
-        TupleRaw(1, "local-companion")..,
+        TupleRaw(1, "local-companion".into())..,
         0: 8,
     };
     assert_eq!(model, LocalTupleAliasTarget(8, "local-companion".into()));
 }
 
 #[derive(Refield, Debug, PartialEq, Eq)]
-struct LocalTupleAliasTarget(i32, #[refield(with = |s: &'static str| s.into())] String);
+struct LocalTupleAliasTarget(i32, String);
 
 #[refieldable]
 type LocalTupleAlias = LocalTupleAliasTarget;
 
 // ---------------------------------------------------------------------------
-// 23. `default` / `with` evaluation order and omitted fields
+// 22. A `default` is only evaluated for an omitted field
 // ---------------------------------------------------------------------------
 
 thread_local!(static LAZY_LOG: Events = const { Events::new(Vec::new()) });
 
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct LazyTarget {
-    #[refield(
-        with = |v: u32| { record(&LAZY_LOG, "with called"); v + 1 },
-        default = { record(&LAZY_LOG, "default called"); 30 },
-    )]
+    #[refield(default = { record(&LAZY_LOG, "default called"); 30 })]
     value: u32,
 }
 
@@ -2711,22 +2472,22 @@ struct LazyRaw {
 }
 
 #[test]
-fn default_and_with_rules_evaluate_as_configured() {
-    // With `..source`: only the conversion runs.
+fn a_default_is_only_evaluated_when_it_is_needed() {
+    // With `..source`: the field is read.
     LAZY_LOG.take();
     let target = refield!(LazyTarget {
         ..LazyRaw { value: 5 }
     });
-    assert_eq!(target, LazyTarget { value: 6 });
-    assert_eq!(LAZY_LOG.take(), ["with called"]);
+    assert_eq!(target, LazyTarget { value: 5 });
+    assert!(LAZY_LOG.take().is_empty());
 
-    // Without `..source`: only the default runs.
+    // Without `..source`: the default runs.
     LAZY_LOG.take();
     let target = LazyTarget! {};
     assert_eq!(target, LazyTarget { value: 30 });
     assert_eq!(LAZY_LOG.take(), ["default called"]);
 
-    // Explicit field: neither rule runs.
+    // Explicit field: the default does not run either.
     LAZY_LOG.take();
     let target = refield!(LazyTarget {
         LazyRaw { value: 5 }..,
@@ -2736,18 +2497,18 @@ fn default_and_with_rules_evaluate_as_configured() {
     let events = LAZY_LOG.take();
     assert!(
         events.is_empty(),
-        "explicit fields bypass `with` and `default`, got {events:?}"
+        "an explicit field bypasses the default, got {events:?}"
     );
 }
 
 // ---------------------------------------------------------------------------
-// 24. `private_interfaces` / `private_bounds` under `deny`
+// 23. `private_interfaces` / `private_bounds` under `deny`
 // ---------------------------------------------------------------------------
 
 #[deny(private_interfaces, private_bounds)]
 mod private_interfaces {
     // Reachable only inside this module; the `pub(crate)` field and the
-    // generated helpers that mention it are what the `deny` would flag.
+    // generated helper that mentions it are what the `deny` would flag.
     #[derive(Debug, Default, PartialEq, Eq)]
     struct PrivateFieldType(pub u8);
 
@@ -2757,14 +2518,15 @@ mod private_interfaces {
     #[allow(private_interfaces, private_bounds)]
     #[derive(refield::Refield, Debug, PartialEq, Eq)]
     pub struct PubStructWithPrivateField {
-        #[refield(with = |v: u8| PrivateFieldType(v + 1), default = PrivateFieldType(7))]
+        #[refield(default = PrivateFieldType(7))]
         pub(crate) secret: PrivateFieldType,
     }
 
     pub fn build(secret: u8) -> PubStructWithPrivateField {
         struct Raw {
-            secret: u8,
+            secret: PrivateFieldType,
         }
+        let secret = PrivateFieldType(secret);
         refield::refield!(PubStructWithPrivateField { ..Raw { secret } })
     }
 
@@ -2777,7 +2539,7 @@ mod private_interfaces {
     }
 
     pub fn build_explicit() -> PubStructWithPrivateField {
-        // The caller-provided value bypasses both helpers; the field type is
+        // The caller-provided value bypasses the helper; the field type is
         // private, so this has to happen inside the module too.
         refield::refield!(PubStructWithPrivateField {
             secret: PrivateFieldType::default(),
@@ -2787,13 +2549,13 @@ mod private_interfaces {
 
 #[test]
 fn public_struct_with_private_field_types_stays_lint_clean() {
-    assert_eq!(private_interfaces::value(&private_interfaces::build(1)), 2);
+    assert_eq!(private_interfaces::value(&private_interfaces::build(1)), 1);
     assert_eq!(
         private_interfaces::value(&private_interfaces::build_default()),
         7
     );
 
-    // Explicit fields still bypass both helpers.
+    // Explicit fields still bypass the helper.
     assert_eq!(
         private_interfaces::value(&private_interfaces::build_explicit()),
         0
@@ -2801,7 +2563,7 @@ fn public_struct_with_private_field_types_stays_lint_clean() {
 }
 
 // ---------------------------------------------------------------------------
-// 25. `#[refieldable] impl`: `cfg_attr(..., cfg(...))`, renamed imports,
+// 24. `#[refieldable] impl`: `cfg_attr(..., cfg(...))`, renamed imports,
 //     const contexts, closures, and nested `impl` blocks
 // ---------------------------------------------------------------------------
 
@@ -3014,7 +2776,7 @@ fn nested_impl_blocks_override_or_inherit_the_enclosing_context() {
 }
 
 // ---------------------------------------------------------------------------
-// 26. Generic specialization through a renamed alias without the target
+// 25. Generic specialization through a renamed alias without the target
 // ---------------------------------------------------------------------------
 
 mod specialized_alias {
@@ -3054,7 +2816,7 @@ fn renamed_alias_preserves_generic_specialization_without_target_import() {
 }
 
 // ---------------------------------------------------------------------------
-// 27. `#[refieldable] type` aliases: conditional attributes and visibility
+// 26. `#[refieldable] type` aliases: conditional attributes and visibility
 // ---------------------------------------------------------------------------
 
 trait AliasAttrAssoc {
@@ -3114,7 +2876,7 @@ fn conditional_alias_attributes_and_restricted_visibility_work() {
 }
 
 // ---------------------------------------------------------------------------
-// 28. Shared-reference sources, cast sources, and place drop timing
+// 27. Shared-reference sources, cast sources, and place drop timing
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)]
@@ -3204,7 +2966,7 @@ fn local_place_source_keeps_remaining_fields_until_the_local_drops() {
 }
 
 // ---------------------------------------------------------------------------
-// 29. Call-site local variable hygiene against macro temporaries
+// 28. Call-site local variable hygiene against macro temporaries
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -3269,7 +3031,7 @@ fn call_site_locals_named_like_macro_temporaries_do_not_collide() {
 }
 
 // ---------------------------------------------------------------------------
-// 30. Struct-level `name`, `with`, and `from = Type`
+// 29. Struct-level `name`
 // ---------------------------------------------------------------------------
 
 struct StructNameRaw {
@@ -3359,183 +3121,52 @@ fn struct_level_name_does_not_apply_to_skipped_fields() {
     assert_eq!(target.name, "skipped");
 }
 
+// Field-level `name` and `skip` each override the struct-level default.
 #[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(with = |value| !value)]
-struct StructWithTarget {
-    enabled: bool,
-    // A field-level `with` replaces the struct-level one.
-    #[refield(with = |value: bool| value)]
-    passthrough: bool,
-}
-
-#[test]
-fn struct_level_with_applies_to_every_automatic_field() {
-    #[allow(dead_code)]
-    struct Raw {
-        enabled: bool,
-        passthrough: bool,
-    }
-    let target = refield!(StructWithTarget {
-        ..Raw {
-            enabled: true,
-            passthrough: true,
-        }
-    });
-    assert_eq!(
-        target,
-        StructWithTarget {
-            enabled: false,
-            passthrough: true,
-        }
-    );
-}
-
-// An untyped closure under a struct-level `with` sees each field's own type,
-// while an explicitly typed closure parameter names a shared input type.
-#[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(with = |value: u16| value as u32 * 2)]
-struct StructFromWithTarget {
-    short: u32,
-    other: u32,
-}
-
-#[test]
-fn struct_level_from_type_pairs_with_struct_level_with() {
-    #[allow(dead_code)]
-    struct Raw {
-        short: u16,
-        other: u16,
-    }
-    let target = refield!(StructFromWithTarget {
-        ..Raw { short: 4, other: 5 }
-    });
-    assert_eq!(
-        target,
-        StructFromWithTarget {
-            short: 8,
-            other: 10,
-        }
-    );
-}
-
-// Struct-level `name`, `with`, and `const` combine into one `const fn` helper
-// per field, which must stay usable from a `const` context.
-const fn const_struct_double(value: u16) -> u32 {
-    value as u32 * 2
-}
-
-#[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(
-    name = "raw_{}",
-    with = |value: u16| const_struct_double(value),
-    const
-)]
-struct StructCombinedTarget {
-    port: u32,
-    retries: u32,
-}
-
-const STRUCT_COMBINED: StructCombinedTarget = refield!(StructCombinedTarget {
-    ..StructCombinedRaw {
-        raw_port: 21,
-        raw_retries: 2,
-    }
-});
-
-#[allow(dead_code)]
-struct StructCombinedRaw {
-    raw_port: u16,
-    raw_retries: u16,
-}
-
-#[test]
-fn struct_level_name_with_and_const_combine() {
-    assert_eq!(
-        STRUCT_COMBINED,
-        StructCombinedTarget {
-            port: 42,
-            retries: 4,
-        }
-    );
-}
-
-// Field-level `name`, `with`, `from`, and `skip` each override the
-// corresponding struct-level default.
-#[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(name = "raw_{}", with = |value| !value)]
+#[refield(name = "raw_{}")]
 struct OverrideTarget {
     // `name` override: read from `direct` instead of `raw_first`.
     #[refield(name = "direct")]
-    first: bool,
-    // `with` override: a typed closure wins over the struct-level conversion.
-    #[refield(with = |value: bool| value)]
-    second: bool,
-    // The struct-level `with` applies here because the field names no rule.
-    third: bool,
+    first: u8,
+    // The struct-level `name` applies here because the field names no rule.
+    second: u8,
     // `skip` override: never read the source at all.
-    #[refield(skip, default = false)]
-    fourth: bool,
-}
-
-// A field-level `with` replaces the struct-level `with` instead of being
-// combined with it.
-#[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(with = |value| !value)]
-struct FromOverrideTarget {
-    #[refield(with = |value: bool| value)]
-    passthrough: bool,
+    #[refield(skip, default = 9)]
+    third: u8,
 }
 
 #[test]
 fn field_level_attributes_override_struct_level_defaults() {
     #[allow(dead_code)]
     struct Raw {
-        direct: bool,
-        raw_second: bool,
-        raw_third: bool,
-        raw_fourth: bool,
-        passthrough: bool,
+        direct: u8,
+        raw_first: u8,
+        raw_second: u8,
+        raw_third: u8,
     }
 
     let target = refield!(OverrideTarget {
         ..Raw {
-            direct: true,
-            raw_second: false,
-            raw_third: true,
-            raw_fourth: true,
-            passthrough: true,
+            direct: 1,
+            raw_first: 2,
+            raw_second: 3,
+            raw_third: 4,
         }
     });
     assert_eq!(
         target,
         OverrideTarget {
-            // `name` only changes the source; the struct-level `with` still
-            // negates the value read from `direct`.
-            first: false,
-            second: false,
-            third: false,
-            fourth: false,
+            first: 1,
+            second: 3,
+            third: 9,
         }
     );
-
-    // The field-level `with` replaces the struct-level negation.
-    let target = refield!(FromOverrideTarget {
-        ..Raw {
-            direct: true,
-            raw_second: true,
-            raw_third: true,
-            raw_fourth: true,
-            passthrough: true,
-        }
-    });
-    assert!(target.passthrough);
 }
 
-// Profile rules are also reachable through struct-level defaults: a profile
-// rule that only overrides `name` still inherits the struct-level `name`
-// pattern for fields it does not rename, plus the struct-level `with`.
+// Profile rules are also reachable through struct-level defaults: a profile that
+// says nothing about the source still reads the one of the struct-level `name`.
 #[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(name = "raw_{}", with = |value| !value)]
+#[refield(name = "raw_{}")]
 struct StructLevelProfileTarget {
     enabled: bool,
     #[refield(on(fast), name = "fast_enabled")]
@@ -3544,8 +3175,9 @@ struct StructLevelProfileTarget {
 }
 
 #[test]
-fn profiles_inherit_struct_level_with() {
+fn profiles_inherit_the_struct_level_name() {
     #[allow(dead_code)]
+    #[derive(Clone, Copy)]
     struct Raw {
         raw_enabled: bool,
         fast_enabled: bool,
@@ -3556,30 +3188,19 @@ fn profiles_inherit_struct_level_with() {
         fast_enabled: false,
         raw_fast: true,
     };
-    // The default rule reads `raw_fast`, the `fast` profile reads
-    // `fast_enabled`, and the `thorough` profile inherits the default source;
-    // all three still negate through the struct-level `with`.
-    let target = refield!(StructLevelProfileTarget { @fast ..raw });
-    assert!(!target.enabled);
-    assert!(target.fast);
-
-    let raw = Raw {
-        raw_enabled: false,
-        fast_enabled: true,
-        raw_fast: false,
+    let target = |fast| StructLevelProfileTarget {
+        enabled: true,
+        fast,
     };
-    let target = refield!(StructLevelProfileTarget { @thorough ..raw });
-    assert!(target.enabled);
-    assert!(target.fast);
-
-    let raw = Raw {
-        raw_enabled: false,
-        fast_enabled: false,
-        raw_fast: false,
-    };
-    let target = refield!(StructLevelProfileTarget { ..raw });
-    assert!(target.enabled);
-    assert!(target.fast);
+    assert_eq!(
+        refield!(StructLevelProfileTarget { @fast ..raw }),
+        target(false)
+    );
+    assert_eq!(
+        refield!(StructLevelProfileTarget { @thorough ..raw }),
+        target(true)
+    );
+    assert_eq!(refield!(StructLevelProfileTarget { ..raw }), target(true));
 }
 
 // Struct-level attributes work through `#[refieldable]` arguments too.
@@ -3611,10 +3232,11 @@ fn struct_level_attributes_are_accepted_as_attribute_macro_arguments() {
     );
 }
 
+#[allow(clippy::duplicated_attributes)]
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct MergedProfileTarget {
     #[refield(on(fast, slow), name = "alt_port")]
-    #[refield(on(fast), with = |p: u16| p * 2)]
+    #[refield(on(fast), default = 40)]
     port: u16,
 }
 
@@ -3628,15 +3250,17 @@ fn per_profile_attributes_merge_across_multiple_attributes_on_field() {
         port: 10,
         alt_port: 20,
     };
-    // Default profile reads `port` without transformation
+    // Without a profile, `port` is read
     let def = refield!(MergedProfileTarget { ..raw });
     assert_eq!(def.port, 10);
 
-    // `fast` profile reads `alt_port` and doubles it
+    // `fast` reads `alt_port` and has a default
     let fast = refield!(MergedProfileTarget { @fast ..raw });
+    assert_eq!(fast.port, 20);
+    let fast = refield!(MergedProfileTarget { @fast });
     assert_eq!(fast.port, 40);
 
-    // `slow` profile reads `alt_port` without transformation
+    // `slow` only reads `alt_port`
     let slow = refield!(MergedProfileTarget { @slow ..raw });
     assert_eq!(slow.port, 20);
 }
@@ -3664,11 +3288,11 @@ fn multi_segment_path_profile_works_end_to_end() {
 }
 
 // ---------------------------------------------------------------------------
-// 31. Attributes are classified by parsed syntax
+// 30. Attributes are classified by parsed syntax
 // ---------------------------------------------------------------------------
 
-// `on` is a bare type name inside the `with` expression's generic arguments.
-// A raw-token scan treated it as the profile key and dropped the whole rule.
+// `on` is a bare type name in the generic arguments of a default, which a scan of
+// the raw tokens would take for the profile key.
 #[allow(non_camel_case_types)]
 struct on;
 
@@ -3679,37 +3303,29 @@ fn bump_generic<T, M>(value: u8) -> u8 {
 
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct OnArgumentTarget {
-    #[refield(with = |value| bump_generic::<(), on>(value), default = 1)]
+    #[refield(default = bump_generic::<(), on>(1))]
     value: u8,
 }
 
 #[test]
-fn on_inside_a_with_expression_is_not_a_profile() {
+fn on_inside_a_default_is_not_a_profile() {
     struct Raw {
         value: u8,
     }
     let target = refield!(OnArgumentTarget {
         ..Raw { value: 41 }
     });
-    assert_eq!(target, OnArgumentTarget { value: 42 });
+    assert_eq!(target, OnArgumentTarget { value: 41 });
     let target = refield!(OnArgumentTarget {});
-    assert_eq!(target, OnArgumentTarget { value: 1 });
+    assert_eq!(target, OnArgumentTarget { value: 2 });
 }
 
-// `crate::identity` in an earlier value must not hide a later `crate = patches`
-// entry: `peek_krate` parses each value with its own syntax, so the `crate`
-// keyword path inside `with` is never read as the key.
 mod krate_struct {
     use crate::patches_reexport::patches;
     use crate::patches_reexport::{refield, refieldable};
 
-    pub fn identity(value: u8) -> u8 {
-        value
-    }
-
-    // `with = |value| crate::...` comes first on purpose: the `crate` keyword inside
-    // the path must not end the scan before the real `crate = patches` entry.
-    #[refieldable(with = |value| crate::krate_struct::identity(value), crate = patches)]
+    // `crate` is found behind another argument as well.
+    #[refieldable(name = "raw_{}", crate = patches)]
     #[derive(Debug, PartialEq, Eq)]
     pub struct Target {
         pub value: u8,
@@ -3717,12 +3333,12 @@ mod krate_struct {
 
     pub fn build(raw: u8) -> Target {
         refield!(Target {
-            ..Raw { value: raw }
+            ..Raw { raw_value: raw }
         })
     }
 
     pub struct Raw {
-        pub value: u8,
+        pub raw_value: u8,
     }
 }
 
@@ -3732,63 +3348,32 @@ mod patches_reexport {
 }
 
 #[test]
-fn crate_argument_after_a_path_valued_with_is_honored() {
+fn the_crate_argument_can_follow_another_one() {
     assert_eq!(krate_struct::build(7), krate_struct::Target { value: 7 });
 }
 
 // ---------------------------------------------------------------------------
-// 32. Closure signatures
+// 31. Block defaults
 // ---------------------------------------------------------------------------
 
+// A block default is spliced in directly, so there are no braces to flag.
+#[deny(unused_braces)]
 #[derive(Refield, Debug, PartialEq, Eq)]
-struct ClosureSignatureTarget {
-    // The helper always returns the field type; the body widens the value.
-    #[refield(with = |value: u8| { u16::from(value) + 1 })]
-    widened: u16,
-    // The body is checked against the field's type.
-    #[refield(with = |value: u8| { value + 1 })]
-    inferred: u8,
-    // A block-bodied closure and a block default are spliced in directly, so
-    // `#[deny(unused_braces)]` below has nothing to flag.
-    #[refield(with = |value: u8| { value + 2 }, default = { 3 + 4 })]
-    blocky: u8,
-}
-
-#[allow(dead_code)]
-struct ClosureSignatureRaw {
-    widened: u8,
-    inferred: u8,
-    blocky: u8,
+struct BlockDefaultTarget {
+    #[refield(default = { 3 + 4 })]
+    value: u8,
 }
 
 #[test]
-#[deny(unused_braces)]
-fn closure_signatures_and_block_bodies_are_preserved() {
-    let target = refield!(ClosureSignatureTarget {
-        ..ClosureSignatureRaw {
-            widened: 41,
-            inferred: 1,
-            blocky: 1,
-        }
-    });
+fn a_block_default_needs_no_second_pair_of_braces() {
     assert_eq!(
-        target,
-        ClosureSignatureTarget {
-            widened: 42,
-            inferred: 2,
-            blocky: 3,
-        }
+        refield!(BlockDefaultTarget {}),
+        BlockDefaultTarget { value: 7 }
     );
-
-    let target = refield!(ClosureSignatureTarget {
-        widened: 0,
-        inferred: 0,
-    });
-    assert_eq!(target.blocky, 7);
 }
 
 // ---------------------------------------------------------------------------
-// 33. A derive inside an annotated `impl` leaves the context of the block alone
+// 32. A derive inside an annotated `impl` leaves the context of the block alone
 // ---------------------------------------------------------------------------
 
 // A local `#[derive(Refield)]` struct inside an annotated `impl` method used to
@@ -3873,15 +3458,11 @@ fn local_derives_do_not_shadow_the_impl_context() {
 // helpers are prefixed with the schema identity, so both coexist.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct UserHelperNames {
-    #[refield(with = |value: u8| value + 1, default = 1)]
+    #[refield(default = 1)]
     a: u8,
 }
 
 impl UserHelperNames {
-    fn __refield_with_a_0(&self) -> u8 {
-        self.a + 100
-    }
-
     fn __refield_default_a_0(&self) -> u8 {
         self.a + 200
     }
@@ -3889,32 +3470,27 @@ impl UserHelperNames {
 
 #[test]
 fn user_methods_named_like_generated_helpers_do_not_collide() {
-    struct Raw {
-        a: u8,
-    }
-    let target = refield!(UserHelperNames { ..Raw { a: 1 } });
-    assert_eq!(target.a, 2);
-    assert_eq!(target.__refield_with_a_0(), 102);
-    assert_eq!(target.__refield_default_a_0(), 202);
-
     let target = refield!(UserHelperNames {});
     assert_eq!(target.a, 1);
+    assert_eq!(target.__refield_default_a_0(), 201);
 }
 
 // ---------------------------------------------------------------------------
-// 34. `?Sized` structs derive cleanly
+// 33. `?Sized` structs derive cleanly
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct UnsizedHolder<T: ?Sized> {
     head: u8,
-    #[refield(with = |value| value)]
+    // The helper returns the `T: ?Sized` itself by value. It requires `T` to be
+    // `Sized`, so the attribute only says what the default needs.
+    #[refield(bound(T: Default), default = T::default())]
     tail: T,
 }
 
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct UnsizedRef<'a, T: ?Sized> {
-    #[refield(with = |value: u32| value + 1)]
+    #[refield(default = 42)]
     id: u32,
     ptr: &'a T,
 }
@@ -3931,6 +3507,8 @@ fn unsized_type_parameters_derive_and_construct() {
     let held = refield!(UnsizedHolder::<u8> { ..raw });
     assert_eq!(held.head, 1);
     assert_eq!(held.tail, 7);
+    let held = refield!(UnsizedHolder::<u8> { head: 2 });
+    assert_eq!((held.head, held.tail), (2, 0));
 
     #[allow(dead_code)]
     struct RefRaw<'a> {
@@ -3940,12 +3518,13 @@ fn unsized_type_parameters_derive_and_construct() {
     let text = "unsized";
     let raw = RefRaw { id: 41, ptr: text };
     let target: UnsizedRef<'_, str> = refield!(UnsizedRef::<str> { ..raw });
-    assert_eq!(target.id, 42);
-    assert_eq!(target.ptr, "unsized");
+    assert_eq!((target.id, target.ptr), (41, "unsized"));
+    let target = refield!(UnsizedRef::<str> { ptr: "written" });
+    assert_eq!((target.id, target.ptr), (42, "written"));
 }
 
 // ---------------------------------------------------------------------------
-// 35. The `impl` block's `crate` is used inside the context macro
+// 34. The `impl` block's `crate` is used inside the context macro
 // ---------------------------------------------------------------------------
 
 mod impl_crate {
@@ -3981,79 +3560,7 @@ fn impl_level_crate_argument_drives_the_context_macro() {
 }
 
 // ---------------------------------------------------------------------------
-// 36. Pseudo-closures: `_` inputs and heterogeneous parameter types
-// ---------------------------------------------------------------------------
-
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct HelperClosureTarget {
-    // A typed parameter names a source type that differs from the field type.
-    #[refield(with = |value: &'static str| value.to_owned())]
-    text: String,
-    // An underscore input takes the field type instead of reaching the method
-    // signature (which would be an E0121).
-    #[refield(with = |value: _| value.wrapping_mul(2))]
-    doubled: u8,
-}
-
-#[allow(dead_code)]
-struct HelperClosureRaw {
-    text: &'static str,
-    doubled: u8,
-}
-
-#[test]
-fn pseudo_closures_with_typed_and_underscore_inputs_are_promoted() {
-    let target = refield!(HelperClosureTarget {
-        ..HelperClosureRaw {
-            text: "hello",
-            doubled: 21,
-        }
-    });
-    assert_eq!(
-        target,
-        HelperClosureTarget {
-            text: "hello".into(),
-            doubled: 42,
-        }
-    );
-}
-
-// ---------------------------------------------------------------------------
-// 37. An elided lifetime inside a generic argument gets no `Sized` predicate
-// ---------------------------------------------------------------------------
-
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct CowTarget {
-    // `Cow<'_, str>` mentions an elided lifetime, so a
-    // `where Cow<'_, str>: Sized` predicate would be E0637.
-    #[refield(with = |value: Cow<'_, str>| value.into_owned())]
-    text: String,
-}
-
-#[allow(dead_code)]
-struct CowRaw<'a> {
-    text: Cow<'a, str>,
-}
-
-#[test]
-fn elided_lifetime_arguments_derive_without_a_sized_predicate() {
-    let target = refield!(CowTarget {
-        ..CowRaw {
-            text: Cow::Borrowed("borrowed"),
-        }
-    });
-    assert_eq!(target.text, "borrowed");
-
-    let target = refield!(CowTarget {
-        ..CowRaw {
-            text: Cow::Owned(String::from("owned")),
-        }
-    });
-    assert_eq!(target.text, "owned");
-}
-
-// ---------------------------------------------------------------------------
-// 38. The call site's runtime path wins over a definition-site `crate` alias
+// 35. The call site's runtime path wins over a definition-site `crate` alias
 // ---------------------------------------------------------------------------
 
 mod local_crate_alias {
@@ -4083,18 +3590,14 @@ fn facade_only_dependency_falls_back_to_the_definition_site_crate() {
         refield_test_facade_consumer::build(refield_test_facade_consumer::Raw { value: 3 });
     assert_eq!(target, refield_test_facade_consumer::Target { value: 3 });
 
-    let converted =
-        refield_test_facade_consumer::build_converted(refield_test_facade_consumer::Raw {
-            value: 3,
-        });
     assert_eq!(
-        converted,
-        refield_test_facade_consumer::ConvertedTarget { value: 4 }
+        refield_test_facade_consumer::build_default(),
+        refield_test_facade_consumer::DefaultTarget { value: 4 }
     );
 }
 
 // ---------------------------------------------------------------------------
-// 39. `cfg` on explicit fields selects the automatic field instead
+// 36. `cfg` on explicit fields selects the automatic field instead
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -4150,30 +3653,23 @@ fn mutually_exclusive_explicit_candidates_keep_one_initializer() {
     );
 }
 
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct CfgAttrFieldTarget {
-    #[refield(with = |value: u8| value + 1)]
-    value: u8,
-    other: u8,
-}
-
 #[test]
 fn cfg_attr_cfg_on_an_explicit_field_is_honored() {
-    let target = refield!(CfgAttrFieldTarget {
+    let target = refield!(CfgFieldTarget {
         CfgFieldRaw { value: 5, other: 3 }..,
         #[cfg_attr(all(), cfg(any()))]
         value: 100,
     });
-    assert_eq!(target, CfgAttrFieldTarget { value: 6, other: 3 });
+    assert_eq!(target, CfgFieldTarget { value: 5, other: 3 });
 
-    let target = refield!(CfgAttrFieldTarget {
+    let target = refield!(CfgFieldTarget {
         CfgFieldRaw { value: 5, other: 3 }..,
         #[cfg_attr(any(), cfg(any()))]
         value: 100,
     });
     assert_eq!(
         target,
-        CfgAttrFieldTarget {
+        CfgFieldTarget {
             value: 100,
             other: 3
         }
@@ -4231,7 +3727,7 @@ fn cfg_explicit_field_with_a_value_source_stays_single_evaluation() {
 }
 
 // ---------------------------------------------------------------------------
-// 40. Explicit field attributes are processed by the compiler first
+// 37. Explicit field attributes are processed by the compiler first
 //
 // A written field carrying any attribute routes the construction through a
 // carrier struct, so `rustc` itself strips disabled fields and expands
@@ -4763,7 +4259,7 @@ fn a_disabled_field_does_not_expand_its_compile_error() {
 #[test]
 fn prepared_carriers_work_in_a_no_std_crate() {
     let model = models::build_prepared(models::PreparedRaw { value: 4, other: 9 });
-    assert_eq!(model, models::PreparedModel { value: 5, other: 9 });
+    assert_eq!(model, models::PreparedModel { value: 4, other: 9 });
 }
 
 #[test]
@@ -4776,7 +4272,7 @@ fn facade_only_dependency_prepares_attributed_fields() {
 }
 
 // ---------------------------------------------------------------------------
-// 41. Explicit fields keep their native literal position
+// 38. Explicit fields keep their native literal position
 // ---------------------------------------------------------------------------
 
 // Written fields are emitted verbatim in the final struct literal, which is
@@ -4898,7 +4394,7 @@ mod native_positions {
 }
 
 // ---------------------------------------------------------------------------
-// 42. `#[forbid(deprecated)]` survives a clean schema
+// 39. `#[forbid(deprecated)]` survives a clean schema
 // ---------------------------------------------------------------------------
 
 mod forbid_without_deprecations {
@@ -4931,7 +4427,7 @@ mod forbid_without_deprecations {
 }
 
 // ---------------------------------------------------------------------------
-// 43. Field-less targets still evaluate their value source once
+// 40. Field-less targets still evaluate their value source once
 // ---------------------------------------------------------------------------
 
 mod field_less_targets {
@@ -4976,7 +4472,7 @@ mod field_less_targets {
 }
 
 // ---------------------------------------------------------------------------
-// 44. Conventional Rust targets keep their literal shape
+// 41. Conventional Rust targets keep their literal shape
 // ---------------------------------------------------------------------------
 
 mod literal_shapes {
@@ -5014,7 +4510,7 @@ mod literal_shapes {
 }
 
 // ---------------------------------------------------------------------------
-// 45. The written source position decides when the source is read
+// 42. The written source position decides when the source is read
 // ---------------------------------------------------------------------------
 
 mod source_position {
@@ -5029,21 +4525,29 @@ mod source_position {
         spare: NonClone,
     }
 
-    fn raw() -> Raw {
+    /// Records when a field behind it is read.
+    struct Recorded(Raw);
+
+    impl Deref for Recorded {
+        type Target = Raw;
+
+        fn deref(&self) -> &Raw {
+            record(&READS, "auto");
+            &self.0
+        }
+    }
+
+    fn recorded() -> Recorded {
         record(&READS, "source");
-        Raw {
+        Recorded(Raw {
             auto: 1,
             written: NonClone("written".into()),
             spare: NonClone("spare".into()),
-        }
+        })
     }
 
     #[derive(Refield, Debug, PartialEq, Eq)]
     struct Target {
-        #[refield(with = |value| {
-            record(&READS, "auto");
-            value
-        })]
         auto: i32,
         written: NonClone,
     }
@@ -5056,14 +4560,14 @@ mod source_position {
     #[test]
     fn a_source_is_read_where_it_is_written() {
         READS.take();
-        let place = raw();
+        let place = recorded();
         let front = refield!(Target { place.., written: written("front") });
-        let place = raw();
+        let place = recorded();
         let back = refield!(Target {
             written: written("back"),
             ..place
         });
-        let value = refield!(Target { raw().., written: written("value") });
+        let value = refield!(Target { recorded().., written: written("value") });
 
         assert_eq!(front.written, NonClone("front".into()));
         assert_eq!(back.written, NonClone("back".into()));
@@ -5073,7 +4577,7 @@ mod source_position {
             [
                 "source", "auto", "written", // `place..`
                 "source", "written", "auto", // `..place`
-                "source", "auto", "written", // `raw()..`
+                "source", "auto", "written", // `recorded()..`
             ]
         );
     }
@@ -5108,7 +4612,7 @@ mod source_position {
             written: NonClone("w".into()),
             spare: NonClone("s".into()),
         };
-        // The borrow of `raw` ends before `..raw` moves `raw.auto`.
+        // The borrow of `raw` ends before `..raw` reads `raw.auto`.
         let target = refield!(Target {
             written: describe(&raw),
             ..raw
@@ -5266,7 +4770,7 @@ mod source_position {
 }
 
 // ---------------------------------------------------------------------------
-// 46. `Drop` targets and sources, const generics, bounds, and projections
+// 43. `Drop` targets and sources, const generics, bounds, and projections
 // ---------------------------------------------------------------------------
 
 mod drop_and_const_generic_targets {
@@ -5441,7 +4945,7 @@ mod drop_and_const_generic_targets {
 }
 
 // ---------------------------------------------------------------------------
-// 47. Borrowed value sources and attributed written fields keep their
+// 44. Borrowed value sources and attributed written fields keep their
 //     temporaries (Rust 2024 callers are covered by `tests/editions`)
 // ---------------------------------------------------------------------------
 
@@ -5515,7 +5019,7 @@ mod borrowed_sources_and_prepared_temporaries {
 }
 
 // ---------------------------------------------------------------------------
-// 48. Cleanup when a written field or the source fails
+// 45. Cleanup when a written field or the source fails
 // ---------------------------------------------------------------------------
 
 mod failure_cleanup {
@@ -5566,15 +5070,7 @@ mod failure_cleanup {
     #[allow(dead_code)]
     #[derive(Refield)]
     struct Target {
-        #[refield(with = |a| {
-            note("auto a");
-            a
-        })]
         a: D,
-        #[refield(with = |b| {
-            note("auto b");
-            b
-        })]
         b: D,
         x: D,
         y: D,
@@ -5646,8 +5142,6 @@ mod failure_cleanup {
             take_log(),
             [
                 "source",
-                "auto a",
-                "auto b",
                 "written x",
                 "written y panics",
                 "drop x",
@@ -5662,8 +5156,6 @@ mod failure_cleanup {
             take_log(),
             [
                 "source",
-                "auto a",
-                "auto b",
                 "written x",
                 "written y returns early",
                 "drop x",
@@ -5702,7 +5194,7 @@ mod failure_cleanup {
 }
 
 // ---------------------------------------------------------------------------
-// 49. Inference without an outer annotation and `Option` coercion
+// 46. Inference without an outer annotation and `Option` coercion
 // ---------------------------------------------------------------------------
 
 mod unannotated_inference {
@@ -5772,212 +5264,5 @@ mod unannotated_inference {
         assert_eq!(named.name, "owned");
         let named = refield!(Named {});
         assert_eq!(named.name, "anonymous");
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 50. Generic `with(...)` pseudo-closures
-// ---------------------------------------------------------------------------
-
-mod generic_with {
-    use super::*;
-
-    struct Raw {
-        id: u8,
-        count: u16,
-        name: &'static str,
-        tag: &'static str,
-    }
-
-    // A struct-level generic helper, a field-level one with a lifetime and an
-    // unsized parameter, and a plain field-level override.
-    #[derive(Refield, Debug, PartialEq, Eq)]
-    #[refield(with(<T> |value: T| where u64: From<T> { u64::from(value) }))]
-    struct Stats {
-        id: u64,
-        count: u64,
-        #[refield(with(<'a, T: ?Sized> |x: &'a T| where &'a T: Into<String> { x.into() }))]
-        name: String,
-        #[refield(with = |x: &str| x.len() as u64)]
-        tag: u64,
-    }
-
-    #[test]
-    fn generic_helpers_infer_their_parameters_from_the_source() {
-        let stats = refield!(Stats {
-            ..Raw {
-                id: 1,
-                count: 2,
-                name: "stats",
-                tag: "abc",
-            }
-        });
-        assert_eq!(
-            stats,
-            Stats {
-                id: 1,
-                count: 2,
-                name: "stats".into(),
-                tag: 3,
-            }
-        );
-    }
-
-    #[derive(Refield, Debug, PartialEq, Eq)]
-    #[refield(with(<T> |value: T| where u64: From<T> { u64::from(value) }))]
-    struct Wide {
-        a: u64,
-        b: u64,
-    }
-
-    struct Bytes {
-        a: u8,
-        b: u8,
-    }
-
-    struct Words {
-        a: u16,
-        b: u32,
-    }
-
-    #[test]
-    fn one_generic_helper_accepts_several_source_types() {
-        assert_eq!(
-            refield!(Wide {
-                ..Bytes { a: 1, b: 2 }
-            }),
-            Wide { a: 1, b: 2 }
-        );
-        assert_eq!(
-            refield!(Wide {
-                ..Words { a: 300, b: 70_000 }
-            }),
-            Wide { a: 300, b: 70_000 }
-        );
-    }
-
-    // The struct's own `T` is used without being declared, next to a const
-    // parameter inferred from an array length.
-    #[derive(Refield, Debug, PartialEq, Eq)]
-    struct Wrap<T> {
-        #[refield(with(<U> |v: U| where T: From<U> { T::from(v) }))]
-        a: T,
-        #[refield(with(<const N: usize> |_: [u8; N]| N))]
-        n: usize,
-    }
-
-    struct RawWrap {
-        a: u8,
-        n: [u8; 3],
-    }
-
-    #[test]
-    fn generic_helpers_use_the_structs_own_parameters() {
-        let wrap = refield!(Wrap::<u32> {
-            ..RawWrap { a: 7, n: [0; 3] }
-        });
-        assert_eq!(wrap, Wrap { a: 7u32, n: 3 });
-    }
-
-    #[derive(Refield, Debug, PartialEq, Eq)]
-    struct Profiled {
-        #[refield(on(wide), with(<T> |v: T| where u64: From<T> { u64::from(v) * 10 }))]
-        value: u64,
-    }
-
-    struct ProfiledRaw<T> {
-        value: T,
-    }
-
-    #[test]
-    fn profile_rules_accept_generic_helpers() {
-        let plain = refield!(Profiled {
-            ..ProfiledRaw { value: 3u64 }
-        });
-        assert_eq!(plain.value, 3);
-        let wide = refield!(Profiled { @wide ..ProfiledRaw { value: 3u8 } });
-        assert_eq!(wide.value, 30);
-    }
-
-    #[refieldable(with(<T> |v: T| where u64: From<T> { u64::from(v) + 1 }))]
-    #[derive(Debug, PartialEq, Eq)]
-    struct Proc {
-        a: u64,
-        b: u64,
-    }
-
-    #[test]
-    fn refieldable_accepts_generic_with() {
-        assert_eq!(
-            refield!(Proc {
-                ..Bytes { a: 1, b: 2 }
-            }),
-            Proc { a: 2, b: 3 }
-        );
-    }
-
-    #[derive(Refield, Debug, PartialEq, Eq)]
-    struct Lengths {
-        #[refield(const, with(<const N: usize> |_: [u8; N]| N))]
-        len: usize,
-    }
-
-    struct LengthsRaw<const N: usize> {
-        len: [u8; N],
-    }
-
-    const LENGTHS: Lengths = refield!(Lengths {
-        ..LengthsRaw { len: [0; 4] }
-    });
-
-    #[test]
-    fn const_generic_helpers_evaluate_in_const_contexts() {
-        assert_eq!(LENGTHS, Lengths { len: 4 });
-    }
-
-    macro_rules! forwarded {
-        ($($with:tt)*) => {
-            #[derive(Refield, Debug, PartialEq, Eq)]
-            struct Forwarded {
-                #[refield($($with)*)]
-                value: u64,
-            }
-        };
-    }
-
-    forwarded!(with(<T> |v: T| where u64: From<T> { u64::from(v) + 1 }));
-
-    struct ForwardedRaw {
-        value: u16,
-    }
-
-    #[test]
-    fn generic_with_survives_macro_rules_forwarding() {
-        assert_eq!(
-            refield!(Forwarded {
-                ..ForwardedRaw { value: 41 }
-            }),
-            Forwarded { value: 42 }
-        );
-    }
-
-    macro_rules! input {
-        ($ty:ty) => {
-            $ty
-        };
-    }
-
-    #[derive(Refield)]
-    struct MacroInput {
-        #[refield(with(<T> |v: input!(T)| where T: Into<u64> { v.into() }))]
-        value: u64,
-    }
-
-    #[test]
-    fn generic_parameters_inside_type_macros_are_inferred_by_rustc() {
-        let target = refield!(MacroInput {
-            ..ForwardedRaw { value: 42 }
-        });
-        assert_eq!(target.value, 42);
     }
 }

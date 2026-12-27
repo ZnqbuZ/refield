@@ -39,17 +39,14 @@ pub mod nested {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct GenericModel<T, U> {
         pub first: T,
-        #[refield(name = "raw_{}", bound(U: From<&'static str>), with = |s: &'static str| s.into())]
+        #[refield(name = "raw_{}")]
         pub second: U,
         #[refield(skip, default = 99)]
         pub tag: u32,
     }
 
     #[derive(Refield, Debug, Clone, PartialEq, Eq)]
-    pub struct TupleModel(
-        pub i32,
-        #[refield(with = |s: &'static str| s.into())] pub String,
-    );
+    pub struct TupleModel(pub i32, pub String);
 }
 
 mod private_inner {
@@ -85,20 +82,15 @@ pub type SpecializedModel<T> = nested::GenericModel<T, String>;
 #[refieldable]
 pub type ChainedAlias = SpecializedModel<i64>;
 
-// Cross-crate definition-site helpers: both functions below are private to
-// this crate, so the generated helper methods must resolve them here rather
-// than at the `refield!` call site in the integration test crate.
-fn normalize_host(host: &str) -> String {
-    host.trim().to_ascii_lowercase()
-}
-
+// Cross-crate definition-site helpers: the function below is private to this
+// crate, so the generated helper method must resolve it here rather than at the
+// `refield!` call site in the integration test crate.
 fn default_retries() -> u8 {
     3
 }
 
 #[derive(Refield, Debug, Clone, PartialEq, Eq)]
 pub struct CrossCrateModel<T: Default> {
-    #[refield(with = |host: &str| normalize_host(host))]
     pub host: String,
     #[refield(default = default_retries())]
     pub retries: u8,
@@ -119,7 +111,6 @@ pub struct PreparedRaw {
 
 #[derive(Refield, Debug, Clone, PartialEq, Eq)]
 pub struct PreparedModel {
-    #[refield(with = |value: u8| value + 1)]
     pub value: u8,
     pub other: u8,
 }

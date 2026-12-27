@@ -19,5 +19,5 @@ derive_more = { version = "2.1", features = ["deref"] }
 proc-macro-crate = "3.5"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
-syn = { version = "3", features = ["full", "visit"] }
+syn = { version = "3", features = ["full"] }
 unicode-ident = "1"

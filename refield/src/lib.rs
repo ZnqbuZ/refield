@@ -91,7 +91,8 @@
 //! `refield!` lifts that restriction, and it does so without first converting `raw` as a whole.
 //! Fields written explicitly are evaluated **before** `..raw` is consumed, so they may move,
 //! borrow, or parse individual `raw` fields while the remaining fields are still moved
-//! automatically. This is what makes fallible conversions natural:
+//! automatically. A field that needs a conversion is therefore written in the construction, where it
+//! can use `?`, `.await`, and everything else that is in scope:
 //!
 //! ```rust
 //! use core::num::ParseIntError;
@@ -99,13 +100,12 @@
 //!
 //! struct Raw {
 //!     port: Option<&'static str>,
-//!     host: &'static str,
+//!     host: String,
 //! }
 //!
 //! #[derive(Refield, Debug, PartialEq)]
 //! struct Config {
 //!     port: u16,
-//!     #[refield(with = |host: &'static str| host.into())]
 //!     host: String,
 //! }
 //!
@@ -121,9 +121,9 @@
 //!     }
 //! }
 //!
-//! let config = Config::try_from(Raw { port: Some("8080"), host: "localhost" }).unwrap();
+//! let config = Config::try_from(Raw { port: Some("8080"), host: "localhost".into() }).unwrap();
 //! assert_eq!(config, Config { port: 8080, host: "localhost".into() });
-//! assert!(Config::try_from(Raw { port: Some("nope"), host: "localhost" }).is_err());
+//! assert!(Config::try_from(Raw { port: Some("nope"), host: "localhost".into() }).is_err());
 //! ```
 //!
 //! The source does not need `Clone`, and fields may be moved out of it *before* the update. The
@@ -173,7 +173,6 @@
 //! | Attribute | Scope | Effect |
 //! | --- | --- | --- |
 //! | `name = "..."` | field, struct | Reads the automatic value from a differently named source field. `{}` expands to the target field's name. On a struct, applies to every automatic field. |
-//! | `with = value` / `with(value)` | field, struct | Converts the automatic value. Accepts a pseudo-closure (`\|pattern: Type\| body`) (use a typed parameter, e.g. `\|x: SrcType\|` ..., for heterogeneous source types). `with(<T> \|x: T\| where ... { ... })` adds generic parameters and a `where` clause. On a struct, applies to every automatic field. |
 //! | `default` / `default = expr` | field | Fills an omitted or skipped field: initializes the field when there is no `..source` or when marked `skip`. |
 //! | `skip` | field | Never reads the field from `..source`; initializes it from its default. Combine with `default = expr` to choose the value. |
 //! | `bound(...)` | field | Adds `where` predicates to the generated helper method. Parentheses syntax only. |
@@ -182,8 +181,8 @@
 //! | `crate = path` | struct | Redirects generated paths to a renamed or re-exported `refield` crate. |
 //!
 //! Attributes only apply to **automatically extracted** fields. A field written explicitly in the
-//! `refield!` body is initialized with exactly the expression given, bypassing `with`, `default`,
-//! and `skip`.
+//! `refield!` body is initialized with exactly the expression given, bypassing `default` and `skip`.
+//! No attribute changes a value on the way.
 //!
 //! An explicit field keeps its own `#[cfg(...)]` / `#[cfg_attr(..., cfg(...))]`: when the
 //! condition is false the entry is stripped and the field is extracted automatically instead,
@@ -233,8 +232,7 @@
 //! assert_eq!(config, Config { port: 8080, name: "node".into() });
 //! ```
 //!
-//! The same attributes can be written per field. A field-level `name`, `with`, or `skip`
-//! **overrides** the struct-level default for that field, and a `skip` field reads nothing, so no
+//! The same attributes can be written per field. A field-level `name` or `skip` **overrides** the struct-level default for that field, and a `skip` field reads nothing, so no
 //! struct-level pattern applies to it:
 //!
 //! ```rust
@@ -258,190 +256,62 @@
 //! assert_eq!(config, Config { port: 1, name: "old".into() });
 //! ```
 //!
-//! `with = value` calls a pseudo-closure shorthand for a helper method:
+//! Where a source has another type for a field, write the field. If the source is borrowed, clone it,
+//! or only the fields that cannot be copied:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
 //!
-//! fn title_case(value: &str) -> String {
-//!     value
-//!         .split_whitespace()
-//!         .map(|word| {
-//!             let mut chars = word.chars();
-//!             chars.next().map(char::to_uppercase).into_iter().flatten().chain(chars).collect()
-//!         })
-//!         .collect::<Vec<String>>()
-//!         .join(" ")
-//! }
-//!
-//! struct Raw { label: &'static str }
+//! #[derive(Clone)]
+//! struct Raw { host: String, port: u16 }
 //!
 //! #[derive(Refield, Debug, PartialEq)]
-//! struct Config {
-//!     #[refield(with = |s: &str| title_case(s))]
-//!     label: String,
+//! struct Config { host: String, port: u16 }
+//!
+//! fn build(raw: &Raw) -> Config {
+//!     refield!(Config { ..raw.clone() })
 //! }
 //!
-//! assert_eq!(
-//!     refield!(Config { ..Raw { label: "hello world" } }).label,
-//!     "Hello World",
-//! );
-//! ```
-//!
-//! The conversion input type is resolved in two ways:
-//!
-//! - **Homogeneous pseudo-closures** default to the target field's type, so
-//!   an `i32` field can use `#[refield(with = |x| x + 1)]`
-//!   without naming any type.
-//! - **Heterogeneous conversions** specify the input type via a typed pseudo-closure parameter:
-//!   `#[refield(with = |s: &str| title_case(s))]` or
-//!   `#[refield(with = |raw: &'a [u8]| core::str::from_utf8(raw).unwrap())]`.
-//!
-//! When the source type differs from the target field type, the input type must be spelled out
-//! on the pseudo-closure parameter, either concretely or as a generic parameter (see below): the
-//! custom conversion becomes an inherent helper method on the target struct, and an untyped
-//! parameter takes the field's type.
-//!
-//! A struct-level `with` is compiled once per field. An untyped pseudo-closure
-//! sees each field's own type, while a typed one specifies a shared input type
-//! for every field:
-//!
-//! ```rust
-//! use refield::{Refield, refield};
-//!
-//! struct Raw { port: u16, retries: u16 }
-//!
-//! #[derive(Refield, Debug, PartialEq)]
-//! #[refield(with = |value: u16| u32::from(value) * 2)]
-//! struct Config {
-//!     port: u32,
-//!     retries: u32,
+//! fn build_by_field(raw: &Raw) -> Config {
+//!     refield!(Config { host: raw.host.clone(), ..raw })
 //! }
 //!
-//! assert_eq!(
-//!     refield!(Config { ..Raw { port: 4, retries: 5 } }),
-//!     Config { port: 8, retries: 10 },
-//! );
-//! ```
-//!
-//! The helper always returns the field's type, so a pseudo-closure cannot declare a return type.
-//!
-//! Generic parameters and a `where` clause let one helper accept every source type the bounds
-//! allow. Neither can follow `=`, so such a pseudo-closure is written in parentheses, and a
-//! `where` clause needs a block body:
-//!
-//! ```rust
-//! use refield::{Refield, refield};
-//!
-//! struct Raw { id: u8, count: u16, name: &'static str }
-//!
-//! #[derive(Refield, Debug, PartialEq)]
-//! #[refield(with(<T> |value: T| where u64: From<T> { u64::from(value) }))]
-//! struct Stats {
-//!     id: u64,
-//!     count: u64,
-//!     #[refield(with(<'a, T: ?Sized> |value: &'a T| where &'a T: Into<String> { value.into() }))]
-//!     name: String,
-//! }
-//!
-//! assert_eq!(
-//!     refield!(Stats { ..Raw { id: 1, count: 2, name: "stats" } }),
-//!     Stats { id: 1, count: 2, name: "stats".into() },
-//! );
-//! ```
-//!
-//! The helper is called without generic arguments. `rustc` infers them from the source value
-//! and reports an error if it cannot determine a type or const parameter:
-//!
-//! ```compile_fail,E0282
-//! use refield::{Refield, refield};
-//! #[derive(Refield)]
-//! struct Target {
-//!     #[refield(with(<T> |v: u8| v))]
-//!     value: u8,
-//! }
-//! struct Raw { value: u8 }
-//! let _ = refield!(Target { ..Raw { value: 1 } });
-//! ```
-//!
-//! The struct's own generic parameters are in scope already and are used without being
-//! declared again. Redeclaring one is rejected by `rustc`:
-//!
-//! ```compile_fail,E0403
-//! use refield::Refield;
-//! #[derive(Refield)]
-//! struct Target<T> {
-//!     #[refield(with(<T> |v: T| v))]
-//!     value: T,
-//! }
-//! ```
-//!
-//! Unsupported closure forms and bare function paths are rejected where the value starts. Only a
-//! pseudo-closure (`|pattern: Type| body`) is accepted after `with`.
-//! `async`, `move`, `const`, and `for<...>` prefixes are ordinary syntax
-//! errors, and so is a parenthesized value such as `with = (|value: u8| value)`; there is no
-//! per-modifier diagnostic:
-//!
-//! ```compile_fail
-//! use refield::Refield;
-//! #[derive(Refield)]
-//! struct Config {
-//!     #[refield(with = async |value: u8| value)]
-//!     port: u8,
-//! }
-//! ```
-//!
-//! A pseudo-closure is a shorthand for a helper method, not full Rust closure
-//! support: it may name its input with `_` to take the field's type, and a
-//! nested placeholder such as `Vec<_>` reaches the helper signature and is
-//! reported there by `rustc`.
-//!
-//! ```compile_fail,E0121
-//! use refield::Refield;
-//! #[derive(Refield)]
-//! struct Config {
-//!     #[refield(with = |value: Vec<_>| value.len())]
-//!     port: usize,
-//! }
+//! let raw = Raw { host: "localhost".into(), port: 80 };
+//! assert_eq!(build(&raw), build_by_field(&raw));
 //! ```
 //!
 //! ### Definition-site scope
 //!
-//! Every custom `with` conversion and `default = expr` is compiled into an inherent helper
-//! method on the target struct instead of being pasted into the `refield!` call site. The
-//! expression therefore evaluates in the struct's **definition-site scope**: it can name the
-//! struct's generic parameters and lifetimes, private functions and constants of the defining
-//! module, and paths that are not imported where `refield!` is written. It cannot capture locals
-//! of the call site.
+//! Every `default = expr` is compiled into an inherent helper method on the target struct instead
+//! of being pasted into the `refield!` call site. The expression therefore evaluates in the
+//! struct's **definition-site scope**: it can name the struct's generic parameters and lifetimes,
+//! private functions and constants of the defining module, and paths that are not imported where
+//! `refield!` is written. It cannot capture locals of the call site.
 //!
 //! ```rust
-//! use refield::{Refield, refield};
+//! use refield::refield;
 //!
 //! mod model {
 //!     use refield::Refield;
 //!
-//!     // Private to `model`, yet usable from the conversion below.
-//!     fn parse_port(text: &str) -> u16 {
-//!         text.trim().parse().unwrap_or(8080)
+//!     // Private to `model`, yet usable from the default below.
+//!     fn default_port() -> u16 {
+//!         8080
 //!     }
 //!
 //!     #[derive(Refield, Debug, PartialEq)]
 //!     pub struct Config<T: Default> {
+//!         pub host: String,
+//!         #[refield(default = default_port())]
 //!         pub port: u16,
 //!         // `T::default()` resolves against the struct's own type parameter.
-//!         #[refield(skip, default = T::default())]
+//!         #[refield(default = T::default())]
 //!         pub fallback: T,
-//!         #[refield(with = |text: &str| parse_port(text))]
-//!         pub raw_port_text: u16,
 //!     }
 //! }
 //!
-//! struct Raw { raw_port_text: &'static str }
-//!
-//! let raw = Raw { raw_port_text: " 9090 " };
-//! let config = refield!(model::Config::<String> { port: 1, ..raw });
-//! assert_eq!(config.port, 1);
-//! assert_eq!(config.raw_port_text, 9090);
+//! let config = refield!(model::Config::<String> { host: "localhost".into() });
+//! assert_eq!(config.port, 8080);
 //! assert_eq!(config.fallback, String::new());
 //! ```
 //!
@@ -466,9 +336,8 @@
 //!
 //! ### `const` helpers
 //!
-//! A custom conversion or default expression is not `const`-callable by default. Mark the field
-//! with `#[refield(const, with = ...)]` or `#[refield(const, default = ...)]` to generate a
-//! `const fn` helper, or mark the whole struct with `#[refield(const)]` (`#[refieldable(const)]`
+//! A custom default expression is not `const`-callable by default. Mark the field with
+//! `#[refield(const, default = ...)]` to generate a `const fn` helper, or mark the whole struct with `#[refield(const)]` (`#[refieldable(const)]`
 //! when using the attribute macro) to promote every helper at once:
 //!
 //! ```rust
@@ -481,39 +350,19 @@
 //! #[derive(Refield, Debug, PartialEq)]
 //! #[refield(const)]
 //! struct Config {
-//!     #[refield(with = |value| double(value))]
-//!     doubled: u16,
-//!     #[refield(skip, default = 60)]
+//!     #[refield(default = double(30))]
 //!     ttl: u16,
+//!     #[refield(default = 80)]
+//!     port: u16,
 //! }
 //!
-//! struct Raw { doubled: u16 }
-//!
-//! const CONFIG: Config = refield!(Config { ..Raw { doubled: 21 } });
-//! assert_eq!(CONFIG, Config { doubled: 42, ttl: 60 });
+//! const CONFIG: Config = refield!(Config { port: 8080 });
+//! assert_eq!(CONFIG, Config { ttl: 60, port: 8080 });
 //! ```
 //!
 //! A pure literal default such as `default = 60` is turned into a `const fn` automatically, so
 //! it needs no `const` flag. The flag is required when the expression calls something that is
 //! not itself a literal.
-//!
-//! Combined with `name`, `with` expresses polarity inversion or any other
-//! renamed-and-converted field:
-//!
-//! ```rust
-//! use refield::{Refield, refield};
-//!
-//! struct Raw { off: bool }
-//!
-//! #[derive(Refield, Debug, PartialEq)]
-//! struct Config {
-//!     #[refield(name = "off", with = |v| !v)]
-//!     on: bool,
-//! }
-//!
-//! assert!(!refield!(Config { ..Raw { off: true } }).on);
-//! assert!(refield!(Config { ..Raw { off: false } }).on);
-//! ```
 //!
 //! `default` fills a field when there is no source value:
 //!
@@ -538,8 +387,7 @@
 //!     ttl: u32,
 //!     #[refield(skip, default)]
 //!     retries: u32,
-//!     #[refield(with = |hosts: Vec<&str>| hosts.into_iter().map(str::to_owned).collect())]
-//!     hosts: Vec<String>,
+//!     hosts: Vec<&'static str>,
 //!     #[refield(skip, default = String::from("generated"))]
 //!     tag: String,
 //!     #[refield(skip)]
@@ -552,7 +400,7 @@
 //! assert_eq!(config, Config {
 //!     ttl: 30,
 //!     retries: 0,
-//!     hosts: vec!["a".into(), "b".into()],
+//!     hosts: vec!["a", "b"],
 //!     tag: "generated".into(),
 //!     hits: 0,
 //! });
@@ -581,7 +429,7 @@
 //! use refield::Refield;
 //! #[derive(Refield)]
 //! struct Config {
-//!     #[refield(skip, with = |value: u16| value)]
+//!     #[refield(skip, name = "raw_port")]
 //!     port: u16,
 //! }
 //! ```
@@ -589,7 +437,7 @@
 //! ### Profiles: per-call-source rules
 //!
 //! One struct often has several raw counterparts — a fast path, a thorough path, a legacy
-//! layout — that share the target type but name or transform fields differently. A field can
+//! layout — that share the target type but name fields differently. A field can
 //! declare an extra rule per **profile** with `on(...)`, selected at the call site with `@name` as
 //! the first entry of the body:
 //!
@@ -606,7 +454,7 @@
 //! struct Config {
 //!     #[refield(on(fast), name = "fast_host")]
 //!     host: String,
-//!     #[refield(on(fast), with = |port: u16| port / 2)]
+//!     #[refield(on(fast), skip, default = 50)]
 //!     port: u16,
 //! }
 //!
@@ -631,7 +479,7 @@
 //! `on(...)` uses parentheses syntax and accepts one name or a list:
 //!
 //! - `#[refield(on(alt), name = "alt_host")]`
-//! - `#[refield(on(alt, legacy), with = |v| normalize(v))]`
+//! - `#[refield(on(alt, legacy), skip)]`
 //!
 //! A rule can bind several profiles at once, and a field may declare different rules for
 //! different profiles; a profile with no rule of its own inherits the field's default rule.
@@ -897,13 +745,12 @@
 //! ```rust
 //! use refield::{Refield, refield};
 //!
-//! struct InnerRaw { value: i32, label: &'static str }
+//! struct InnerRaw { value: i32, label: String }
 //! struct OuterRaw { name: String, inner: InnerRaw, count: u32 }
 //!
 //! #[derive(Refield, Debug, PartialEq)]
 //! struct Inner {
 //!     value: i32,
-//!     #[refield(with = |s: &'static str| s.into())]
 //!     label: String,
 //! }
 //!
@@ -916,7 +763,7 @@
 //!
 //! let raw = OuterRaw {
 //!     name: "outer".into(),
-//!     inner: InnerRaw { value: 1, label: "inner" },
+//!     inner: InnerRaw { value: 1, label: "inner".into() },
 //!     count: 2,
 //! };
 //! let outer = refield!(Outer {
@@ -1587,7 +1434,7 @@
 //! crate's hidden support module. It works on Rust 1.88 and later, from both edition 2021 and
 //! edition 2024 crates.
 //!
-//! [`refield!`] supports every struct shape above in `const` contexts, as long as the conversion
+//! [`refield!`] supports every struct shape above in `const` contexts, as long as the default
 //! expressions themselves are `const`.
 
 #![no_std]
@@ -1613,16 +1460,12 @@ extern crate self as refield;
 ///
 /// ## Struct-level attributes
 ///
-/// Struct-level defaults apply to every automatic field; a field-level `name`, `with`, or
-/// `skip` overrides them for that field.
+/// Struct-level defaults apply to every automatic field; a field-level `name` or `skip` overrides
+/// them for that field.
 ///
 /// - `#[refield(name = "...")]`: reads every automatic field from a differently named source.
 ///   `{}` expands to each target field's name, so one pattern covers a whole struct.
-/// - `#[refield(with = value)]`: converts every automatic field. `value` is a pseudo-closure
-///   shorthand for a helper method (`|pattern: Type| body`); use a typed parameter
-///   (e.g. `|x: SrcType| ...`) when source types differ from field types, or a generic one
-///   (`with(<T> |x: T| where u64: From<T> { u64::from(x) })`) to accept several source types.
-/// - `#[refield(const)]`: generates the custom `with` / `default` helpers as `const fn`, so the
+/// - `#[refield(const)]`: generates the custom `default` helpers as `const fn`, so the
 ///   whole `refield!` call can run in a `const` context. Literal defaults are already `const fn`
 ///   without the flag.
 /// - `#[refield(crate = path)]`: uses `path` instead of `::refield` for generated support paths.
@@ -1632,32 +1475,16 @@ extern crate self as refield;
 ///
 /// - `#[refield(name = "...")]`: reads the automatic value from a differently named source field.
 ///   `{}` expands to the target field's name; numeric names select tuple fields and vice versa.
-/// - `#[refield(with = value)]`: converts this automatic field. The value is a
-///   pseudo-closure shorthand for a helper method (`|pattern: Type| body`),
-///   and may also be written as a string (`with = "|x| ..."`).
-///
-///   The input type defaults to the target field's type, so homogeneous conversions need no
-///   annotation: `#[refield(with = |x| x + 1)]`. A typed
-///   pseudo-closure takes its input from its own parameter
-///   (`#[refield(with = |s: &str| s.to_uppercase())]`). Written in parentheses, it may declare
-///   generic parameters and a `where` clause followed by a block body
-///   (`#[refield(with(<T> |x: T| where u8: From<T> { u8::from(x) }))]`). `rustc` infers the
-///   generic arguments from the source value and reports parameters it cannot determine or that
-///   redeclare the struct's own. The struct's parameters are in scope already. The helper always
-///   returns the field's type, so no return type is declared. Bare function paths and modifiers
-///   such as `async`, `move`, `const`,
-///   and `for<...>` are not part of this grammar and are syntax errors.
 /// - `#[refield(default)]` / `#[refield(default = expr)]`: initializes the field when there is no
 ///   `..source`, or when combined with `skip`.
 /// - `#[refield(skip)]`: never reads the field from `..source` and initializes it with
 ///   `Default::default()`. Combine with `default = expr` to choose the value. `skip` cannot be
-///   combined with `name` or `with`.
+///   combined with `name`.
 /// - `#[refield(bound(T: Trait))]`: adds `where` predicates to the helper method generated for this
-///   field's `with` or `default` expression, without constraining the struct itself. Parentheses
+///   field's `default` expression, without constraining the struct itself. Parentheses
 ///   syntax `bound(...)` is required.
 /// - `#[refield(const)]`: generates this field's helper as a `const fn`. Equivalent to the
-///   struct-level flag, applied per field:
-///   `#[refield(const, with = ...)]`, `#[refield(const, default = ...)]`.
+///   struct-level flag, applied per field: `#[refield(const, default = ...)]`.
 /// - `#[refield(on(...))]`: declares an extra rule that applies only when the call selects that
 ///   profile with `@alt` as the first entry of the body (e.g. `#[refield(on(alt), name = "...")]`
 ///   or `#[refield(on(alt, legacy), ...)]`). Attributes without `on(...)` contribute to the default
@@ -1667,12 +1494,10 @@ extern crate self as refield;
 ///
 /// ## Definition-site evaluation
 ///
-/// Custom `with` conversions and `default = expr` expressions are not pasted into the call site.
-/// They become inherent helper methods on the target struct, so they evaluate in its
-/// **definition-site scope**: the struct's generic parameters and lifetimes are in scope, and so
-/// are private functions, constants, and imports of the defining module. This is also why a
-/// heterogeneous conversion needs a typed or generic pseudo-closure parameter — an untyped
-/// parameter takes the field's type, not the call site's source type.
+/// `default = expr` expressions are not pasted into the call site. They become inherent helper methods
+/// on the target struct, so they evaluate in its **definition-site scope**: the struct's generic
+/// parameters and lifetimes are in scope, and so are private functions, constants, and imports of the
+/// defining module.
 ///
 /// Applying the derive to anything other than a struct is an error.
 pub use refield_macros::Refield;
@@ -1761,8 +1586,8 @@ pub use refield_macros::refield;
 /// ```
 ///
 /// Struct-level arguments are `name = "..."` (rename every automatic source; `{}` expands to the
-/// field's name), `with = value` (conversion for every automatic field), `const` (generate every
-/// custom `with` / `default` helper as a `const fn`), and `crate = path` (redirect generated
+/// field's name), `const` (generate every custom `default` helper as a `const fn`), and
+/// `crate = path` (redirect generated
 /// support paths). Field-level `#[refield(...)]` attributes work exactly as with the derive,
 /// including `bound(...)` and `const`, and they override the struct-level defaults.
 ///

@@ -6,7 +6,7 @@ use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Error, Expr, Field, Fields, Index, Member, Path, Result, Token, Type, UnOp};
+use syn::{Error, Expr, Field, Fields, Index, Member, Path, Result, Token, UnOp};
 
 use super::args::{FieldArgs, StructArgs};
 use super::codegen::Helper;
@@ -52,12 +52,11 @@ impl ToTokens for DefaultRule {
     }
 }
 
-/// Extraction and conversion rule for one target field.
+/// Extraction rule for one target field.
 #[derive(Clone)]
 pub(super) struct FieldRule {
     pub(super) source: Member,
     pub(super) skip: bool,
-    pub(super) with: Option<Ident>,
     pub(super) default: DefaultRule,
 }
 
@@ -65,12 +64,11 @@ impl FieldRule {
     /// Build a rule from one merged [`FieldArgs`] group.
     ///
     /// `base` supplies the struct-level defaults: `name` renames every
-    /// automatic source that has no field-level `name`, and `with` describes
-    /// the conversion of every automatic field that does not override it.
+    /// automatic source that has no field-level `name`.
     ///
-    /// A `with` pseudo-closure and a custom `default` expression each become
-    /// an inherent helper method on the target struct, pushed to `helpers`,
-    /// so they evaluate in the definition site's scope.
+    /// A custom `default` expression becomes an inherent helper method on the
+    /// target struct, pushed to `helpers`, so it evaluates in the definition
+    /// site's scope.
     fn new(
         args: FieldArgs,
         target: &Member,
@@ -94,47 +92,14 @@ impl FieldRule {
             .flat_map(|bounds| bounds.iter().cloned())
             .collect::<Vec<_>>();
 
-        // A field-level `with` replaces the struct-level one. The effective
-        // expression and the helper name are decided once for both spellings.
-        let with = if skip {
-            None
-        } else {
-            args.with.as_ref().or(base.with.as_ref())
-        };
-        let with = with.map(|with| {
-            // The helper's name points at the user's expression in diagnostics,
-            // but carries the macro's hygiene, so lints on the name itself are
-            // not reported against user code.
-            let ident = format_ident!(
-                "{check}_with_{name}_{index}",
-                span = Span::mixed_site().located_at(with.span())
-            );
-            // An untyped parameter, or `_` as its type, takes the field type.
-            let input = match &*with.param.ty {
-                Type::Infer(_) => &field.ty,
-                ty => ty,
-            };
-            helpers.push(
-                Helper {
-                    vis: &field.vis,
-                    ident: &ident,
-                    generics: Some(&with.generics),
-                    input: Some((&with.param.pat, input)),
-                    output: &field.ty,
-                    body: block(&with.body),
-                    bounds: &bounds,
-                    konst,
-                }
-                .into_token_stream(),
-            );
-            ident
-        });
-
         let default = match &args.default {
             Some(default) => match &**default {
                 Override::Inherit => DefaultRule::Trait(default.span()),
                 Override::Explicit(expr) => {
                     let expr = &expr.0;
+                    // The helper's name points at the user's expression in
+                    // diagnostics, but carries the macro's hygiene, so lints on
+                    // the name itself are not reported against user code.
                     let ident = format_ident!(
                         "{check}_default_{name}_{index}",
                         span = Span::mixed_site().located_at(expr.span())
@@ -153,8 +118,6 @@ impl FieldRule {
                         Helper {
                             vis: &field.vis,
                             ident: &ident,
-                            generics: None,
-                            input: None,
                             output: &field.ty,
                             body: block(expr),
                             bounds: &bounds,
@@ -172,7 +135,6 @@ impl FieldRule {
         Ok(Self {
             source,
             skip,
-            with,
             default,
         })
     }
@@ -183,7 +145,6 @@ impl Parse for FieldRule {
         parse!(input => {
             source: Member,
             skip: bool,
-            (with: Option<Ident>),
             (default: DefaultRule),
         })
     }
@@ -194,10 +155,9 @@ impl ToTokens for FieldRule {
         let Self {
             source,
             skip,
-            with,
             default,
         } = self;
-        tokens.extend(quote! { { #source, #skip, (#with), (#default) } });
+        tokens.extend(quote! { { #source, #skip, (#default) } });
     }
 }
 
@@ -259,9 +219,9 @@ impl FieldIr {
     /// Extract the schema of every field and the helper methods their rules
     /// generate.
     ///
-    /// A custom `with` / `default` expression becomes an inherent helper
-    /// method on the target struct, so it evaluates in the definition site's
-    /// scope. The helper tokens are emitted once per rule, right where the
+    /// A custom `default` expression becomes an inherent helper method on the
+    /// target struct, so it evaluates in the definition site's scope. The
+    /// helper tokens are emitted once per rule, right where the
     /// rule is built.
     pub(super) fn extract(
         fields: &Fields,

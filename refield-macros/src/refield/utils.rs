@@ -6,11 +6,9 @@ use std::fmt::{Display, Formatter};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 use syn::ext::IdentExt;
-use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Data, DeriveInput, Error, Expr, Fields, ImplItem, Item, Lifetime, LitStr, Member,
-    Meta, Path, PathArguments, PathSegment, Result, Stmt, Type, TypeImplTrait, TypeInfer, TypePath,
-    TypeReference, UnOp,
+    Attribute, Data, DeriveInput, Error, Expr, Fields, ImplItem, Item, LitStr, Member, Meta, Path,
+    PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp,
 };
 use unicode_ident::is_xid_continue;
 
@@ -103,12 +101,6 @@ macro_rules! qs {
     };
 }
 
-macro_rules! pqs {
-    ($span:expr => $($tt:tt)*) => {
-        ::syn::parse_quote_spanned! { ::proc_macro2::Span::mixed_site().located_at($span) => $($tt)* }
-    };
-}
-
 macro_rules! span {
     ($span:expr) => {
         $crate::refield::utils::span!(@impl $span, $)
@@ -121,16 +113,10 @@ macro_rules! span {
                 $crate::refield::utils::qs! { $span => $_($_ tt)* }
             };
         }
-        #[allow(unused_macros)]
-        macro_rules! pq {
-            ($_($_ tt:tt)*) => {
-                $crate::refield::utils::pqs! { $span => $_($_ tt)* }
-            };
-        }
     };
 }
 
-pub(super) use {pqs, qs, span};
+pub(super) use {qs, span};
 
 /// Accumulate `error` into `errors`, so a single pass reports every
 /// offending attribute.
@@ -300,59 +286,6 @@ pub(super) fn block(expr: &Expr) -> TokenStream {
         }
         _ => quote! { #expr },
     }
-}
-
-/// Whether a type mentions a lifetime that cannot be written in a `where`
-/// predicate at the helper's position: an elided lifetime (`&T`, `&'_ T`, and
-/// the same behind any path generic argument such as `Cow<'_, str>`), an
-/// inferred type (`_`), or an `impl Trait`/anonymous parameter.
-///
-/// A `Sized` predicate that mentions one of those cannot be spelled in the
-/// helper's `where` clause, so such types are left unconstrained.
-struct UnnameableTypes {
-    found: bool,
-}
-
-impl<'ast> Visit<'ast> for UnnameableTypes {
-    fn visit_lifetime(&mut self, lifetime: &'ast Lifetime) {
-        if lifetime.ident == "_" {
-            self.found = true;
-        }
-        visit::visit_lifetime(self, lifetime);
-    }
-
-    fn visit_type_impl_trait(&mut self, ty: &'ast TypeImplTrait) {
-        self.found = true;
-        visit::visit_type_impl_trait(self, ty);
-    }
-
-    fn visit_type_infer(&mut self, _: &'ast TypeInfer) {
-        self.found = true;
-    }
-
-    fn visit_type_reference(&mut self, ty: &'ast TypeReference) {
-        if ty
-            .lifetime
-            .as_ref()
-            .is_none_or(|lifetime| lifetime.ident == "_")
-        {
-            self.found = true;
-        }
-        visit::visit_type_reference(self, ty);
-    }
-}
-
-/// The `Sized` predicate a helper needs for one of its value positions.
-///
-/// The bound is attached to the generated method rather than to the struct,
-/// so `struct Target<T: ?Sized> { value: T }` still derives cleanly.
-pub(super) fn sized(ty: &Type) -> Option<TokenStream> {
-    if matches!(ty, Type::Reference(_)) {
-        return None;
-    }
-    let mut visitor = UnnameableTypes { found: false };
-    visitor.visit_type(ty);
-    (!visitor.found).then(|| quote! { #ty: ::core::marker::Sized })
 }
 
 /// Replace every `$` in `tokens` by the callback's `$` metavariable.

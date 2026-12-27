@@ -10,7 +10,7 @@ rust-version.workspace = true
 license.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Cross-type struct update macros for Rust, with field renaming, conversions, and partial moves"
+description = "Cross-type struct update syntax for Rust: spread fields from any source type"
 readme = "../README.md"
 
 [dependencies]

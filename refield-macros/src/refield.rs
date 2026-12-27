@@ -150,8 +150,8 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
     let krate = args.krate.or_else(Crate::infer).unwrap_or_default();
 
     // The schema identity method and every field helper live on the struct
-    // itself, so custom `with` / `default` expressions evaluate in the
-    // definition site's generic scope and can reach private items. Every
+    // itself, so custom `default` expressions evaluate in the definition
+    // site's generic scope and can reach private items. Every
     // schema name maps to exactly one such method, so `construct!` can require
     // that the constructed value belongs to the requested type before
     // returning it.

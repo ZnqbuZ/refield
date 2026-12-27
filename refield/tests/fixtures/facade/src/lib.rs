@@ -8,8 +8,8 @@ pub use refield::*;
 
 #[doc(hidden)]
 pub mod support {
-    /// A definition-site conversion helper used by the consumer fixture.
-    pub fn bump(value: u8) -> u8 {
-        value + 1
+    /// The default of a struct in the consumer fixture.
+    pub fn fallback() -> u8 {
+        4
     }
 }

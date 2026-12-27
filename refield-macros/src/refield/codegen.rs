@@ -5,13 +5,13 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::token::Brace;
 use syn::{
-    Error, Expr, FieldValue, Generics, Member, Pat, Path, RangeLimits, Result, Token, Type,
-    TypePath, Visibility, WherePredicate, braced,
+    Error, Expr, FieldValue, Member, Path, RangeLimits, Result, Token, Type, TypePath, Visibility,
+    WherePredicate, braced,
 };
 
 use super::args::Crate;
 use super::field::{DefaultRule, FieldIr};
-use super::utils::{UniqueId, is_place, member_to_string, parse, path_to_string, qs, sized};
+use super::utils::{UniqueId, is_place, member_to_string, parse, path_to_string, qs};
 
 /// Emit the companion macro shared by `#[derive(Refield)]` structs and
 /// `#[refieldable] type` aliases.
@@ -134,16 +134,10 @@ impl ToTokens for SchemaMacro {
     }
 }
 
-/// One helper method generated on the target struct for a `with` or
-/// `default` expression.
+/// The helper method generated on the target struct for a `default` expression.
 pub(super) struct Helper<'f> {
     pub(super) vis: &'f Visibility,
     pub(super) ident: &'f Ident,
-    /// The generic parameters and `where` clause of a `with` closure.
-    pub(super) generics: Option<&'f Generics>,
-    /// The parameter pattern and type, or `None` for a helper that takes no
-    /// value (a `default` expression).
-    pub(super) input: Option<(&'f Pat, &'f Type)>,
     pub(super) output: &'f Type,
     pub(super) body: TokenStream,
     pub(super) bounds: &'f [WherePredicate],
@@ -155,44 +149,24 @@ impl ToTokens for Helper<'_> {
         let Self {
             vis,
             ident,
-            generics,
-            input,
             output,
             body,
             bounds,
             konst,
         } = self;
-        let marker = format_ident!("__refield_marker", span = Span::mixed_site());
         let konst = konst.then(|| quote! { const });
-        let param = input.map(|(pat, ty)| quote! { #pat: #ty, });
-        let predicates = {
-            let mut predicates = vec![quote! { Self: ::core::marker::Sized }];
-            predicates.extend(bounds.iter().map(|bound| quote! { #bound }));
-            predicates.extend(
-                generics
-                    .and_then(|generics| generics.where_clause.as_ref())
-                    .into_iter()
-                    .flat_map(|clause| &clause.predicates)
-                    .map(|predicate| quote! { #predicate }),
-            );
-            predicates.extend(input.and_then(|(_, ty)| sized(ty)));
-            predicates.extend(sized(output));
-            predicates
-        };
-        // The body is the user's `with` or `default` expression, so only the
-        // lints of the generated signature are allowed. Lints on the generated
+        // The body is the user's expression, so only the lints of the
+        // generated signature are allowed. Lints on the generated
         // name (`non_snake_case`, `dead_code`) never reach the user: the name
         // carries the macro's hygiene.
         tokens.extend(quote! {
             #[doc(hidden)]
             #[inline(always)]
             #[allow(private_interfaces, private_bounds)]
-            #vis #konst fn #ident #generics (
-                #param
-                #marker: ::core::marker::PhantomData<Self>,
-            ) -> #output
+            #vis #konst fn #ident(_: ::core::marker::PhantomData<Self>) -> #output
             where
-                #(#predicates,)*
+                #(#bounds,)*
+                (#output): ::core::marker::Sized,
             {
                 #body
             }
@@ -449,8 +423,8 @@ impl ConstructInput {
                 .iter()
                 .any(|(field, rule)| !rule.skip && !field.deprecated);
 
-        // Each automatic field's initializer, keeping the `with` / `default` /
-        // `skip` semantics. A field with neither a source nor a default gets
+        // Each automatic field's initializer, keeping the `default` / `skip`
+        // semantics. A field with neither a source nor a default gets
         // none and stays missing.
         let fills = automatic
             .into_iter()
@@ -482,11 +456,7 @@ impl ConstructInput {
                     group.set_span(open);
                     qs! { close => #group.#member }
                 };
-                let fill = match &rule.with {
-                    None => read,
-                    Some(helper) => qs! { helper.span() => #requested::#helper(#read, #marker) },
-                };
-                Some((field, fill))
+                Some((field, read))
             })
             .collect::<Vec<_>>();
 

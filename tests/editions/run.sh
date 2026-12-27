@@ -40,7 +40,7 @@ negatives=(
   "destructor source_diagnostics error[E0509] && source_diagnostics.rs:109:25"
   "private_field target_diagnostics error[E0451] && target_diagnostics.rs:15:9"
   "non_exhaustive target_diagnostics error[E0639] && target_diagnostics.rs:24:13"
-  "unused_closure source_diagnostics unused variable: \`x\` && source_diagnostics.rs:54:27"
+  "unused_in_default source_diagnostics unused variable: \`x\` && source_diagnostics.rs:54:35"
 )
 status=0
 for ed in 2021 2024; do
