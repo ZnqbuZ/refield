@@ -427,6 +427,16 @@ impl ConstructInput {
         // then may the literal carry `..base`: a missing field must still be
         // reported by `rustc` as E0063 rather than read from the placeholder.
         let complete = written + fills.len() == schema.len();
+        // `..base` ties the literal's type to the requested type (with every
+        // generic argument) without wrapping the literal in a call, so the
+        // literal stays an extending tail expression. `base` is only assigned
+        // in dead code that never ends, so it is still unassigned in the
+        // literal, which does not read it because every field is listed. A
+        // `const fn` therefore needs no destructor for it. The identity method
+        // is only defined on the type the schema was derived for, so a
+        // mismatched `as Schema` is rejected even when both types have
+        // identical fields.
+        let update = complete.then(|| quote! { ..#base });
 
         // Each automatic field reads the source right in the literal. Whether
         // the target is deprecated is known from the schema: emitting
@@ -503,44 +513,6 @@ impl ConstructInput {
             .filter(|_| place && !reads)
             .map(|rest| quote! { let _ = #rest; });
 
-        let (tie, tail) = if complete {
-            // `..base` ties the literal's type to the requested type (with
-            // every generic argument) without wrapping the literal in a call,
-            // so the literal stays an extending tail expression. `base` is
-            // only assigned in dead code and moved out right away: it is never
-            // read (every field is listed), never dropped, and needs no
-            // destructor in `const fn`. The identity method is only defined on
-            // the type the schema was derived for, so a mismatched
-            // `as Schema` is rejected even when both types have identical
-            // fields.
-            (
-                Some(quote! {
-                    let #base;
-                    if false {
-                        #base = #requested::#check(#marker, #krate::__private::fake());
-                        #krate::__private::sink(#base);
-                    }
-                }),
-                quote! {
-                    #constructor {
-                        #(#fills,)*
-                        ..#base
-                    }
-                },
-            )
-        } else {
-            // A field is missing: keep the identity check around the literal
-            // and let `rustc` report E0063.
-            (
-                None,
-                quote! {
-                    #requested::#check(#marker, #constructor {
-                        #(#fills,)*
-                    })
-                },
-            )
-        };
-
         // The block's braces come from a Rust 2021 crate, so temporaries in
         // the literal live to the end of the caller's statement, as they do
         // for a plain struct literal in every edition. Only the tail is exempt
@@ -549,11 +521,20 @@ impl ConstructInput {
             #krate::__private::block! {
                 {
                     let #marker = ::core::marker::PhantomData;
-                    #tie
+                    let #base;
+                    if false {
+                        #base = #requested::#check(#marker);
+                        loop {}
+                    }
                     #bind
                     #touch
                 }
-                { #tail }
+                {
+                    #constructor {
+                        #(#fills,)*
+                        #update
+                    }
+                }
             }
         }
     }

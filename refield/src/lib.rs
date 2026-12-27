@@ -1030,10 +1030,11 @@
 //! ```
 //!
 //! What the candidate cannot do is silently construct a *different* type. Every schema carries a
-//! unique identity method on the type it was derived for, and the constructed value is passed
-//! through the method of the **requested** type. If the block implements two traits with an
-//! associated type of the same name, naming one of them without `as` selects the same candidate,
-//! and the identity check then rejects it when the actual requested type is the other one:
+//! unique identity method on the type it was derived for, and the constructed value must have the
+//! type that this method of the **requested** type returns. It is only called in code that never
+//! runs. If the block implements two traits with an associated type of the same name, naming one of
+//! them without `as` selects the same candidate, and the identity check then rejects it when the
+//! actual requested type is the other one:
 //!
 //! ```compile_fail
 //! use refield::{Refield, refield, refieldable};
@@ -1644,8 +1645,8 @@ pub use refield_macros::refield;
 /// ```
 ///
 /// The candidate is only a proposal. Every schema carries a unique identity method defined on the
-/// type it was derived for, and the constructed value is passed through the identity method of the
-/// **requested** type. A request for an associated type from a different trait — or with the wrong
+/// type it was derived for, and the constructed value must have the type that this method of the
+/// **requested** type returns. A request for an associated type from a different trait — or with the wrong
 /// explicit `as Schema` — therefore fails to compile instead of silently using the candidate's
 /// rules. Name the right schema with `as` to fix it:
 /// `refield!(<Self as OtherTrait>::Output as OtherSchema { ... })`.
@@ -1682,24 +1683,6 @@ pub mod __private {
         }};
     }
     pub use crate::__refield_block as block;
-
-    /// Names a value of any type in dead code, for type inference only.
-    ///
-    /// Only ever called inside `if false { .. }`; it is never evaluated.
-    #[inline]
-    pub const fn fake<T>() -> T {
-        panic!("refield: internal placeholder evaluated")
-    }
-
-    /// Moves a value out of a local without running anything.
-    ///
-    /// Only ever called inside `if false { .. }` on the placeholder that ties
-    /// the literal's type: moving it out means the local is never dropped, so
-    /// a `const fn` construction needs no destructor for it.
-    #[inline]
-    pub const fn sink<T>(value: T) {
-        ::core::mem::forget(value)
-    }
 }
 
 // `cargo test --doc` compiles and runs the examples of the README as well.

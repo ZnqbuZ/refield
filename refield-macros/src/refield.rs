@@ -156,13 +156,11 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
     // that the constructed value belongs to the requested type before
     // returning it.
     let helpers = {
-        // `construct!` passes the same `PhantomData<Self>` marker to this
-        // check and to every helper call, so they all infer the same generic
-        // arguments. The value is either a dead placeholder whose type
-        // `..base` gives the literal, or the literal itself when a field is
-        // missing.
-        let marker = format_ident!("__refield_marker", span = Span::mixed_site());
-        let value = format_ident!("__refield_value", span = Span::mixed_site());
+        // `construct!` passes the same `PhantomData<Self>` marker to the
+        // identity check and to every helper call, so they all infer the same
+        // generic arguments. The value is only named in dead code, where its
+        // type becomes the type of the literal.
+        //
         // As in the output of the built-in derives, naming a deprecated struct
         // here is no use of it.
         let ident = {
@@ -179,14 +177,11 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
                 #[doc(hidden)]
                 #[inline(always)]
                 #[allow(private_interfaces, private_bounds)]
-                pub const fn #check(
-                    #marker: ::core::marker::PhantomData<Self>,
-                    #value: Self,
-                ) -> Self
+                pub const fn #check(_: ::core::marker::PhantomData<Self>) -> Self
                 where
                     Self: ::core::marker::Sized,
                 {
-                    #value
+                    ::core::panic!("refield: internal placeholder evaluated")
                 }
                 #(#helpers)*
             }
