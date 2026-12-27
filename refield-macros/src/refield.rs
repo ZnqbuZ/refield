@@ -19,7 +19,7 @@ use codegen::{CallInput, Companion, ConstructInput, PreparedConstruct};
 use field::FieldIr;
 use utils::{
     Errors, UniqueId, associated, attributed, bare, carried, carry, concrete, is_refield, is_self,
-    lints, nominal, qs, retain, span, turbofish,
+    lints, nominal, qs, retain, turbofish,
 };
 
 pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
@@ -236,8 +236,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
             };
             if let Some(assoc) = assoc {
                 let key = assoc.ident.unraw();
-                span!(key.span());
-                return Ok(q! {
+                return Ok(qs! { key.span() =>
                     __refield_self_requires_a_refieldable_impl! {
                         @assoc
                         #key,
@@ -254,8 +253,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
             }
             if is_self(&requested.path) {
                 let ident = &segments[0].ident;
-                span!(ident.span());
-                return Ok(q! {
+                return Ok(qs! { ident.span() =>
                     __refield_self_requires_a_refieldable_impl! {
                         @self
                         #ident,

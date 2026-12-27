@@ -98,22 +98,7 @@ macro_rules! qs {
     };
 }
 
-macro_rules! span {
-    ($span:expr) => {
-        $crate::refield::utils::span!(@impl $span, $)
-    };
-
-    (@impl $span:expr, $_:tt) => {
-        #[allow(unused_macros)]
-        macro_rules! q {
-            ($_($_ tt:tt)*) => {
-                $crate::refield::utils::qs! { $span => $_($_ tt)* }
-            };
-        }
-    };
-}
-
-pub(super) use {qs, span};
+pub(super) use qs;
 
 /// Collects errors, so a single pass reports all of them.
 ///
