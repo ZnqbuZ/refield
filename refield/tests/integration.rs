@@ -848,8 +848,7 @@ fn fully_overridden_place_rest_stays_warning_free() {
         untouched: 4,
     };
 
-    // Every field is explicit, so `reads_from_rest == 0`; the generated code
-    // must still consume the place to avoid an `unused_variables` warning.
+    // No field reads the place, which still counts as used.
     let target = refield!(FullyOverriddenTarget {
         a: 10,
         b: 20,
@@ -2916,9 +2915,8 @@ fn a_block_default_needs_no_second_pair_of_braces() {
 // 30. A derive inside an annotated `impl` leaves the context of the block alone
 // ---------------------------------------------------------------------------
 
-// A local `#[derive(Refield)]` struct inside an annotated `impl` method used to
-// shadow `__refield_self_requires_a_refieldable_impl` with the derive's fallback, so the following
-// `refield!(Self { ... })` calls could no longer resolve.
+// `refield!(Self { ... })` finds the macro that `#[refieldable] impl` defines by
+// its name, so a derive in a method must not define one that shadows it.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct LocalDeriveOuter {
     a: i32,
@@ -2946,8 +2944,6 @@ struct LocalDeriveService;
 #[refieldable]
 impl LocalDeriveOuter {
     fn make(raw: LocalDeriveRaw) -> LocalDeriveOuter {
-        // The derive inside the method body used to define
-        // `macro_rules! __refield_self_requires_a_refieldable_impl`, shadowing the `impl`'s context.
         #[derive(Refield)]
         struct Local {
             #[allow(dead_code)]
@@ -2994,8 +2990,8 @@ fn local_derives_do_not_shadow_the_impl_context() {
     assert_eq!(config, LocalDeriveConfig { a: 4, b: 5 });
 }
 
-// A user struct keeps methods with the historical helper names; the generated
-// helpers are prefixed with the schema identity, so both coexist.
+// The names of the generated helpers start with the schema identity, so methods
+// of the user can end like them.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct UserHelperNames {
     #[refield(default = 1)]

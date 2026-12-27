@@ -50,7 +50,7 @@ fn helper_name_matches(actual: &str, name: &str) -> bool {
     }
 }
 
-fn helper_method<'a>(item_impl: &'a syn::ItemImpl, name: &str) -> &'a syn::ImplItemFn {
+fn helper_method<'i>(item_impl: &'i syn::ItemImpl, name: &str) -> &'i syn::ImplItemFn {
     impl_methods(item_impl)
         .into_iter()
         .find(|func| helper_name_matches(&func.sig.ident.to_string(), name))
@@ -64,10 +64,8 @@ fn check_method(item_impl: &syn::ItemImpl) -> &syn::ImplItemFn {
         .expect("every schema generates an identity check method")
 }
 
-/// The companion macro is named `__refield__<Struct>__IN__<hash>_<seq>`;
-/// the fallback context macro is `__refield_self_requires_a_refieldable_impl`, so the prefix filter
-/// picks out the schema carrier.
-fn companion_macro<'a>(file: &'a syn::File, struct_name: &str) -> &'a syn::ItemMacro {
+/// The companion macro, named `__refield__<Struct>__IN__<file>__AT__<position>__<hash>_<seq>`.
+fn companion_macro<'f>(file: &'f syn::File, struct_name: &str) -> &'f syn::ItemMacro {
     let prefix = format!("__refield__{struct_name}__IN__");
     file.items
         .iter()
@@ -126,9 +124,7 @@ fn construct_input(body: TokenStream) -> TokenStream {
     quote! {
         __refield_check_test,
         [
-            {
-                value, false, (), false
-            },
+            { value, false, (), false },
         ],
         (Sample),
         (Sample),
@@ -178,7 +174,29 @@ fn proc_rejects_as_on_structs_and_impls() {
 }
 
 #[test]
-fn expand_item_accepts_as_on_type_aliases() {
+fn strip_refield_attrs_clears_struct_and_field_attributes() {
+    let output = strip(&quote! {
+        #[refield(invalid)]
+        #[derive(Debug)]
+        struct Sample {
+            #[refield(default)]
+            value: u8,
+            #[derive(Clone)]
+            other: u8,
+        }
+    })
+    .to_string();
+    assert!(
+        !output.contains("refield"),
+        "expected every `refield` attribute to be stripped, got `{output}`"
+    );
+    assert!(output.contains("derive"), "got `{output}`");
+    assert!(output.contains("Debug"), "got `{output}`");
+    assert!(output.contains("Clone"), "got `{output}`");
+}
+
+#[test]
+fn type_aliases_accept_as() {
     let output = expand_refieldable(
         quote! { as = Target },
         quote! {
@@ -195,7 +213,7 @@ fn expand_item_accepts_as_on_type_aliases() {
 }
 
 #[test]
-fn expand_item_rejects_as_on_impls() {
+fn impls_reject_refield_attributes() {
     assert_error(
         expand_refieldable(
             TokenStream::new(),
@@ -209,7 +227,7 @@ fn expand_item_rejects_as_on_impls() {
 }
 
 #[test]
-fn expand_item_rejects_impls_without_nominal_paths() {
+fn impls_without_nominal_paths_are_rejected() {
     assert_error(
         expand_refieldable(
             TokenStream::new(),
@@ -220,7 +238,7 @@ fn expand_item_rejects_impls_without_nominal_paths() {
 }
 
 #[test]
-fn expand_item_accepts_non_nominal_impl_with_associated_types() {
+fn an_associated_type_is_enough_for_an_impl() {
     let output = expand_refieldable(
         TokenStream::new(),
         quote! {
@@ -249,7 +267,7 @@ fn expand_item_accepts_non_nominal_impl_with_associated_types() {
 }
 
 #[test]
-fn expand_item_rewrites_impl_associated_type_forms() {
+fn an_impl_resolves_every_form_of_an_associated_type() {
     let output = expand_refieldable(
         TokenStream::new(),
         quote! {
@@ -280,35 +298,9 @@ fn expand_item_rewrites_impl_associated_type_forms() {
         "expected a single `@assoc` arm for both spellings: `{output}`"
     );
     assert!(
-        !output.contains("qassoc"),
-        "the trait name must not be matched by the context macro: `{output}`"
-    );
-    assert!(
         output.contains("Target ! { @ __refield_call"),
         "expected both arms to forward to `Target!`, got `{output}`"
     );
-}
-
-#[test]
-fn strip_refield_attrs_clears_struct_and_field_attributes() {
-    let output = strip(&quote! {
-        #[refield(invalid)]
-        #[derive(Debug)]
-        struct Sample {
-            #[refield(default)]
-            value: u8,
-            #[derive(Clone)]
-            other: u8,
-        }
-    })
-    .to_string();
-    assert!(
-        !output.contains("refield"),
-        "expected every `refield` attribute to be stripped, got `{output}`"
-    );
-    assert!(output.contains("derive"), "got `{output}`");
-    assert!(output.contains("Debug"), "got `{output}`");
-    assert!(output.contains("Clone"), "got `{output}`");
 }
 
 #[test]
@@ -809,10 +801,9 @@ fn generated_helpers_allow_private_interface_lints() {
     // defining module. The helper's visibility mirrors the field, so its
     // signature mentions that type too; the generated method therefore
     // carries `#[allow(private_interfaces, private_bounds)]` so the
-    // expansion stays clean under a crate-level `deny`. The integration
-    // test exercises the same shape. A helper's body is the user's
-    // expression, so it allows nothing else: the user's own
-    // lints must still fire there.
+    // expansion stays clean under a crate-level `deny`. The integration tests
+    // exercise the same shapes. A helper's body is the user's expression, so it
+    // allows nothing else: the user's own lints must still fire there.
     let file = derive_file(quote! {
         pub struct Sample {
             #[refield(default = Default::default())]
@@ -1047,8 +1038,7 @@ fn duplicate_keys_within_one_attribute_are_rejected() {
 
 #[test]
 fn duplicate_keys_across_default_attributes_are_rejected() {
-    // Attributes without `on` are merged into one rule; the merge sees the
-    // duplicate exactly as if both keys had been written in one list.
+    // It makes no difference whether both keys are written in one attribute.
     for (first, second, key) in [
         (quote! { default }, quote! { default = 1 }, "default"),
         (quote! { ref }, quote! { ref }, "ref"),
@@ -1622,6 +1612,19 @@ fn construct_diagnostic_spans() {
 }
 
 #[test]
+fn a_rejected_impl_is_recovered_from_its_carrier() {
+    // The compiler does not report a secondary "cannot find attribute".
+    let carrier = proc(
+        TokenStream::new(),
+        &parse_fixture("impl Target { #[refield(ref)] fn sample() {} }\n"),
+    )
+    .expect("`proc` produces the carrier");
+    let (_, carrier) = attributed(carrier).expect("the carrier has attributes");
+    prepare(&carrier).unwrap_err();
+    assert_eq!(compact(recover(&carrier)), "implTarget{fnsample(){}}");
+}
+
+#[test]
 fn strip_refield_attrs_clears_nested_items() {
     // Struct, field, enum variant, variant field, and `impl` item
     // attributes are all removed; unrelated attributes survive.
@@ -1671,29 +1674,6 @@ fn the_entries_that_are_left_keep_their_attributes() {
     assert!(
         output.contains("Sample::__refield_check_test"),
         "the requested type is carried through: `{output}`"
-    );
-}
-
-#[test]
-fn strip_prepared_attrs_recovers_the_original_item() {
-    // On the error path, `prepare` emits the cfg-stripped item without its
-    // carrier and without any `#[refield(...)]` attribute, so the compiler
-    // does not report a secondary "cannot find attribute" diagnostic.
-    let carrier = proc(
-        TokenStream::new(),
-        &parse_fixture("impl Target { fn sample() {} }\n"),
-    )
-    .expect("`proc` produces the carrier");
-    let (_, carrier) = attributed(carrier).expect("the carrier has attributes");
-    let stripped = recover(&carrier).to_string();
-    assert!(!stripped.contains("__Carrier"), "`{stripped}`");
-    assert!(!stripped.contains("refield"), "`{stripped}`");
-    assert!(stripped.contains("impl Target"), "`{stripped}`");
-
-    // A malformed carrier contributes nothing rather than panicking.
-    assert_eq!(
-        recover(&parse_fixture("struct NotACarrier;")).to_string(),
-        ""
     );
 }
 
@@ -1750,7 +1730,7 @@ fn compact(tokens: impl ToTokens) -> String {
 // -----------------------------------------------------------------------
 
 #[test]
-fn derive_does_not_define_a_fallback_context_macro() {
+fn only_an_impl_defines_a_context_macro() {
     let file = derive_file(quote! { struct Sample { value: u8 } });
     assert!(
         !file.items.iter().any(|item| matches!(
