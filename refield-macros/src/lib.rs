@@ -1,5 +1,4 @@
 use proc_macro::TokenStream;
-use quote::quote;
 
 mod refield;
 
@@ -55,16 +54,8 @@ pub fn companion(input: TokenStream) -> TokenStream {
 #[doc(hidden)]
 #[proc_macro_derive(Prepare)]
 pub fn prepare(input: TokenStream) -> TokenStream {
-    let input = input.into();
-    refield::prepare(&input)
-        .unwrap_or_else(|error| {
-            let input = refield::recover(&input);
-            let error = error.to_compile_error();
-            quote! {
-                #input
-                #error
-            }
-        })
+    refield::prepare(input.into())
+        .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }
 

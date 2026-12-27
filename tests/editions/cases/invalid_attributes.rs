@@ -93,7 +93,8 @@ type Assoc = <Raw as Associated>::Type;
 #[cfg_attr(not(invalid), refieldable)]
 #[cfg_attr(invalid, refieldable(unknown_on_an_impl))]
 impl Derived {
-    fn new(a: u8) -> Self {
+    #[cfg_attr(invalid, refield(ref))]
+    fn new(#[cfg_attr(invalid, refield(ref))] a: u8) -> Self {
         refield!(Self { raw().., a })
     }
 }

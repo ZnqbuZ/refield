@@ -31,6 +31,10 @@ fn derive(input: TokenStream) -> Result<TokenStream> {
     reported(super::derive(input))
 }
 
+fn prepare(input: &TokenStream) -> Result<TokenStream> {
+    reported(super::prepare(input.clone()))
+}
+
 fn error_message<T, E: std::fmt::Display>(result: std::result::Result<T, E>) -> String {
     match result {
         Ok(_) => panic!("expected an error"),
@@ -1510,7 +1514,7 @@ fn type_alias_and_impl_diagnostic_spans() {
     assert_eq!(error_count(&error), 1);
     assert_eq!(
         error.to_string(),
-        "`refield` attributes are not supported on items inside an `impl` block"
+        "`refield` attributes are not supported inside an `impl` block"
     );
     assert_eq!(token_span(&error.to_compile_error()), ((2, 4), (2, 19)));
 }
@@ -1661,7 +1665,7 @@ fn impl_attributes_report_every_offending_site() {
         error_messages(&error),
         [
             "`refield` attributes are not supported on `impl` blocks",
-            "`refield` attributes are not supported on items inside an `impl` block",
+            "`refield` attributes are not supported inside an `impl` block",
         ]
     );
     let spans: Vec<_> = error
@@ -1670,6 +1674,64 @@ fn impl_attributes_report_every_offending_site() {
         .map(|error| token_span(&error.to_compile_error()))
         .collect();
     assert_eq!(spans, [((1, 0), (1, 15)), ((3, 4), (3, 19))]);
+}
+
+#[test]
+fn an_attribute_is_rejected_wherever_an_impl_accepts_one() {
+    let input = quote! {
+        impl<#[refield(ref)] 'a, #[refield(ref)] T> Trait for Target<'a, T> {
+            #[refield(ref)]
+            const VALUE: u8 = 1;
+            #[refield(ref)]
+            type Assoc = Other;
+            #[refield(ref)]
+            fn sample<#[refield(ref)] U>(#[refield(ref)] &self, #[refield(ref)] value: U) {}
+            #[refield(ref)]
+            items!();
+        }
+    };
+    let error = expand_refieldable(TokenStream::new(), input.clone()).unwrap_err();
+    let message = "`refield` attributes are not supported inside an `impl` block";
+    assert_eq!(error_messages(&error), [message; 9]);
+    let (_, carrier) = attributed(proc(TokenStream::new(), &input).unwrap()).unwrap();
+    let output = super::prepare(carrier).unwrap();
+    assert!(!compact(output).contains("refield("));
+
+    // An item in a body still derives `Refield`, so its attributes stay.
+    let input = quote! {
+        impl Target {
+            fn sample() {
+                #[derive(Refield)]
+                struct Local { #[refield(default = kept())] a: u8 }
+            }
+        }
+    };
+    let output = expand_refieldable(TokenStream::new(), input).expect("nothing is misplaced");
+    assert!(compact(output).contains("#[refield(default=kept())]"));
+}
+
+#[test]
+fn an_impl_with_a_rejected_attribute_keeps_its_context_macro() {
+    // The attribute is the only error: `refield!(Self { .. })` in the block
+    // still finds its context.
+    let output = proc(
+        TokenStream::new(),
+        &quote! {
+            impl Target {
+                #[refield(ref)]
+                fn sample() {}
+            }
+        },
+    )
+    .unwrap();
+    let (_, carrier) = attributed(output).unwrap();
+    prepare(&carrier).unwrap_err();
+    let output = super::prepare(carrier).unwrap().to_string();
+    assert!(
+        output.contains("macro_rules ! __refield_self_requires_a_refieldable_impl"),
+        "`{output}`"
+    );
+    assert!(!output.contains("# [refield (ref)]"), "`{output}`");
 }
 
 #[test]
@@ -1758,19 +1820,6 @@ fn construct_diagnostic_spans() {
         "cannot have a comma or fields after `..`"
     );
     assert_eq!(token_span(&error.to_compile_error()), ((5, 10), (5, 11)));
-}
-
-#[test]
-fn a_rejected_impl_is_recovered_from_its_carrier() {
-    // The compiler does not report a secondary "cannot find attribute".
-    let carrier = proc(
-        TokenStream::new(),
-        &parse_fixture("impl Target { #[refield(ref)] fn sample() {} }\n"),
-    )
-    .expect("`proc` produces the carrier");
-    let (_, carrier) = attributed(carrier).expect("the carrier has attributes");
-    prepare(&carrier).unwrap_err();
-    assert_eq!(compact(recover(&carrier)), "implTarget{fnsample(){}}");
 }
 
 #[test]

@@ -10,7 +10,7 @@ use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{
-    Data, DeriveInput, Error, Expr, ImplItem, Index, Item, Result, Stmt, Type, TypePath,
+    Attribute, Data, DeriveInput, Error, Expr, Index, Item, Result, Stmt, Type, TypePath,
     parse_quote, parse2,
 };
 
@@ -327,8 +327,8 @@ pub fn companion(input: TokenStream) -> Result<TokenStream> {
 
 /// Expand what a carrier is for once `rustc` has processed the attributes in it: a
 /// construction with attributed entries, or a `#[refieldable] impl` block.
-pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
-    match carried(parse2(input.clone())?) {
+pub fn prepare(input: TokenStream) -> Result<TokenStream> {
+    match carried(parse2(input)?) {
         // Nothing that the user wrote is a part of the callback, which only passes the
         // request on: what is in a `macro_rules!` follows the edition of that instead of
         // the user's, and many lints ignore it.
@@ -342,60 +342,44 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
                 }
             })
         }
-        Some((_, Stmt::Item(Item::Impl(item)))) => {
+        Some((_, Stmt::Item(Item::Impl(mut item)))) => {
+            // Without the attributes that do not belong on it, the block and the
+            // constructions inside are as good as any. `rustc` would reject these
+            // attributes as well, but it suggests a missing `derive` instead of
+            // `#[refieldable(...)]`.
             let mut errors = Errors::default();
-            for attr in item.attrs.iter().filter(|attr| is_own(attr)) {
-                errors.push(Error::new_spanned(
-                    attr,
-                    "`refield` attributes are not supported on `impl` blocks",
-                ));
-            }
-            for item in &item.items {
-                let attrs = match item {
-                    ImplItem::Const(item) => &item.attrs,
-                    ImplItem::Fn(item) => &item.attrs,
-                    ImplItem::Type(item) => &item.attrs,
-                    ImplItem::Macro(item) => &item.attrs,
-                    _ => continue,
-                };
-                for attr in attrs.iter().filter(|attr| is_own(attr)) {
+            let mut reject = |attr: &Attribute, place| {
+                if is_own(attr) {
                     errors.push(Error::new_spanned(
                         attr,
-                        "`refield` attributes are not supported on items inside an `impl` block",
+                        format!("`refield` attributes are not supported {place}"),
                     ));
                 }
-            }
-            errors.finish_with(())?;
+                !is_own(attr)
+            };
+            item.attrs.retain(|attr| reject(attr, "on `impl` blocks"));
+            let mut block = Item::Impl(item.clone());
+            retain(&mut block, |attr| reject(attr, "inside an `impl` block"));
 
             let context = Context::new(&item);
             if context.target.is_none() && context.assoc.is_empty() {
-                return Err(Error::new_spanned(
+                errors.push(Error::new_spanned(
                     &item.self_ty,
                     "`refieldable` `impl` blocks require a nominal target `Self` type \
                     or associated type definitions with nominal paths",
                 ));
             }
 
+            let error = errors.finish_with(()).err().map(Error::into_compile_error);
             Ok(quote! {
+                #error
                 const _: () = {
                     #context
-                    #item
+                    #block
                 };
             })
         }
         _ => unreachable!("only `carry` writes a carrier"),
-    }
-}
-
-/// The `impl` block in a carrier that [`prepare`] rejects, without the attributes
-/// that `rustc` would report once more.
-pub fn recover(input: &TokenStream) -> TokenStream {
-    match parse2(input.clone()).ok().and_then(carried) {
-        Some((_, Stmt::Item(mut item))) => {
-            retain(&mut item, |attr| !is_own(attr));
-            item.into_token_stream()
-        }
-        _ => TokenStream::new(),
     }
 }
 
