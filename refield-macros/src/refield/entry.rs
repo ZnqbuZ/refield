@@ -4,7 +4,7 @@ use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::{Attribute, Error, FieldValue, Result, Token, parse2};
 
-use super::common::{ToStringExt, fill, split, ungroup};
+use super::common::{ToStringExt, fill, split};
 use super::schema::Schema;
 
 /// An entry of the body that writes a field, or with `for<X>` every field that fits.
@@ -86,7 +86,6 @@ impl Parse for Entry {
             ));
         }
         field.attrs = attrs;
-        field.expr = ungroup(field.expr);
         Ok(Self { var, field })
     }
 }

@@ -1,5 +1,5 @@
-use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream, TokenTree};
-use quote::{ToTokens, format_ident, quote};
+use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use std::collections::HashSet;
 use syn::parse::discouraged::Speculative;
 use syn::parse::{Parse, ParseStream};
@@ -7,10 +7,10 @@ use syn::spanned::Spanned;
 use syn::token::Brace;
 use syn::{
     Error, Expr, ExprRange, FieldValue, Index, Member, Path, RangeLimits, Result, Token, TypePath,
-    parse2,
+    braced,
 };
 
-use super::common::{Errors, ToStringExt, is_name, parse, qs, ungroup};
+use super::common::{Errors, ToStringExt, is_name, parse, qs, reread};
 use super::entry::Entry;
 use super::schema::{DefaultValue, FieldIr, Schema};
 
@@ -19,9 +19,8 @@ pub struct CallInput {
     pub requested: TypePath,
     /// The schema written after `as`, if any.
     pub r#as: Option<Path>,
-    /// The body in its braces, as it was written. If they were built anew, `rustc` would
-    /// ignore the invisible groups around the fragments in them.
-    pub body: TokenTree,
+    /// The body in its braces.
+    pub body: TokenStream,
 }
 
 impl Parse for CallInput {
@@ -36,24 +35,16 @@ impl Parse for CallInput {
         if !input.peek(Brace) {
             return Err(input.error("expected `{` after type path"));
         }
-        // A body that a `macro_rules!` passes on as a fragment is in an invisible group,
-        // which `peek` looks through.
-        let mut body = input.parse()?;
-        loop {
-            match &body {
-                TokenTree::Group(group) if group.delimiter() == Delimiter::None => {
-                    body = parse2(group.stream())?;
-                }
-                _ => break,
-            }
-        }
+        let content;
+        let span = braced!(content in input).span.join();
+        let body = content.parse::<TokenStream>()?;
         if !input.is_empty() {
             return Err(input.error("unexpected tokens after struct initialization body"));
         }
         Ok(Self {
             requested,
             r#as,
-            body,
+            body: quote_spanned! { span => { #body } },
         })
     }
 }
@@ -88,7 +79,7 @@ impl ConstructBody {
             return None;
         }
         input.advance_to(&fork);
-        Some(ungroup(*start))
+        Some(*start)
     }
 }
 
@@ -110,7 +101,7 @@ impl Parse for ConstructBody {
                         "the source is already written first as `source..`",
                     ));
                 }
-                source = Some(ungroup(input.parse()?));
+                source = Some(input.parse()?);
                 if !input.is_empty() {
                     return Err(input.error("cannot have a comma or fields after `..`"));
                 }
@@ -302,7 +293,7 @@ impl ConstructInput {
         // the ones of a native struct literal. Only `_`, which no literal
         // accepts, is replaced by the default that the field declares.
         let written = written.iter().map(|field| {
-            let Expr::Infer(placeholder) = &field.expr else {
+            let Ok(placeholder) = reread::<Token![_]>(&field.expr) else {
                 return field.to_token_stream();
             };
             FieldValue {

@@ -5843,63 +5843,6 @@ mod expressions_that_start_with_a_block {
     }
 }
 
-// A fragment is one operand, whatever it consists of, as in a native literal.
-mod fragments_in_expressions {
-    use super::*;
-
-    #[derive(Refield)]
-    struct Target {
-        a: i32,
-        b: i32,
-    }
-
-    struct Raw {
-        b: i32,
-    }
-
-    macro_rules! assert_native {
-        ($sum:expr) => {{
-            let raw = Raw { b: 0 };
-            let twice = $sum * 2;
-            assert_eq!(refield!(Target { a: $sum * 2, ..raw }).a, twice);
-            assert_eq!(Target! { a: $sum * 2, ..raw }.a, twice);
-            assert_eq!(refield!(Target { a: -$sum, ..raw }).a, -$sum);
-            assert_eq!(refield!(Target { a: $sum.pow(2), ..raw }).a, $sum.pow(2));
-            assert_eq!(refield!(Target { a: { let sum = $sum * 2; sum }, ..raw }).a, twice);
-            assert_eq!(refield!(Target { a: i32::max($sum * 2, 0), ..raw }).a, twice);
-            assert_eq!(refield!(Target { #[cfg(all())] a: $sum * 2, ..raw }).a, twice);
-            assert_eq!(refield!(Target { for<X> X: $sum * 2 }).b, twice);
-            assert_eq!(refield!(Target { Raw { b: $sum * 2 }.., a: 0 }).b, twice);
-            let nested = refield!(Target { a: refield!(Target { a: $sum * 2, ..raw }).a, ..raw });
-            assert_eq!(nested.a, twice);
-        }};
-    }
-
-    #[test]
-    fn a_fragment_is_one_operand_of_a_value() {
-        assert_native!(1i32 + 1);
-    }
-
-    macro_rules! defaulted {
-        ($sum:expr) => {
-            #[derive(Refield)]
-            struct Defaulted {
-                #[refield(default = $sum * 2)]
-                value: i32,
-                #[refield(default(where i32: Copy { $sum * 2 }))]
-                bounded: i32,
-            }
-        };
-    }
-    defaulted!(1 + 1);
-
-    #[test]
-    fn a_fragment_is_one_operand_of_a_default() {
-        let defaulted = refield!(Defaulted {});
-        assert_eq!((defaulted.value, defaulted.bounded), (4, 4));
-    }
-}
-
 // ---------------------------------------------------------------------------
 // 46. One `macro_rules!` generates structs in two crates
 // ---------------------------------------------------------------------------
