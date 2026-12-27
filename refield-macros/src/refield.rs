@@ -471,7 +471,6 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
             };
             Ok(quote! {
                 const _: () = {
-                    #[allow(unused_macros)]
                     macro_rules! __refield_self_requires_a_refieldable_impl {
                         #arms
                         (@assoc $($rest:tt)*) => {

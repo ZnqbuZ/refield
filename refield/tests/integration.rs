@@ -2298,6 +2298,47 @@ mod private_interfaces {
     }
 }
 
+/// Not everything that is generated has to be used. `forbid` also rejects an
+/// `allow` in there.
+#[forbid(unused)]
+mod nothing_is_constructed {
+    use refield::{Refield, refieldable};
+
+    #[derive(Refield)]
+    struct Private {
+        #[refield(default = 1)]
+        value: u8,
+    }
+
+    #[derive(Refield)]
+    pub(crate) struct Restricted {
+        pub(crate) value: u8,
+    }
+
+    #[derive(Refield)]
+    pub struct Public {
+        pub value: u8,
+    }
+
+    #[refieldable]
+    type Alias = Private;
+
+    #[refieldable]
+    impl Private {
+        fn value(&self) -> u8 {
+            self.value
+        }
+    }
+
+    #[test]
+    fn a_struct_need_not_be_constructed_by_a_macro() {
+        let private: Alias = Private { value: 1 };
+        let restricted = Restricted { value: 2 };
+        let public = Public { value: 3 };
+        assert_eq!(private.value() + restricted.value + public.value, 6);
+    }
+}
+
 /// What the struct or a field says about lints goes for its defaults as well.
 #[deny(clippy::type_complexity, deprecated)]
 mod lint_levels {

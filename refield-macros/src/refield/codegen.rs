@@ -46,66 +46,68 @@ impl ToTokens for SchemaMacro {
             schema,
         } = self;
 
-        let arms = qs! { ident.span() =>
-            (@__refield_call ($($requested:tt)+), ($($path:tt)+), { $($body:tt)* }) => {
-                $crate::construct! {
-                    #check,
-                    [ #schema ],
-                    ($($requested)+),
-                    ($($path)+),
-                    { $($body)* }
-                }
-            };
-            (@__refield_alias ($($vis:tt)*), $ident:tt) => {
-                $crate::alias! {
-                    ($($vis)*),
-                    $ident,
-                    #check,
-                    [ #schema ]
-                }
-            };
-            ($($body:tt)*) => {
-                $crate::construct! {
-                    #check,
-                    [ #schema ],
-                    (#ident),
-                    (#ident),
-                    { $($body)* }
-                }
-            };
-        };
+        let span = ident.span();
 
-        let name = {
-            let id = UniqueId::new(ident, &arms);
-            format_ident!("__refield__{id}", span = Span::mixed_site())
-        };
-        // Only an `#[refieldable] impl` defines a context macro. There is no
-        // per-type fallback: redefining the same `macro_rules!` name inside a
-        // method body would shadow the enclosing `impl` context and make
-        // `refield!(Self { ... })` ambiguous.
-        tokens.extend(if matches!(vis, Visibility::Public(_)) {
+        // `$vis use` cannot reexport a macro from the crate unless it is exported.
+        let export = matches!(vis, Visibility::Public(_)).then(|| {
             quote! {
-                #[doc(hidden)]
                 #[allow(non_local_definitions)]
                 #[macro_export]
-                macro_rules! #name {
-                    #arms
-                }
-                #[doc(hidden)]
-                #[allow(unused_imports)]
-                pub use #name as #ident;
             }
-        } else {
-            quote! {
-                #[doc(hidden)]
-                #[allow(unused_macros)]
-                macro_rules! #name {
-                    #arms
+        });
+        let arms = {
+            // Every constructing arm hands `construct!` the same schema. They only
+            // differ in the requested type and the path of the literal.
+            let construct = |requested: &dyn ToTokens, constructor: &dyn ToTokens| {
+                qs! { span =>
+                    $crate::construct! {
+                        #check,
+                        [ #schema ],
+                        (#requested),
+                        (#constructor),
+                        { $($body)* }
+                    }
                 }
-                #[doc(hidden)]
-                #[allow(unused_imports)]
-                #vis use #name as #ident;
+            };
+            let call = construct(
+                &qs! { span => $($requested)+ },
+                &qs! { span => $($constructor)+ },
+            );
+            let direct = construct(ident, ident);
+
+            qs! { span =>
+                (@__refield_call ($($requested:tt)+), ($($constructor:tt)+), { $($body:tt)* }) => {
+                    #call
+                };
+                (@__refield_alias ($($vis:tt)*), $ident:tt) => {
+                    $crate::alias! {
+                        ($($vis)*),
+                        $ident,
+                        #check,
+                        [ #schema ]
+                    }
+                };
+                ($($body:tt)*) => {
+                    #direct
+                };
             }
+        };
+        let name = {
+            let id = UniqueId::new(ident, &arms);
+            format_ident!(
+                "__refield__{id}",
+                span = Span::mixed_site().located_at(span)
+            )
+        };
+
+        tokens.extend(qs! { span =>
+            #[doc(hidden)]
+            #export
+            macro_rules! #name {
+                #arms
+            }
+            #[doc(hidden)]
+            #vis use #name as #ident;
         });
     }
 }
