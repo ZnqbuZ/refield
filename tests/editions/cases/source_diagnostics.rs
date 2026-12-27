@@ -1,6 +1,6 @@
 //! Errors in reading the source are reported at the source the user wrote,
-//! and lints in user-written code are not silenced by the expansion. Each
-//! `--cfg` switches on one faulty case.
+//! with the target field if the types differ, and lints in user-written code
+//! are not silenced by the expansion. Each `--cfg` switches on one faulty case.
 #![allow(dead_code)]
 use refield::{Refield, refield};
 
@@ -87,6 +87,22 @@ fn main() {
     let target = refield!(Target { ..raw });
     assert_eq!((target.a, target.b.len()), (1, 0));
     println!("source diagnostics ok");
+}
+
+struct Borrowed<'a> {
+    text: &'a str,
+}
+
+#[derive(Refield)]
+struct Eternal {
+    text: &'static str,
+}
+
+// A lifetime that is too short is reported where the source is written, without
+// pointing at the target field's definition.
+#[cfg(lifetime)]
+fn outlive<'a>(raw: Borrowed<'a>) -> Eternal {
+    refield!(Eternal { ..raw })
 }
 
 #[derive(Refield)]

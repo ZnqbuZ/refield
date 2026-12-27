@@ -249,13 +249,23 @@ impl ConstructInput {
                 let fill = match &source {
                     None => self.default(field, &marker)?,
                     Some((source, close)) => {
-                        let r#ref = field.r#ref.then(|| qs! { source.span() => & });
-                        let mut member = target.clone();
-                        match &mut member {
-                            Member::Named(ident) => ident.set_span(*close),
-                            Member::Unnamed(index) => index.span = *close,
-                        }
-                        qs! { *close => #r#ref #source.#member }
+                        let read = {
+                            let r#ref = field.r#ref.then(|| qs! { source.span() => & });
+                            let mut member = target.clone();
+                            match &mut member {
+                                Member::Named(ident) => ident.set_span(*close),
+                                Member::Unnamed(index) => index.span = *close,
+                            }
+                            qs! { *close => #r#ref #source.#member }
+                        };
+                        // A source field of the wrong type is reported at the
+                        // source, which does not say which field it is about. As an
+                        // argument, the error also points at the function, so the
+                        // name of this one is placed at the target field's
+                        // definition. The parentheses keep the call itself at the
+                        // source, where a lifetime that is too short is reported.
+                        let identity = qs! { target.span() => ::core::convert::identity };
+                        qs! { *close => (#identity)(#read) }
                     }
                 };
                 Some(qs! { target.span() =>

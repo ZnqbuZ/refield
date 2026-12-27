@@ -575,17 +575,11 @@ fn expanded_position(body: TokenStream, needles: &[&str]) -> Vec<usize> {
 #[test]
 fn construct_orders_the_literal_by_the_written_source_position() {
     // A source written first is read before the written fields.
-    let positions = expanded_position(
-        quote! { raw.., other: 1 },
-        &["value : (raw) . value", "other : 1"],
-    );
+    let positions = expanded_position(quote! { raw.., other: 1 }, &["(raw) . value", "other : 1"]);
     assert!(positions[0] < positions[1], "{positions:?}");
 
     // A place written last is read after them, like native update syntax.
-    let positions = expanded_position(
-        quote! { other: 1, ..raw },
-        &["value : (raw) . value", "other : 1"],
-    );
+    let positions = expanded_position(quote! { other: 1, ..raw }, &["(raw) . value", "other : 1"]);
     assert!(positions[0] > positions[1], "{positions:?}");
 
     // A value written first is bound once before the literal.
@@ -593,7 +587,7 @@ fn construct_orders_the_literal_by_the_written_source_position() {
         quote! { make_raw().., other: 1 },
         &[
             "let __refield_source = make_raw () ;",
-            "value : (__refield_source) . value",
+            "(__refield_source) . value",
             "other : 1",
         ],
     );
@@ -714,7 +708,7 @@ fn an_attributed_construction_keeps_the_source_position() {
         .expect("the construction is expanded")
         .to_string();
     let source = rendered.find("let __refield_source = make_raw () ;");
-    let auto = rendered.find("value : (__refield_source) . value");
+    let auto = rendered.find("(__refield_source) . value");
     let written = rendered.find("other : 2");
     assert!(
         source.is_some() && source < auto && auto < written,

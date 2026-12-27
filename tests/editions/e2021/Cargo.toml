@@ -17,7 +17,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(attributed)", "cfg(field_allow)", "cfg(field_expect)", "cfg(source_field)", "cfg(all_written)", "cfg(deprecated_target)",
     "cfg(fields)", "cfg(misplaced)",
     "cfg(unknown)", "cfg(duplicate)", "cfg(wrong_type)", "cfg(malformed)", "cfg(no_default)",
-    "cfg(missing)", "cfg(mismatch)", "cfg(behind)", "cfg(primitive)",
+    "cfg(missing)", "cfg(mismatch)", "cfg(behind)", "cfg(primitive)", "cfg(lifetime)",
     "cfg(deprecated_last)", "cfg(deprecated_place)", "cfg(unused_in_default)", "cfg(destructor)",
     "cfg(private_field)", "cfg(non_exhaustive)", "cfg(another_crate)", "cfg(another_crate_without_tokens)",
 ] }
