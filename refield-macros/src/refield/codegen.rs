@@ -57,13 +57,11 @@ impl ToTokens for Companion {
         });
         // These determine all of the arms, and the name of `check` already covers
         // every token of the struct with its position.
-        let name = {
-            let id = UniqueId::new(ident, &quote! { #ident #check });
-            format_ident!(
-                "__refield__{id}",
-                span = Span::mixed_site().located_at(span)
-            )
-        };
+        let name = format_ident!(
+            "__refield__{}",
+            UniqueId::new(ident, &quote! { #ident #check }),
+            span = Span::mixed_site().located_at(span)
+        );
         let arms = {
             // Every constructing arm hands `construct!` the same schema. They only
             // differ in the requested type and the path of the literal.

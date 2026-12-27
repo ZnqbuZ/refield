@@ -122,10 +122,11 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         }
     };
 
-    let check = {
-        let id = UniqueId::new(&input.ident, &raw);
-        format_ident!("__refield_check__{id}", span = Span::mixed_site())
-    };
+    let check = format_ident!(
+        "__refield_check__{}",
+        UniqueId::new(&input.ident, &raw),
+        span = Span::mixed_site()
+    );
     let (fields, helpers) = FieldIr::extract(&data.fields, &input.attrs, &check)?;
 
     // The schema identity method and every field helper live on the struct
@@ -303,10 +304,11 @@ pub fn construct(input: TokenStream) -> Result<TokenStream> {
     //
     // The value of an entry may construct the same struct again, so the callback is named
     // after the request.
-    let callback = {
-        let id = UniqueId::new(&Ident::new("callback", attr.span()), &input);
-        format_ident!("__refield_{id}", span = Span::mixed_site())
-    };
+    let callback = format_ident!(
+        "__refield_{}",
+        UniqueId::new(&Ident::new("callback", attr.span()), &input),
+        span = Span::mixed_site()
+    );
     let entries = construct
         .body
         .entries
