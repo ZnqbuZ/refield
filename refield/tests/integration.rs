@@ -5714,7 +5714,7 @@ mod written_placeholders {
 }
 
 // ---------------------------------------------------------------------------
-// 45. A `macro_rules!` passes the body on as a fragment
+// 45. A `macro_rules!` passes the body or the type on as a fragment
 // ---------------------------------------------------------------------------
 
 mod body_fragments {
@@ -5763,6 +5763,63 @@ mod body_fragments {
         assert_eq!(as_expr!(Target { ..raw }), Target { value: 1 });
         assert_eq!(as_token!(Target { value: 2, ..raw }), Target { value: 2 });
         assert_eq!(Target::build(raw), Target { value: 1 });
+    }
+}
+
+mod type_fragments {
+    use super::*;
+
+    #[derive(Refield, Debug, PartialEq, Eq)]
+    struct Target<T> {
+        value: T,
+    }
+
+    struct Raw {
+        value: u8,
+    }
+
+    trait Build {
+        type Output;
+
+        fn build(self) -> Self::Output;
+    }
+
+    macro_rules! annotate {
+        ($ty:ty) => {
+            #[refieldable]
+            type Alias = $ty;
+
+            #[refieldable]
+            impl $ty {
+                fn new(raw: Raw) -> Self {
+                    refield!(Self { ..raw })
+                }
+            }
+
+            #[refieldable]
+            impl Build for Raw {
+                type Output = $ty;
+
+                fn build(self) -> Self::Output {
+                    refield!(Self::Output { ..self })
+                }
+            }
+
+            fn construct(raw: Raw) -> $ty {
+                refield!($ty { ..raw })
+            }
+        };
+    }
+    annotate!(Target<u8>);
+
+    #[test]
+    fn a_type_can_be_a_fragment_wherever_it_is_named() {
+        let target = Target { value: 1 };
+        let raw = || Raw { value: 1 };
+        assert_eq!(refield!(Alias { ..raw() }), target);
+        assert_eq!(Target::new(raw()), target);
+        assert_eq!(raw().build(), target);
+        assert_eq!(construct(raw()), target);
     }
 }
 

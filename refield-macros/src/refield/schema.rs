@@ -103,6 +103,8 @@ pub fn nominal(ty: &Type) -> Option<Path> {
         Type::Path(TypePath {
             qself: None, path, ..
         }) => Some(bare(concrete(path).ok()?)),
+        // A `$ty:ty` that a `macro_rules!` passes on.
+        Type::Group(group) => nominal(&group.elem),
         _ => None,
     }
 }
