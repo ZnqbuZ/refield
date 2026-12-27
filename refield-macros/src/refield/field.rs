@@ -10,7 +10,7 @@ use syn::{Error, Expr, Field, Fields, Index, Member, Result, Token, UnOp};
 
 use super::args::{FieldArgs, StructArgs};
 use super::codegen::Helper;
-use super::utils::{block, combine, format, is_refield, member_to_string, parse, qs};
+use super::utils::{block, combine, is_refield, member_to_string, parse, qs};
 
 /// How a missing field value is produced.
 pub(super) enum DefaultRule {
@@ -51,12 +51,11 @@ impl ToTokens for DefaultRule {
 
 /// One target field as carried by the companion macro's schema.
 ///
-/// The schema only needs the target member and where its value comes from; the
-/// field's type, visibility, and span were used while the helper method was
-/// generated and are not retained.
+/// The schema only needs the member and its default; the field's type,
+/// visibility, and span were used while the helper method was generated and are
+/// not retained.
 pub(super) struct FieldIr {
     pub(super) target: Member,
-    pub(super) source: Member,
     pub(super) default: DefaultRule,
     /// Whether the target field carries `#[deprecated]`. The definition site is
     /// the only place this can be observed: at the call site the macro would
@@ -108,10 +107,6 @@ impl FieldIr {
             args
         };
 
-        let source = match args.name.as_ref().or(base.name.as_ref()) {
-            Some(name) => format(name, &target)?,
-            None => target.clone(),
-        };
         let default = match &args.default {
             Some(default) => match &**default {
                 Override::Inherit => DefaultRule::Trait(default.span()),
@@ -169,7 +164,6 @@ impl FieldIr {
 
         Ok(Self {
             target,
-            source,
             default,
             deprecated,
         })
@@ -184,18 +178,6 @@ impl FieldIr {
         let mut result = Vec::new();
         let mut helpers = Vec::new();
         let mut errors = None;
-
-        // A unit struct has no field to validate the struct-level `name`
-        // pattern against, but an invalid pattern is still a user error.
-        if fields.is_empty()
-            && let Some(name) = &base.name
-            && let Err(error) = format(
-                name,
-                &Member::Named(format_ident!("__refield", span = name.span())),
-            )
-        {
-            combine(&mut errors, error);
-        }
 
         for (index, field) in fields.iter().enumerate() {
             match Self::new(field, index, base, check, &mut helpers) {
@@ -215,7 +197,6 @@ impl Parse for FieldIr {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         parse!(input => {
             target: Member,
-            source: Member,
             (default: DefaultRule),
             deprecated: bool,
         })
@@ -226,10 +207,9 @@ impl ToTokens for FieldIr {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let Self {
             target,
-            source,
             default,
             deprecated,
         } = self;
-        tokens.extend(quote! { { #target, #source, (#default), #deprecated } });
+        tokens.extend(quote! { { #target, (#default), #deprecated } });
     }
 }

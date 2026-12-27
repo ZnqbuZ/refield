@@ -172,7 +172,6 @@
 //!
 //! | Attribute | Scope | Effect |
 //! | --- | --- | --- |
-//! | `name = "..."` | field, struct | Reads the automatic value from a differently named source field. `{}` expands to the target field's name. On a struct, applies to every automatic field. |
 //! | `default` / `default = expr` | field | Initializes the field when there is no `..source`, or when it is written as `field: _`. See [When a default is used](#when-a-default-is-used). |
 //! | `bound(...)` | field | Adds `where` predicates to the generated helper method. Parentheses syntax only. |
 //! | `const` | field, struct | Generates `const fn` helper methods. On a struct, applies to every helper. |
@@ -180,7 +179,7 @@
 //!
 //! Attributes only apply to **automatically extracted** fields. A field written explicitly in the
 //! `refield!` body is initialized with exactly the expression given, bypassing `default`.
-//! No attribute changes a value on the way.
+//! No attribute changes a value on the way, or says anything about a particular source.
 //!
 //! An explicit field keeps its own `#[cfg(...)]` / `#[cfg_attr(..., cfg(...))]`: when the
 //! condition is false the entry is stripped and the field is extracted automatically instead,
@@ -206,56 +205,36 @@
 //! assert_eq!(target, Target { value: 10, other: 1 });
 //! ```
 //!
-//! `name` renames the **source** member. `{}` is replaced with the target member's name, so a
-//! single pattern can describe a whole struct. This covers the common "prefixed raw fields"
-//! layout when declared once on the struct instead of on every field:
+//! Where a source calls a field differently, nests it, or has another type for it, write the field.
+//! Only what differs has to be written, and only that is taken out of the source:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
 //!
-//! struct Raw {
-//!     raw_port: u32,
-//!     raw_name: String,
-//! }
-//!
-//! // The struct-level `name` is applied to each field.
-//! #[derive(Refield, Debug, PartialEq)]
-//! #[refield(name = "raw_{}")]
-//! struct Config {
-//!     port: u32,
-//!     name: String,
-//! }
-//!
-//! let config = refield!(Config { ..Raw { raw_port: 8080, raw_name: "node".into() } });
-//! assert_eq!(config, Config { port: 8080, name: "node".into() });
-//! ```
-//!
-//! The same attributes can be written per field. A field-level `name` **overrides** the struct-level one
-//! for that field:
-//!
-//! ```rust
-//! use refield::{Refield, refield};
-//!
-//! struct Raw {
-//!     raw_port: u32,
-//!     legacy_name: String,
-//! }
+//! struct Tls { cert: String, key: String }
+//! struct Raw { host: String, raw_port: &'static str, tls: Tls }
 //!
 //! #[derive(Refield, Debug, PartialEq)]
-//! #[refield(name = "raw_{}")]
-//! struct Config {
-//!     port: u32,
-//!     // Reads `legacy_name` instead of `raw_name`.
-//!     #[refield(name = "legacy_name")]
-//!     name: String,
-//! }
+//! struct Config { host: String, port: u16, cert: String }
 //!
-//! let config = refield!(Config { ..Raw { raw_port: 1, legacy_name: "old".into() } });
-//! assert_eq!(config, Config { port: 1, name: "old".into() });
+//! let raw = Raw {
+//!     host: "localhost".into(),
+//!     raw_port: "8080",
+//!     tls: Tls { cert: "cert".into(), key: "key".into() },
+//! };
+//! let config = refield!(Config {
+//!     port: raw.raw_port.parse().unwrap(),
+//!     cert: raw.tls.cert,
+//!     ..raw
+//! });
+//! assert_eq!(config, Config { host: "localhost".into(), port: 8080, cert: "cert".into() });
+//! assert_eq!(raw.tls.key, "key");
 //! ```
 //!
-//! Where a source has another type for a field, write the field. If the source is borrowed, clone it,
-//! or only the fields that cannot be copied:
+//! If the source is an expression such as `make_raw()`, give it a name with `let` first, so that the
+//! written fields can refer to it.
+//!
+//! If the source is borrowed, clone it, or only the fields that cannot be copied:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -696,38 +675,27 @@
 //! ## Struct shapes
 //!
 //! Named structs, tuple structs, and unit structs are all supported. Tuple fields are written with
-//! their index and may be mapped by name in both directions:
+//! their index, and read from a tuple source by index:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
 //!
-//! struct Named { x: i32, y: i32 }
 //! struct Tuple(i32, i32);
+//! struct Named { x: i32, y: i32 }
 //!
 //! #[derive(Refield, Debug, PartialEq)]
-//! struct FromNamed(#[refield(name = "x")] i32, #[refield(name = "y")] i32);
-//!
-//! #[derive(Refield, Debug, PartialEq)]
-//! struct FromTuple {
-//!     #[refield(name = "0")]
-//!     x: i32,
-//!     #[refield(name = "1")]
-//!     y: i32,
-//! }
+//! struct Point(i32, i32);
 //!
 //! #[derive(Refield, Debug, PartialEq)]
 //! struct Unit;
 //!
-//! let from_named = refield!(FromNamed { ..Named { x: 1, y: 2 } });
-//! assert_eq!(from_named, FromNamed(1, 2));
-//!
-//! let from_tuple = refield!(FromTuple { ..Tuple(3, 4) });
-//! assert_eq!(from_tuple, FromTuple { x: 3, y: 4 });
+//! assert_eq!(refield!(Point { ..Tuple(1, 2) }), Point(1, 2));
 //!
 //! // Tuple fields are addressed by index in the body.
-//! let named = Named { x: 1, y: 2 };
-//! let from_named = refield!(FromNamed { 0: 10, ..named });
-//! assert_eq!(from_named, FromNamed(10, 2));
+//! let tuple = Tuple(1, 2);
+//! assert_eq!(refield!(Point { 0: 10, ..tuple }), Point(10, 2));
+//! let named = Named { x: 3, y: 4 };
+//! assert_eq!(refield!(Point { 0: named.x, 1: named.y }), Point(3, 4));
 //!
 //! // A unit target needs no fields at all.
 //! assert_eq!(refield!(Unit {}), Unit);
@@ -744,20 +712,19 @@
 //!
 //! struct Raw {
 //!     first: i64,
-//!     raw_second: String,
+//!     second: String,
 //! }
 //!
 //! #[derive(Refield, Debug, PartialEq)]
 //! struct Model<T, U> {
 //!     first: T,
-//!     #[refield(name = "raw_{}")]
 //!     second: U,
 //! }
 //!
-//! let model = refield!(Model::<i64, String> { ..Raw { first: 7, raw_second: "x".into() } });
+//! let model = refield!(Model::<i64, String> { ..Raw { first: 7, second: "x".into() } });
 //! assert_eq!(model, Model { first: 7, second: "x".into() });
 //!
-//! let model = refield!(Model<i64, String> { ..Raw { first: 8, raw_second: "y".into() } });
+//! let model = refield!(Model<i64, String> { ..Raw { first: 8, second: "y".into() } });
 //! assert_eq!(model, Model { first: 8, second: "y".into() });
 //! ```
 //!
@@ -769,13 +736,12 @@
 //!
 //! struct Raw {
 //!     first: i64,
-//!     raw_second: String,
+//!     second: String,
 //! }
 //!
 //! #[derive(Refield, Debug, PartialEq)]
 //! struct Model<T, U> {
 //!     first: T,
-//!     #[refield(name = "raw_{}")]
 //!     second: U,
 //! }
 //!
@@ -786,13 +752,13 @@
 //! type Chained = Specialized<i64>;
 //!
 //! fn main() {
-//!     let model = refield!(Specialized::<i64> { ..Raw { first: 1, raw_second: "a".into() } });
+//!     let model = refield!(Specialized::<i64> { ..Raw { first: 1, second: "a".into() } });
 //!     assert_eq!(model, Model { first: 1, second: "a".into() });
 //!
-//!     let model = refield!(Chained { ..Raw { first: 2, raw_second: "b".into() } });
+//!     let model = refield!(Chained { ..Raw { first: 2, second: "b".into() } });
 //!     assert_eq!(model, Model { first: 2, second: "b".into() });
 //!
-//!     let model = Chained! { ..Raw { first: 3, raw_second: "c".into() } };
+//!     let model = Chained! { ..Raw { first: 3, second: "c".into() } };
 //!     assert_eq!(model, Model { first: 3, second: "c".into() });
 //! }
 //! ```
@@ -804,20 +770,19 @@
 //!
 //! struct Raw {
 //!     first: i64,
-//!     raw_second: String,
+//!     second: String,
 //! }
 //!
 //! #[derive(Refield, Debug, PartialEq)]
 //! struct Model<T, U> {
 //!     first: T,
-//!     #[refield(name = "raw_{}")]
 //!     second: U,
 //! }
 //!
 //! type Plain = Model<i64, String>;
 //!
 //! fn main() {
-//!     let model = refield!(Plain as Model { ..Raw { first: 9, raw_second: "z".into() } });
+//!     let model = refield!(Plain as Model { ..Raw { first: 9, second: "z".into() } });
 //!     assert_eq!(model, Model { first: 9, second: "z".into() });
 //! }
 //! ```
@@ -830,13 +795,12 @@
 //!
 //! struct Raw<T> {
 //!     first: T,
-//!     raw_second: String,
+//!     second: String,
 //! }
 //!
 //! #[derive(Refield, Debug, PartialEq)]
 //! struct Model<T, U> {
 //!     first: T,
-//!     #[refield(name = "raw_{}")]
 //!     second: U,
 //! }
 //!
@@ -856,7 +820,7 @@
 //! }
 //!
 //! fn main() {
-//!     let model = Model::<u16, String>::from(Raw { first: 1, raw_second: "x".into() });
+//!     let model = Model::<u16, String>::from(Raw { first: 1, second: "x".into() });
 //!     assert_eq!(model, Model { first: 10, second: "x".into() });
 //! }
 //! ```
@@ -1371,11 +1335,6 @@ extern crate self as refield;
 ///
 /// ## Struct-level attributes
 ///
-/// A struct-level `name` applies to every automatic field; a field-level one overrides it for that
-/// field.
-///
-/// - `#[refield(name = "...")]`: reads every automatic field from a differently named source.
-///   `{}` expands to each target field's name, so one pattern covers a whole struct.
 /// - `#[refield(const)]`: generates the custom `default` helpers as `const fn`, so the
 ///   whole `refield!` call can run in a `const` context. Literal defaults are already `const fn`
 ///   without the flag.
@@ -1384,8 +1343,6 @@ extern crate self as refield;
 ///
 /// ## Field-level attributes
 ///
-/// - `#[refield(name = "...")]`: reads the automatic value from a differently named source field.
-///   `{}` expands to the target field's name; numeric names select tuple fields and vice versa.
 /// - `#[refield(default)]` / `#[refield(default = expr)]`: initializes the field when there is no
 ///   `..source`, or when it is written as `field: _`.
 /// - `#[refield(bound(T: Trait))]`: adds `where` predicates to the helper method generated for this
@@ -1486,24 +1443,9 @@ pub use refield_macros::refield;
 /// assert_eq!(config, Config { port: 8080 });
 /// ```
 ///
-/// Struct-level arguments are `name = "..."` (rename every automatic source; `{}` expands to the
-/// field's name), `const` (generate every custom `default` helper as a `const fn`), and
-/// `crate = path` (redirect generated
-/// support paths). Field-level `#[refield(...)]` attributes work exactly as with the derive,
-/// including `bound(...)` and `const`, and they override the struct-level defaults.
-///
-/// ```rust
-/// use refield::{refieldable, refield};
-///
-/// struct Raw { raw_port: u16, raw_name: String }
-///
-/// #[refieldable(name = "raw_{}")]
-/// #[derive(Debug, PartialEq)]
-/// struct Config { port: u16, name: String }
-///
-/// let config = refield!(Config { ..Raw { raw_port: 8080, raw_name: "node".into() } });
-/// assert_eq!(config, Config { port: 8080, name: "node".into() });
-/// ```
+/// Struct-level arguments are `const` (generate every custom `default` helper as a `const fn`) and
+/// `crate = path` (redirect generated support paths). Field-level `#[refield(...)]` attributes work
+/// exactly as with the derive, including `bound(...)` and `const`.
 ///
 /// On a `type` alias it generates a companion macro under the alias's name, so the alias can be
 /// used with both `refield!(Alias { ... })` and `Alias! { ... }`. Aliases may be generic and may

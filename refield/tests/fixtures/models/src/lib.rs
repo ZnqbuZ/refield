@@ -39,7 +39,6 @@ pub mod nested {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct GenericModel<T, U> {
         pub first: T,
-        #[refield(name = "raw_{}")]
         pub second: U,
         #[refield(default = 99)]
         pub tag: u32,

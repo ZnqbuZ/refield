@@ -7,7 +7,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 use syn::ext::IdentExt;
 use syn::{
-    Attribute, Data, DeriveInput, Error, Expr, Fields, ImplItem, Item, LitStr, Member, Meta, Path,
+    Attribute, Data, DeriveInput, Error, Expr, Fields, ImplItem, Item, Member, Meta, Path,
     PathArguments, PathSegment, Result, Stmt, Type, TypePath, UnOp,
 };
 use unicode_ident::is_xid_continue;
@@ -153,20 +153,6 @@ pub(super) fn member_to_string(member: &Member) -> String {
         Member::Named(ident) => ident.unraw().to_string(),
         Member::Unnamed(index) => index.index.to_string(),
     }
-}
-
-/// The member a `name` pattern gives for `target`, with `{}` replaced by the
-/// target's name.
-pub(super) fn format(pattern: &LitStr, target: &Member) -> Result<Member> {
-    let value = pattern.value().replace("{}", &member_to_string(target));
-    LitStr::new(&value, pattern.span()).parse().map_err(|_| {
-        Error::new(
-            pattern.span(),
-            format!(
-                "invalid source field name `{value}`; expected a field identifier or tuple index"
-            ),
-        )
-    })
 }
 
 /// The companion macro path of a nominal type, or `message` as the error if

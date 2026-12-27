@@ -27,14 +27,13 @@ reference and has an example for every feature.
 - **Partial moves stay available.** Explicit fields are evaluated *before* `..raw` is
   consumed, so they can move, borrow, or parse individual source fields. The remaining
   fields are still moved automatically.
-- **No `Clone`, no allocation.** Automatic fields are moved by name. Nothing needs
-  `Clone` or a conversion trait, and only a `default` that you ask for needs `Default`.
+- **No `Clone`, no allocation.** Automatic fields are moved by name. Nothing needs `Clone`
+  or a conversion trait, and only a `default` that you ask for needs `Default`.
 - **Fallible conversions fit naturally.** Write `port: raw.port.parse()?` and let the rest
   of the fields flow across with `..raw`, including inside `TryFrom` implementations.
-- **Declarative extraction.** `name` and `default` say once where each field comes
-  from.
-- **Any struct shape.** Named, tuple, and unit structs, and mappings between them;
-  generics, type aliases, `const fn`, and `no_std`.
+- **The target describes only itself.** `default` says what a field is without a source. Where
+  a source differs, the construction says so.
+- **Any struct shape.** Named, tuple, and unit structs; generics, type aliases, `const fn`, and `no_std`.
 
 It is a lightweight layer over a struct literal: the macro expands to field accesses and
 `let` bindings, so it also works in `const` contexts.
@@ -85,7 +84,7 @@ is in scope under its original name.
 | Companion macro | `Config! { ..raw }` | Same body, resolved through the struct's own path. |
 | Explicit overrides | `refield!(Config { port: parse(raw.port)?, ..raw })` | Written fields bypass all automatic rules. |
 | Source written first | `refield!(Config { make_raw()?.., port: 1 })` | Reads the source before the written fields; any expression may come first. |
-| Rename the source | `#[refield(name = "raw_{}")]` | Reads `raw_port` for `port`; `{}` expands to the field name. On a struct, applies to every automatic field. |
+| Renamed and nested fields | `refield!(Config { cert: raw.tls.cert, ..raw })` | Moves only that field, so the rest of `raw.tls` stays usable. |
 | Per-field bounds | `#[refield(bound(T: Trait))]` | Adds `where` predicates to the generated helper, without constraining the struct. Parentheses syntax only. |
 | `const` helpers | `#[refield(const)]`, `#[refieldable(const)]` | Generates `const fn` default helpers, so the call works in `const` contexts. |
 | Default value | `#[refield(default = 60)]` | Initializes omitted fields without `..source`. |
@@ -134,34 +133,6 @@ fn main() {
 
 `raw.port` is consumed before `..raw` moves `raw.host`, so the fallible conversion and
 the automatic spread coexist. Neither type needs `Clone`.
-
-### One rule for the whole struct
-
-`name` can be declared once on the struct. A field-level attribute overrides it for that field:
-
-```rust
-use refield::{Refield, refield};
-
-struct Raw { raw_port: u16, raw_retries: u16, legacy_name: String }
-
-#[derive(Refield, Debug, PartialEq)]
-#[refield(name = "raw_{}")]
-struct Config {
-    port: u16,
-    retries: u16,
-    // Reads `legacy_name` instead of `raw_name`.
-    #[refield(name = "legacy_name")]
-    name: String,
-}
-
-fn main() {
-    let raw = Raw { raw_port: 8080, raw_retries: 3, legacy_name: "node".into() };
-    assert_eq!(
-        refield!(Config { ..raw }),
-        Config { port: 8080, retries: 3, name: "node".into() },
-    );
-}
-```
 
 ## Learn more
 

@@ -79,7 +79,7 @@ fn works_in_const_fn() {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Field attributes: `name` and `default`
+// 2. Defaults and written fields
 // ---------------------------------------------------------------------------
 
 struct RawConfig {
@@ -95,9 +95,8 @@ struct ParsedConfig {
     origin: String,
     #[refield(default = 300)]
     ttl: u32,
-    #[refield(name = "zone", default)]
+    #[refield(default)]
     zones: Vec<String>,
-    #[refield(name = "raw_{}")]
     port: u16,
     #[refield(default = String::from("cached"))]
     cache_tag: String,
@@ -106,7 +105,7 @@ struct ParsedConfig {
 }
 
 #[test]
-fn field_attributes_rename_and_default_as_configured() {
+fn a_construction_says_where_its_source_differs() {
     let raw = RawConfig {
         origin: Some("example.com.".into()),
         ttl: 300,
@@ -117,6 +116,8 @@ fn field_attributes_rename_and_default_as_configured() {
     let origin = raw.origin.unwrap();
     let parsed = refield!(ParsedConfig {
         origin,
+        zones: raw.zone,
+        port: raw.raw_port,
         cache_tag: _,
         hits: _,
         ..raw
@@ -134,7 +135,7 @@ fn field_attributes_rename_and_default_as_configured() {
         }
     );
 
-    // Explicitly overriding a field bypasses its rules.
+    // A written value takes precedence over the default.
     let raw2 = RawConfig {
         origin: None,
         ttl: 60,
@@ -143,6 +144,8 @@ fn field_attributes_rename_and_default_as_configured() {
     };
     let parsed2 = ParsedConfig! {
         origin: "override.test.".into(),
+        zones: raw2.zone,
+        port: raw2.raw_port,
         cache_tag: "custom-tag".into(),
         hits: 99,
         ..raw2
@@ -165,7 +168,7 @@ fn field_attributes_rename_and_default_as_configured() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Tuple structs, unit structs, and named <-> tuple cross-mapping
+// 3. Tuple structs and unit structs
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -175,26 +178,10 @@ struct TupleTarget(i32, String, u8);
 struct TupleSource(i32, String, u8, bool);
 
 #[derive(Refield, Debug, PartialEq, Eq)]
-struct NamedFromTuple {
-    #[refield(name = "0")]
-    first: i32,
-    #[refield(name = "1")]
-    second: String,
-}
-
-struct NamedSource {
-    a: i32,
-    b: String,
-}
-
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct TupleFromNamed(#[refield(name = "a")] i64, #[refield(name = "b")] String);
-
-#[derive(Refield, Debug, PartialEq, Eq)]
 struct UnitTarget;
 
 #[test]
-fn tuple_and_unit_structs_and_cross_shape_mappings() {
+fn tuple_and_unit_structs_are_supported() {
     let src = TupleSource(10, "tuple".into(), 3, true);
     let t = refield!(TupleTarget {
         0: src.0 + 5,
@@ -202,27 +189,7 @@ fn tuple_and_unit_structs_and_cross_shape_mappings() {
     });
     assert_eq!(t, TupleTarget(15, "tuple".into(), 3));
 
-    let src2 = TupleSource(42, "named".into(), 0, false);
-    let named = refield!(NamedFromTuple { ..src2 });
-    assert_eq!(
-        named,
-        NamedFromTuple {
-            first: 42,
-            second: "named".into(),
-        }
-    );
-
-    let named_raw = NamedSource {
-        a: 99,
-        b: "into_tuple".into(),
-    };
-    let tuple_from_named = refield!(TupleFromNamed {
-        0: i64::from(named_raw.a) + 1,
-        ..named_raw
-    });
-    assert_eq!(tuple_from_named, TupleFromNamed(100, "into_tuple".into()));
-
-    let unit = refield!(UnitTarget { ..named_raw });
+    let unit = refield!(UnitTarget { ..src });
     assert_eq!(unit, UnitTarget);
     let unit2 = refield!(UnitTarget {});
     assert_eq!(unit2, UnitTarget);
@@ -375,7 +342,7 @@ fn visibility_and_import_renaming_and_cross_crate_work() {
 
 struct GenericRaw<T> {
     first: T,
-    raw_second: String,
+    second: String,
 }
 
 #[refieldable]
@@ -402,7 +369,7 @@ impl<T: From<u8>> From<GenericRaw<T>> for models::nested::GenericModel<T, String
 fn generics_type_aliases_and_impl_self_work() {
     let raw = GenericRaw {
         first: 42_i32,
-        raw_second: "hello".into(),
+        second: "hello".into(),
     };
     // Both `Type<Args> { ... }` (without `::`) and `Type::<Args> { ... }` work!
     let m1 = refield!(models::nested::GenericModel < i32, String > { tag: _, ..raw });
@@ -412,7 +379,7 @@ fn generics_type_aliases_and_impl_self_work() {
 
     let raw2 = GenericRaw {
         first: 7_i64,
-        raw_second: "world".into(),
+        second: "world".into(),
     };
     let m2 = refield!(LocalSpecialized::<i64> { tag: _, ..raw2 });
     assert_eq!(m2.first, 7);
@@ -422,7 +389,7 @@ fn generics_type_aliases_and_impl_self_work() {
     // Chained cross-crate type alias
     let raw3 = GenericRaw {
         first: 5_i64,
-        raw_second: "chained".into(),
+        second: "chained".into(),
     };
     let m3 = refield!(models::ChainedAlias { tag: _, ..raw3 });
     assert_eq!(m3.first, 5_i64);
@@ -432,7 +399,7 @@ fn generics_type_aliases_and_impl_self_work() {
     type UnannotatedAlias = models::nested::GenericModel<i64, String>;
     let raw4 = GenericRaw {
         first: 8_i64,
-        raw_second: "explicit-as".into(),
+        second: "explicit-as".into(),
     };
     let m4 = refield!(UnannotatedAlias as models::nested::GenericModel { tag: _, ..raw4 });
     assert_eq!(m4.first, 8_i64);
@@ -441,7 +408,7 @@ fn generics_type_aliases_and_impl_self_work() {
     // `#[refieldable] impl` with `Self`
     let raw5 = GenericRaw {
         first: 1_u16,
-        raw_second: "from-impl".into(),
+        second: "from-impl".into(),
     };
     let m5 = models::nested::GenericModel::<u16, String>::from(raw5);
     assert_eq!(m5.first, 10);
@@ -645,7 +612,7 @@ struct CfgTarget {
     #[cfg(any())]
     #[refield(invalid_attr)]
     removed: NonExistentType,
-    #[cfg_attr(all(), refield(name = "raw_{}"))]
+    #[cfg_attr(all(), refield(default = 11))]
     active: i32,
     #[allow(non_snake_case)]
     __refield_source: i32,
@@ -673,16 +640,14 @@ struct DeprecatedTarget {
 #[deny(deprecated)]
 fn cfg_deprecated_raw_idents_and_hygiene_work() {
     struct CfgRaw {
-        raw_active: i32,
         __refield_source: i32,
         r#type: String,
     }
     let raw = CfgRaw {
-        raw_active: 11,
         __refield_source: 22,
         r#type: "keyword".into(),
     };
-    let target = reexport::refield!(CfgTarget { ..raw });
+    let target = reexport::refield!(CfgTarget { active: _, ..raw });
     assert_eq!(
         target,
         CfgTarget {
@@ -2826,157 +2791,25 @@ fn call_site_locals_named_like_macro_temporaries_do_not_collide() {
 }
 
 // ---------------------------------------------------------------------------
-// 28. Struct-level `name`
-// ---------------------------------------------------------------------------
-
-struct StructNameRaw {
-    raw_port: u32,
-    raw_name: String,
-}
-
-// One struct-level pattern replaces one attribute per field. `{}` expands to
-// each target field's name.
-#[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(name = "raw_{}")]
-struct StructNameTarget {
-    port: u32,
-    name: String,
-}
-
-#[test]
-fn struct_level_name_expands_per_field() {
-    let raw = StructNameRaw {
-        raw_port: 8080,
-        raw_name: "node".into(),
-    };
-    let target = refield!(StructNameTarget { ..raw });
-    assert_eq!(
-        target,
-        StructNameTarget {
-            port: 8080,
-            name: "node".into(),
-        }
-    );
-
-    // The companion macro spelling gets the same schema.
-    let raw = StructNameRaw {
-        raw_port: 1,
-        raw_name: "second".into(),
-    };
-    let target = StructNameTarget! { ..raw };
-    assert_eq!(target.port, 1);
-    assert_eq!(target.name, "second");
-}
-
-// Tuple structs get the same struct-level treatment; `{}` expands to the
-// tuple index, so `raw_{}` names `raw_0`, `raw_1`, ...
-#[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(name = "raw_{}")]
-struct StructNameTuple(u32, String);
-
-#[test]
-fn struct_level_name_maps_tuple_fields_to_named_sources() {
-    #[allow(dead_code)]
-    struct Raw {
-        raw_0: u32,
-        raw_1: String,
-    }
-    let target = refield!(StructNameTuple {
-        ..Raw {
-            raw_0: 3,
-            raw_1: "tuple".into(),
-        }
-    });
-    assert_eq!(target, StructNameTuple(3, "tuple".into()));
-}
-
-// A field-level `name` overrides the struct-level one.
-#[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(name = "raw_{}")]
-struct OverrideTarget {
-    // `name` override: read from `direct` instead of `raw_first`.
-    #[refield(name = "direct")]
-    first: u8,
-    // The struct-level `name` applies here because the field names no rule.
-    second: u8,
-}
-
-#[test]
-fn field_level_attributes_override_struct_level_defaults() {
-    #[allow(dead_code)]
-    struct Raw {
-        direct: u8,
-        raw_first: u8,
-        raw_second: u8,
-    }
-
-    let target = refield!(OverrideTarget {
-        ..Raw {
-            direct: 1,
-            raw_first: 2,
-            raw_second: 3,
-        }
-    });
-    assert_eq!(
-        target,
-        OverrideTarget {
-            first: 1,
-            second: 3,
-        }
-    );
-}
-
-// Struct-level attributes work through `#[refieldable]` arguments too.
-#[refieldable(name = "raw_{}")]
-#[derive(Debug, PartialEq, Eq)]
-struct AttributeMacroArgsTarget {
-    port: u32,
-    name: String,
-}
-
-#[test]
-fn struct_level_attributes_are_accepted_as_attribute_macro_arguments() {
-    struct Raw {
-        raw_port: u32,
-        raw_name: String,
-    }
-    let target = refield!(AttributeMacroArgsTarget {
-        ..Raw {
-            raw_port: 9,
-            raw_name: "macro".into(),
-        }
-    });
-    assert_eq!(
-        target,
-        AttributeMacroArgsTarget {
-            port: 9,
-            name: "macro".into(),
-        }
-    );
-}
-
-// ---------------------------------------------------------------------------
-// 29. The `crate` argument next to another one
+// 28. The `crate` argument next to another one
 // ---------------------------------------------------------------------------
 
 mod krate_struct {
     use crate::patches_reexport::patches;
     use crate::patches_reexport::{refield, refieldable};
 
-    #[refieldable(name = "raw_{}", crate = patches)]
+    #[refieldable(const, crate = patches)]
     #[derive(Debug, PartialEq, Eq)]
     pub struct Target {
         pub value: u8,
     }
 
-    pub fn build(raw: u8) -> Target {
-        refield!(Target {
-            ..Raw { raw_value: raw }
-        })
+    pub fn build(value: u8) -> Target {
+        refield!(Target { ..Raw { value } })
     }
 
     pub struct Raw {
-        pub raw_value: u8,
+        pub value: u8,
     }
 }
 
@@ -2991,7 +2824,7 @@ fn the_crate_argument_can_follow_another_one() {
 }
 
 // ---------------------------------------------------------------------------
-// 30. Block defaults
+// 29. Block defaults
 // ---------------------------------------------------------------------------
 
 // A block default is spliced in directly, so there are no braces to flag.
@@ -3011,7 +2844,7 @@ fn a_block_default_needs_no_second_pair_of_braces() {
 }
 
 // ---------------------------------------------------------------------------
-// 31. A derive inside an annotated `impl` leaves the context of the block alone
+// 30. A derive inside an annotated `impl` leaves the context of the block alone
 // ---------------------------------------------------------------------------
 
 // A local `#[derive(Refield)]` struct inside an annotated `impl` method used to
@@ -3114,7 +2947,7 @@ fn user_methods_named_like_generated_helpers_do_not_collide() {
 }
 
 // ---------------------------------------------------------------------------
-// 32. `?Sized` structs derive cleanly
+// 31. `?Sized` structs derive cleanly
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -3162,7 +2995,7 @@ fn unsized_type_parameters_derive_and_construct() {
 }
 
 // ---------------------------------------------------------------------------
-// 33. The `impl` block's `crate` is used inside the context macro
+// 32. The `impl` block's `crate` is used inside the context macro
 // ---------------------------------------------------------------------------
 
 mod impl_crate {
@@ -3198,7 +3031,7 @@ fn impl_level_crate_argument_drives_the_context_macro() {
 }
 
 // ---------------------------------------------------------------------------
-// 34. The call site's runtime path wins over a definition-site `crate` alias
+// 33. The call site's runtime path wins over a definition-site `crate` alias
 // ---------------------------------------------------------------------------
 
 mod local_crate_alias {
@@ -3235,7 +3068,7 @@ fn facade_only_dependency_falls_back_to_the_definition_site_crate() {
 }
 
 // ---------------------------------------------------------------------------
-// 35. `cfg` on explicit fields selects the automatic field instead
+// 34. `cfg` on explicit fields selects the automatic field instead
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -3365,7 +3198,7 @@ fn cfg_explicit_field_with_a_value_source_stays_single_evaluation() {
 }
 
 // ---------------------------------------------------------------------------
-// 36. Explicit field attributes are processed by the compiler first
+// 35. Explicit field attributes are processed by the compiler first
 //
 // A written field carrying any attribute routes the construction through a
 // carrier struct, so `rustc` itself strips disabled fields and expands
@@ -3911,7 +3744,7 @@ fn facade_only_dependency_prepares_attributed_fields() {
 }
 
 // ---------------------------------------------------------------------------
-// 37. Explicit fields keep their native literal position
+// 36. Explicit fields keep their native literal position
 // ---------------------------------------------------------------------------
 
 // Written fields are emitted verbatim in the final struct literal, which is
@@ -4033,7 +3866,7 @@ mod native_positions {
 }
 
 // ---------------------------------------------------------------------------
-// 38. `#[forbid(deprecated)]` survives a clean schema
+// 37. `#[forbid(deprecated)]` survives a clean schema
 // ---------------------------------------------------------------------------
 
 mod forbid_without_deprecations {
@@ -4066,7 +3899,7 @@ mod forbid_without_deprecations {
 }
 
 // ---------------------------------------------------------------------------
-// 39. Field-less targets still evaluate their value source once
+// 38. Field-less targets still evaluate their value source once
 // ---------------------------------------------------------------------------
 
 mod field_less_targets {
@@ -4111,7 +3944,7 @@ mod field_less_targets {
 }
 
 // ---------------------------------------------------------------------------
-// 40. Conventional Rust targets keep their literal shape
+// 39. Conventional Rust targets keep their literal shape
 // ---------------------------------------------------------------------------
 
 mod literal_shapes {
@@ -4149,7 +3982,7 @@ mod literal_shapes {
 }
 
 // ---------------------------------------------------------------------------
-// 41. The written source position decides when the source is read
+// 40. The written source position decides when the source is read
 // ---------------------------------------------------------------------------
 
 mod source_position {
@@ -4409,7 +4242,7 @@ mod source_position {
 }
 
 // ---------------------------------------------------------------------------
-// 42. `Drop` targets and sources, const generics, bounds, and projections
+// 41. `Drop` targets and sources, const generics, bounds, and projections
 // ---------------------------------------------------------------------------
 
 mod drop_and_const_generic_targets {
@@ -4585,7 +4418,7 @@ mod drop_and_const_generic_targets {
 }
 
 // ---------------------------------------------------------------------------
-// 43. Borrowed value sources and attributed written fields keep their
+// 42. Borrowed value sources and attributed written fields keep their
 //     temporaries (Rust 2024 callers are covered by `tests/editions`)
 // ---------------------------------------------------------------------------
 
@@ -4659,7 +4492,7 @@ mod borrowed_sources_and_prepared_temporaries {
 }
 
 // ---------------------------------------------------------------------------
-// 44. Cleanup when a written field or the source fails
+// 43. Cleanup when a written field or the source fails
 // ---------------------------------------------------------------------------
 
 mod failure_cleanup {
@@ -4834,7 +4667,7 @@ mod failure_cleanup {
 }
 
 // ---------------------------------------------------------------------------
-// 45. Inference without an outer annotation and `Option` coercion
+// 44. Inference without an outer annotation and `Option` coercion
 // ---------------------------------------------------------------------------
 
 mod unannotated_inference {
@@ -4908,7 +4741,7 @@ mod unannotated_inference {
 }
 
 // ---------------------------------------------------------------------------
-// 46. Evaluation, names, references, and defaults in detail
+// 45. Evaluation, names, references, and defaults in detail
 // ---------------------------------------------------------------------------
 
 /// `field: _` takes the declared default instead of reading the source.

@@ -124,7 +124,7 @@ fn construct_input(body: TokenStream) -> TokenStream {
         __refield_check_test,
         [
             {
-                value, value, (), false
+                value, (), false
             },
         ],
         (Sample),
@@ -156,7 +156,7 @@ fn proc_rejects_as_on_structs_and_impls() {
             quote! { as = Target },
             quote! { struct Sample { value: u8 } },
         ),
-        "Unknown field: `as`. Available values: `const`, `crate`, `name`",
+        "Unknown field: `as`. Available values: `const`, `crate`",
     );
     assert_error(
         expand_refieldable(
@@ -170,7 +170,7 @@ fn proc_rejects_as_on_structs_and_impls() {
             #[refield(as = Target)]
             struct Sample { value: u8 }
         }),
-        "Unknown field: `as`. Available values: `const`, `crate`, `name`",
+        "Unknown field: `as`. Available values: `const`, `crate`",
     );
 }
 
@@ -394,7 +394,7 @@ fn call_accepts_associated_types_with_schema() {
 fn schema_field_parses_back_into_the_shared_model() {
     let file = derive_file(quote! {
         struct Sample {
-            #[refield(name = "raw", default = 1)]
+            #[refield(default = 1)]
             value: u8,
             other: u8,
         }
@@ -435,8 +435,7 @@ fn schema_field_parses_back_into_the_shared_model() {
     .expect("the rendered schema parses back");
     assert_eq!(parsed.len(), 2);
     assert_eq!(parsed[0].target.to_token_stream().to_string(), "value");
-    assert_eq!(parsed[0].source.to_token_stream().to_string(), "raw");
-    assert_eq!(parsed[1].source.to_token_stream().to_string(), "other");
+    assert_eq!(parsed[1].target.to_token_stream().to_string(), "other");
 }
 
 // -----------------------------------------------------------------------
@@ -522,7 +521,7 @@ fn construct_consumes_an_unused_place_once() {
         __refield_check_test,
         [
             {
-                value, value, (), false
+                value, (), false
             },
         ],
         (Sample),
@@ -557,8 +556,8 @@ fn construct_pair_input(body: TokenStream) -> TokenStream {
         (::refield),
         __refield_check_test,
         [
-            { value, value, (), false },
-            { other, other, (), false },
+            { value, (), false },
+            { other, (), false },
         ],
         (Sample),
         (Sample),
@@ -617,7 +616,7 @@ fn a_placeholder_takes_the_default_that_the_field_declares() {
     let expand = |default: TokenStream, value: TokenStream| {
         construct(quote! {
             (::refield), __refield_check_test,
-            [ { value, value, (#default), false } ],
+            [ { value, (#default), false } ],
             (Sample), (Sample), { value: #value, ..raw }
         })
         .expect("the construction expands")
@@ -727,7 +726,7 @@ fn prepared_carriers_keep_the_source_position() {
     assert!(output.contains(".. make_raw ()"), "`{output}`");
 
     let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, true, (::refield), __refield_check_test, [ { value, value, (), false }, { other, other, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2, ..make_raw() }; 0 }]);",
+        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, true, (::refield), __refield_check_test, [ { value, (), false }, { other, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2, ..make_raw() }; 0 }]);",
     );
     let rendered = prepare(&carrier)
         .expect("the carrier is prepared")
@@ -994,7 +993,6 @@ fn default_preserves_string_literals_and_non_expr_keys_reject_strings() {
 #[test]
 fn duplicate_keys_within_one_attribute_are_rejected() {
     for (attribute, key) in [
-        (quote! { name = "a", name = "b" }, "name"),
         (quote! { default, default = 1 }, "default"),
         (quote! { const, const }, "const"),
     ] {
@@ -1013,7 +1011,6 @@ fn duplicate_keys_across_default_attributes_are_rejected() {
     // Attributes without `on` are merged into one rule; the merge sees the
     // duplicate exactly as if both keys had been written in one list.
     for (first, second, key) in [
-        (quote! { name = "a" }, quote! { name = "b" }, "name"),
         (quote! { default }, quote! { default = 1 }, "default"),
         (quote! { const }, quote! { const }, "const"),
     ] {
@@ -1131,41 +1128,8 @@ fn call_rejects_associated_types_in_the_schema_position() {
 // -----------------------------------------------------------------------
 
 // -----------------------------------------------------------------------
-// Struct-level `name` and `const`
+// Struct-level `const`
 // -----------------------------------------------------------------------
-
-/// The field's rendered schema entry, from the `@__refield_call` arm.
-fn schema_field_rule(file: &syn::File, struct_name: &str, target: &str) -> String {
-    let schema = companion_macro(file, struct_name).mac.tokens.to_string();
-    let call_arm = schema
-        .split("@ __refield_call")
-        .nth(1)
-        .and_then(|rest| rest.split("@ __refield_alias").next())
-        .expect("the companion macro has a call arm");
-    let marker = format!("{{ {target} , ");
-    let start = call_arm
-        .find(&marker)
-        .unwrap_or_else(|| panic!("expected a schema entry for `{target}`: `{call_arm}`"));
-    let rest = &call_arm[start + marker.len()..];
-    let end = rest.find('}').expect("the entry is closed");
-    rest[..end].to_string()
-}
-
-#[test]
-fn struct_level_name_renames_every_automatic_source() {
-    let file = derive_file(quote! {
-        #[refield(name = "raw_{}")]
-        struct Sample {
-            port: u16,
-            #[refield(name = "special")]
-            name: String,
-        }
-    });
-
-    assert!(schema_field_rule(&file, "Sample", "port").contains("raw_port"));
-    // The field-level `name` wins.
-    assert!(schema_field_rule(&file, "Sample", "name").contains("special"));
-}
 
 #[test]
 fn struct_level_const_promotes_every_helper() {
@@ -1189,33 +1153,11 @@ fn struct_level_const_promotes_every_helper() {
 }
 
 #[test]
-fn struct_level_name_is_validated_on_unit_structs() {
-    // There is no field to format, but a pattern that can never name a
-    // field is still a user error.
-    assert_error(
-        derive(quote! {
-            #[refield(name = "not an ident")]
-            struct Sample;
-        }),
-        "invalid source field name `not an ident`",
-    );
-    derive(quote! {
-        #[refield(name = "raw_{}")]
-        struct Sample;
-    })
-    .expect("a well-formed pattern is accepted on a unit struct");
-}
-
-#[test]
 fn struct_level_keys_are_rejected_on_type_aliases() {
     for (args, expected) in [
         (
-            quote! { name = "raw_{}" },
-            "Unknown field: `name`. Available values: `as`, `crate`",
-        ),
-        (
-            quote! { ref },
-            "Unknown field: `ref`. Available values: `as`, `crate`",
+            quote! { default },
+            "Unknown field: `default`. Available values: `as`, `crate`",
         ),
         (
             quote! { const },
@@ -1242,9 +1184,7 @@ fn struct_level_keys_are_rejected_on_type_aliases() {
 #[test]
 fn struct_level_duplicate_and_unknown_keys_are_rejected() {
     for (attribute, expected) in [
-        (quote! { name = "a", name = "b" }, "Duplicate field `name`"),
         (quote! { const, const }, "Duplicate field `const`"),
-        (quote! { default }, "Unknown field: `default`"),
         (quote! { default }, "Unknown field: `default`"),
         (quote! { bound(T: Clone) }, "Unknown field: `bound`"),
         (quote! { nonexistent }, "Unknown field: `nonexistent`"),
@@ -1318,18 +1258,18 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
     let struct_cases: &[(&str, &str, (Position, Position))] = &[
         (
             "#[refield(unknown)]\nstruct Sample { value: u8 }\n",
-            "Unknown field: `unknown`. Available values: `const`, `crate`, `name`",
+            "Unknown field: `unknown`. Available values: `const`, `crate`",
             ((1, 10), (1, 17)),
         ),
         // Struct-level keys that only exist per field point at the key.
         (
             "#[refield(default)]\nstruct Sample { value: u8 }\n",
-            "Unknown field: `default`. Available values: `const`, `crate`, `name`",
+            "Unknown field: `default`. Available values: `const`, `crate`",
             ((1, 10), (1, 17)),
         ),
         (
             "#[refield(bound(T: Clone))]\nstruct Sample { value: u8 }\n",
-            "Unknown field: `bound`. Available values: `const`, `crate`, `name`",
+            "Unknown field: `bound`. Available values: `const`, `crate`",
             ((1, 10), (1, 25)),
         ),
         // A duplicate key points at the second occurrence, on line 2.
@@ -1350,7 +1290,7 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
         // The error points at the key inside the field attribute.
         (
             "struct Sample {\n    #[refield(nonexistent)]\n    value: u8,\n}\n",
-            "Unknown field: `nonexistent`. Available values: `bound`, `const`, `default`, `name`",
+            "Unknown field: `nonexistent`. Available values: `bound`, `const`, `default`",
             ((2, 14), (2, 25)),
         ),
         // `bound` without parentheses points at the key.
@@ -1358,12 +1298,6 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
             "struct Sample {\n    #[refield(bound)]\n    value: u8,\n}\n",
             "expected `bound(...)`",
             ((2, 14), (2, 19)),
-        ),
-        // An invalid `name` pattern points at the literal, not the field.
-        (
-            "struct Sample {\n    #[refield(name = \"not an ident\")]\n    value: u8,\n}\n",
-            "invalid source field name `not an ident`; expected a field identifier or tuple index",
-            ((2, 21), (2, 35)),
         ),
     ];
     for (source, expected, span) in field_cases {
@@ -1413,18 +1347,6 @@ fn item_level_diagnostic_spans_skip_doc_comments() {
 
 #[test]
 fn type_alias_and_impl_diagnostic_spans() {
-    let error = proc(
-        TokenStream::new(),
-        &parse_fixture("#[refield(name = \"raw_{}\")]\ntype Alias = Target;\n"),
-    )
-    .unwrap_err();
-    assert_eq!(error_count(&error), 1);
-    assert_eq!(
-        error.to_string(),
-        "`refield` attributes are not supported on type aliases; pass arguments to `#[refieldable(...)]`"
-    );
-    assert_eq!(token_span(&error.to_compile_error()), ((1, 0), (1, 27)));
-
     let error = proc(
         TokenStream::new(),
         &parse_fixture("#[refield(ref)]\ntype Alias = Target;\n"),
@@ -1527,7 +1449,7 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
     // the struct-level diagnostic with the accumulated field diagnostics,
     // producing exactly three errors in source order, each with its own
     // span and no duplicates.
-    let source = "#[refield(unknown_struct)]\nstruct Sample {\n    #[refield(unknown_field)]\n    a: u8,\n    #[refield(name = \"x\", name = \"y\")]\n    b: u8,\n}\n";
+    let source = "#[refield(unknown_struct)]\nstruct Sample {\n    #[refield(unknown_field)]\n    a: u8,\n    #[refield(const, const)]\n    b: u8,\n}\n";
     let error = derive(parse_fixture(source)).unwrap_err();
     assert_eq!(error_count(&error), 3);
 
@@ -1535,9 +1457,9 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
     assert_eq!(
         messages,
         [
-            "Unknown field: `unknown_struct`. Available values: `const`, `crate`, `name`",
-            "Unknown field: `unknown_field`. Available values: `bound`, `const`, `default`, `name`",
-            "Duplicate field `name`",
+            "Unknown field: `unknown_struct`. Available values: `const`, `crate`",
+            "Unknown field: `unknown_field`. Available values: `bound`, `const`, `default`",
+            "Duplicate field `const`",
         ]
     );
 
@@ -1548,7 +1470,7 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
         .collect();
     assert_eq!(
         spans,
-        [((1, 10), (1, 24)), ((3, 14), (3, 27)), ((5, 26), (5, 36)),],
+        [((1, 10), (1, 24)), ((3, 14), (3, 27)), ((5, 21), (5, 26)),],
         "each diagnostic keeps the span of its own tokens"
     );
 }
@@ -1556,15 +1478,15 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
 #[test]
 fn multiple_field_errors_accumulate_without_duplicates() {
     // Two bad fields: two errors, in field order.
-    let source = "struct Sample {\n    #[refield(name = \"a\", unknown_a)]\n    a: u8,\n    #[refield(untyped)]\n    b: u8,\n}\n";
+    let source = "struct Sample {\n    #[refield(const, unknown_a)]\n    a: u8,\n    #[refield(untyped)]\n    b: u8,\n}\n";
     let error = derive(parse_fixture(source)).unwrap_err();
     assert_eq!(error_count(&error), 2);
     let messages = error_messages(&error);
     assert_eq!(
         messages,
         [
-            "Unknown field: `unknown_a`. Available values: `bound`, `const`, `default`, `name`",
-            "Unknown field: `untyped`. Available values: `bound`, `const`, `default`, `name`",
+            "Unknown field: `unknown_a`. Available values: `bound`, `const`, `default`",
+            "Unknown field: `untyped`. Available values: `bound`, `const`, `default`",
         ]
     );
     let spans: Vec<_> = error
@@ -1572,14 +1494,14 @@ fn multiple_field_errors_accumulate_without_duplicates() {
         .into_iter()
         .map(|error| token_span(&error.to_compile_error()))
         .collect();
-    assert_eq!(spans, [((2, 26), (2, 35)), ((4, 14), (4, 21))]);
+    assert_eq!(spans, [((2, 21), (2, 30)), ((4, 14), (4, 21))]);
 }
 
 #[test]
 fn impl_attributes_report_every_offending_site() {
     // One error on the `impl` block itself and one on an associated item:
     // both are combined rather than the second being lost.
-    let source = "#[refield(name = \"raw_{}\")]\nimpl Target {\n    #[refield(ref)]\n    fn sample() {}\n}\n";
+    let source = "#[refield(ref)]\nimpl Target {\n    #[refield(ref)]\n    fn sample() {}\n}\n";
     let error = expand_refieldable(TokenStream::new(), parse_fixture(source)).unwrap_err();
     assert_eq!(error_count(&error), 2);
     assert_eq!(
@@ -1594,7 +1516,7 @@ fn impl_attributes_report_every_offending_site() {
         .into_iter()
         .map(|error| token_span(&error.to_compile_error()))
         .collect();
-    assert_eq!(spans, [((1, 0), (1, 27)), ((3, 4), (3, 19))]);
+    assert_eq!(spans, [((1, 0), (1, 15)), ((3, 4), (3, 19))]);
 }
 
 #[test]
@@ -1603,7 +1525,7 @@ fn unparsable_attributes_do_not_consume_following_attributes() {
     // following line untouched: the parser reports one error for the broken
     // expression, not at line 2.
     let error = derive(parse_fixture(
-        "#[refield(name = 1 +)]\n#[refield(const)]\nstruct Sample { value: u8 }\n",
+        "#[refield(crate = 1 +)]\n#[refield(const)]\nstruct Sample { value: u8 }\n",
     ))
     .unwrap_err();
     assert_eq!(error_count(&error), 1);
@@ -1741,7 +1663,7 @@ fn strip_prepared_attrs_recovers_the_original_item() {
 #[test]
 fn prepared_carriers_rebuild_the_construction_from_the_stripped_fields() {
     let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, value, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2 }; 0 }]);",
+        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2 }; 0 }]);",
     );
     let output = prepare(&carrier).expect("the carrier is prepared");
     let rendered = output.to_token_stream().to_string();
@@ -1777,7 +1699,7 @@ fn prepared_callbacks_escape_user_dollars_through_a_token_argument() {
     // `$` tokens: each one is rewritten to the callback's `$` metavariable,
     // which the caller restores by passing a single `$`.
     let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, value, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: { macro_rules! pair { ($($a:expr),*) => { 0 $(+ $a)* }; } pair!(1, 2) } }; 0 }]);",
+        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: { macro_rules! pair { ($($a:expr),*) => { 0 $(+ $a)* }; } pair!(1, 2) } }; 0 }]);",
     );
     let rendered = prepare(&carrier)
         .expect("the carrier is prepared")
@@ -1838,17 +1760,15 @@ fn malformed_carriers_are_reported_by_prepare_but_tolerated_on_cleanup() {
 #[test]
 fn proc_forwards_every_struct_level_argument() {
     let carrier = proc(
-        parse_fixture("crate = ::refield,\nname = \"raw_{}\",\nconst"),
+        parse_fixture("crate = ::refield,\nconst"),
         &parse_fixture("struct Sample { value: u8 }\n"),
     )
     .expect("`proc` forwards the arguments")
     .to_string();
-    assert!(carrier.contains("name = \"raw_{}\""), "`{carrier}`");
-    assert!(carrier.contains("const"), "`{carrier}`");
-    // The forwarded attributes keep the order they were declared in.
-    let name_pos = carrier.find("name = ").expect("name");
+    // The forwarded arguments keep the order that they were written in.
+    let crate_pos = carrier.find("crate = ").expect("crate");
     let const_pos = carrier.rfind("const").expect("const");
-    assert!(name_pos < const_pos);
+    assert!(crate_pos < const_pos, "`{carrier}`");
 }
 
 // -----------------------------------------------------------------------

@@ -6,9 +6,7 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
-use syn::{
-    Expr, ExprLit, Lit, LitStr, Meta, Path, Result, Token, WherePredicate, parse_quote, parse2,
-};
+use syn::{Expr, ExprLit, Lit, Meta, Path, Result, Token, WherePredicate, parse_quote, parse2};
 
 #[derive(Debug, FromMeta)]
 #[darling(default)]
@@ -67,7 +65,6 @@ impl FromMeta for Bounds {
 #[derive(Debug, Default, FromMeta)]
 #[darling(default)]
 pub(super) struct GeneralArgs {
-    pub(super) name: Option<LitStr>,
     #[darling(rename = "const")]
     pub(super) konst: Flag,
 }

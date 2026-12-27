@@ -404,7 +404,7 @@ impl ConstructInput {
                     return default(field).map(|default| (field, default));
                 };
                 let read = {
-                    let mut member = field.source.clone();
+                    let mut member = field.target.clone();
                     match &mut member {
                         Member::Named(ident) => ident.set_span(close),
                         Member::Unnamed(index) => index.span = close,
