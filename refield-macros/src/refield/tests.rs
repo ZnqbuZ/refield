@@ -101,23 +101,29 @@ fn assert_error<T, E: std::fmt::Display>(result: std::result::Result<T, E>, expe
     );
 }
 
+/// What `__attributed!` in the output of `proc` expands to: the attributes, and the item
+/// that they are put on.
+fn attributed(output: TokenStream) -> Option<(String, TokenStream)> {
+    let file = parse2::<syn::File>(output).ok()?;
+    let [Item::Macro(definition), Item::Macro(call)] = &file.items[..] else {
+        return None;
+    };
+    Some((compact(&definition.mac.tokens), call.mac.tokens.clone()))
+}
+
 /// Drive the same pipeline `rustc` uses: `proc`, then `derive` for structs
 /// or `prepare` for carriers generated from `impl` blocks.
 fn expand_refieldable(args: TokenStream, input: TokenStream) -> Result<TokenStream> {
     let expanded = proc(args, &input)?;
-    match parse2::<syn::File>(expanded.clone()) {
-        Ok(file) => match &file.items[..] {
-            [Item::Struct(s), ..] if s.ident == "__Carrier" => prepare(&expanded),
-            [Item::Struct(_)] => derive(expanded),
-            _ => Ok(expanded),
-        },
-        Err(_) => Ok(expanded),
+    match attributed(expanded.clone()) {
+        Some((attrs, item)) if attrs.contains("#[derive($crate::Prepare)]") => prepare(&item),
+        Some((_, item)) => derive(item),
+        None => Ok(expanded),
     }
 }
 
 fn construct_input(body: TokenStream) -> TokenStream {
     quote! {
-        (::refield),
         __refield_check_test,
         [
             {
@@ -153,28 +159,28 @@ fn proc_rejects_as_on_structs_and_impls() {
             quote! { as = Target },
             quote! { struct Sample { value: u8 } },
         ),
-        "Unknown field: `as`. Available values: `crate`, `ref`",
+        "Unknown field: `as`. Available values: `ref`",
     );
     assert_error(
         expand_refieldable(
             quote! { as = Target },
             quote! { impl Sample { fn sample() {} } },
         ),
-        "Unknown field: `as`. Available values: `crate`",
+        "`refieldable` takes no arguments on `impl` blocks",
     );
     assert_error(
         derive(quote! {
             #[refield(as = Target)]
             struct Sample { value: u8 }
         }),
-        "Unknown field: `as`. Available values: `crate`, `ref`",
+        "Unknown field: `as`. Available values: `ref`",
     );
 }
 
 #[test]
 fn expand_item_accepts_as_on_type_aliases() {
     let output = expand_refieldable(
-        quote! { as = Target, crate = ::refield },
+        quote! { as = Target },
         quote! {
             type Alias = <T as Trait>::Assoc;
         },
@@ -189,35 +195,16 @@ fn expand_item_accepts_as_on_type_aliases() {
 }
 
 #[test]
-fn expand_item_accepts_empty_and_crate_only_arguments() {
-    for args in [TokenStream::new(), quote! { crate = ::refield }] {
-        let output = expand_refieldable(
-            quote! { as = Target, #args },
-            quote! {
-                type Alias = <T as Trait>::Assoc;
-            },
-        )
-        .expect("`as` is accepted on type aliases")
-        .to_string();
-        assert!(
-            output.contains("@ __refield_alias"),
-            "expected definition-site schema forwarding, got `{output}`"
-        );
-        assert!(output.contains("Target"), "got `{output}`");
-    }
-}
-
-#[test]
 fn expand_item_rejects_as_on_impls() {
     assert_error(
         expand_refieldable(
-            quote! { crate = ::refield },
+            TokenStream::new(),
             quote! {
                 #[refield(as = Target)]
                 impl Sample { fn sample() {} }
             },
         ),
-        "`refield` attributes are not supported on `impl` blocks; pass arguments to `#[refieldable(...)]`",
+        "`refield` attributes are not supported on `impl` blocks",
     );
 }
 
@@ -225,7 +212,7 @@ fn expand_item_rejects_as_on_impls() {
 fn expand_item_rejects_impls_without_nominal_paths() {
     assert_error(
         expand_refieldable(
-            quote! { crate = ::refield },
+            TokenStream::new(),
             quote! { impl Trait for () { fn sample() {} } },
         ),
         "require a nominal target `Self` type or associated type definitions",
@@ -235,7 +222,7 @@ fn expand_item_rejects_impls_without_nominal_paths() {
 #[test]
 fn expand_item_accepts_non_nominal_impl_with_associated_types() {
     let output = expand_refieldable(
-        quote! { crate = ::refield },
+        TokenStream::new(),
         quote! {
             impl Trait for () {
                 type Config = Target;
@@ -264,7 +251,7 @@ fn expand_item_accepts_non_nominal_impl_with_associated_types() {
 #[test]
 fn expand_item_rewrites_impl_associated_type_forms() {
     let output = expand_refieldable(
-        quote! { crate = ::refield },
+        TokenStream::new(),
         quote! {
             impl Trait for Service {
                 type Config = Target;
@@ -328,11 +315,11 @@ fn strip_refield_attrs_clears_struct_and_field_attributes() {
 fn proc_rejects_struct_arguments_on_type_alias_and_impl() {
     assert_error(
         expand_refieldable(quote! { ref }, quote! { type Alias = Target; }),
-        "Unknown field: `ref`. Available values: `as`, `crate`",
+        "Unknown field: `ref`. Available values: `as`",
     );
     assert_error(
         expand_refieldable(quote! { ref }, quote! { impl Target { fn sample() {} } }),
-        "Unknown field: `ref`. Available values: `crate`",
+        "`refieldable` takes no arguments on `impl` blocks",
     );
 }
 
@@ -443,7 +430,7 @@ fn schema_field_parses_back_into_the_shared_model() {
 #[test]
 fn type_aliases_are_expanded_without_the_carrier() {
     let output = proc(
-        quote! { as = Target, crate = ::refield },
+        quote! { as = Target },
         &quote! {
             type Alias = <T as Trait>::Assoc;
         },
@@ -458,7 +445,7 @@ fn type_aliases_are_expanded_without_the_carrier() {
 
     // The `impl` block still goes through the carrier.
     let carrier = proc(
-        quote! { crate = ::refield },
+        TokenStream::new(),
         &quote! { impl Target { fn sample() {} } },
     )
     .expect("the impl block is wrapped")
@@ -500,19 +487,17 @@ fn construct_emits_exactly_one_marker_binding() {
 #[test]
 fn a_callback_has_nothing_that_the_user_wrote() {
     let carrier = quote! {
-        #[refield(crate = ::refield)]
         struct __cb([(); { __Entries { #[allow(lint)] 0: (), 2: () }; 0 }]);
     };
     assert_eq!(
         compact(prepare(&carrier).expect("the carrier is prepared")),
-        "#[allow(unused_macros)]macro_rules!__cb{($($request:tt)*)=>{::refield::__private::prepared!{[0,2],$($request)*}};}"
+        "macro_rules!__cb{($($request:tt)*)=>{$crate::prepared!{[0,2],$($request)*}};}"
     );
 }
 
 #[test]
 fn construct_consumes_an_unused_place_once() {
     let input = quote! {
-        (::refield),
         __refield_check_test,
         [
             {
@@ -548,7 +533,6 @@ fn construct_rejects_tokens_after_rest() {
 
 fn construct_pair_input(body: TokenStream) -> TokenStream {
     quote! {
-        (::refield),
         __refield_check_test,
         [
             { value, false, (), false },
@@ -610,7 +594,7 @@ fn construct_orders_the_literal_by_the_written_source_position() {
 fn a_placeholder_takes_the_default_that_the_field_declares() {
     let expand = |default: TokenStream, value: TokenStream| {
         construct(quote! {
-            (::refield), __refield_check_test,
+            __refield_check_test,
             [ { value, false, (#default), false } ],
             (Sample), (Sample), { value: #value, ..raw }
         })
@@ -998,10 +982,6 @@ fn default_preserves_string_literals_and_non_expr_keys_reject_strings() {
 
     // Only a default is any expression. Everywhere else, a string is no code.
     assert_error(
-        derive(quote! { #[refield(crate = "::refield")] struct Sample; }),
-        "expected identifier",
-    );
-    assert_error(
         proc(quote! { as = "Target" }, &quote! { type Alias = Target; }),
         "expected identifier",
     );
@@ -1174,21 +1154,10 @@ fn a_field_says_whether_to_borrow() {
 
 #[test]
 fn struct_level_keys_are_rejected_on_type_aliases() {
-    for (args, expected) in [
-        (
-            quote! { default },
-            "Unknown field: `default`. Available values: `as`, `crate`",
-        ),
-        (
-            quote! { ref },
-            "Unknown field: `ref`. Available values: `as`, `crate`",
-        ),
-    ] {
-        assert_error(
-            expand_refieldable(args, quote! { type Alias = Target; }),
-            expected,
-        );
-    }
+    assert_error(
+        expand_refieldable(quote! { ref }, quote! { type Alias = Target; }),
+        "Unknown field: `ref`. Available values: `as`",
+    );
     assert_error(
         expand_refieldable(
             TokenStream::new(),
@@ -1277,13 +1246,13 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
     let struct_cases: &[(&str, &str, (Position, Position))] = &[
         (
             "#[refield(unknown)]\nstruct Sample { value: u8 }\n",
-            "Unknown field: `unknown`. Available values: `crate`, `ref`",
+            "Unknown field: `unknown`. Available values: `ref`",
             ((1, 10), (1, 17)),
         ),
         // Struct-level keys that only exist per field point at the key.
         (
             "#[refield(default)]\nstruct Sample { value: u8 }\n",
-            "Unknown field: `default`. Available values: `crate`, `ref`",
+            "Unknown field: `default`. Available values: `ref`",
             ((1, 10), (1, 17)),
         ),
         // A duplicate key points at the second occurrence, on line 2.
@@ -1376,7 +1345,7 @@ fn type_alias_and_impl_diagnostic_spans() {
     // The offending attribute inside the `impl` block is highlighted, not
     // the whole block.
     let error = expand_refieldable(
-        parse_fixture("crate = ::refield"),
+        TokenStream::new(),
         parse_fixture("impl Target {\n    #[refield(ref)]\n    fn sample() {}\n}\n"),
     )
     .unwrap_err();
@@ -1464,7 +1433,7 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
     assert_eq!(
         messages,
         [
-            "Unknown field: `unknown_struct`. Available values: `crate`, `ref`",
+            "Unknown field: `unknown_struct`. Available values: `ref`",
             "Unknown field: `unknown_field`. Available values: `default`, `ref`",
             "Duplicate field `ref`",
         ]
@@ -1514,7 +1483,7 @@ fn impl_attributes_report_every_offending_site() {
     assert_eq!(
         error_messages(&error),
         [
-            "`refield` attributes are not supported on `impl` blocks; pass arguments to `#[refieldable(...)]`",
+            "`refield` attributes are not supported on `impl` blocks",
             "`refield` attributes are not supported on items inside an `impl` block",
         ]
     );
@@ -1529,18 +1498,24 @@ fn impl_attributes_report_every_offending_site() {
 #[test]
 fn unparsable_attributes_do_not_consume_following_attributes() {
     // A syntax error inside one attribute leaves the next attribute on the
-    // following line untouched: the parser reports one error for the broken
-    // expression, not at line 2.
+    // following line untouched: that is still read, and reported at line 2 only for
+    // what it repeats.
     let error = derive(parse_fixture(
-        "#[refield(crate = 1 +)]\n#[refield(ref)]\nstruct Sample { value: u8 }\n",
+        "#[refield(ref = 1 +)]\n#[refield(ref)]\nstruct Sample { value: u8 }\n",
     ))
     .unwrap_err();
-    assert_eq!(error_count(&error), 1);
     assert_eq!(
-        error.to_string(),
-        "unexpected end of input, expected an expression"
+        error_messages(&error),
+        [
+            "unexpected end of input, expected an expression",
+            "Duplicate field `ref`",
+        ]
     );
-    assert_eq!(token_span(&error.to_compile_error()), ((1, 0), (1, 0)));
+    let spans = error
+        .into_iter()
+        .map(|error| token_span(&error.to_compile_error()))
+        .collect::<Vec<_>>();
+    assert_eq!(spans, [((1, 0), (1, 0)), ((2, 10), (2, 13))]);
 
     let error = derive(parse_fixture(
         "struct Sample {\n    #[refield(default = 1 +)]\n    #[refield(ref)]\n    value: u8,\n}\n",
@@ -1598,15 +1573,14 @@ fn call_and_construct_diagnostic_spans() {
 
 #[test]
 fn construct_diagnostic_spans() {
-    let rest_trailing =
-        "(::refield),\n__refield_check_test,\n[],\n(Sample),\n(Sample),\n{ ..rest, }\n";
-    let error = construct(parse_fixture(rest_trailing)).unwrap_err();
+    let source_trailing = "__refield_check_test,\n[],\n(Sample),\n(Sample),\n{ ..source, }\n";
+    let error = construct(parse_fixture(source_trailing)).unwrap_err();
     assert_eq!(error_count(&error), 1);
     assert_eq!(
         error.to_string(),
         "cannot have a comma or fields after `..`"
     );
-    assert_eq!(token_span(&error.to_compile_error()), ((6, 8), (6, 9)));
+    assert_eq!(token_span(&error.to_compile_error()), ((5, 10), (5, 11)));
 }
 
 #[test]
@@ -1668,10 +1642,11 @@ fn strip_prepared_attrs_recovers_the_original_item() {
     // carrier and without any `#[refield(...)]` attribute, so the compiler
     // does not report a secondary "cannot find attribute" diagnostic.
     let carrier = proc(
-        parse_fixture("crate = ::refield"),
+        TokenStream::new(),
         &parse_fixture("impl Target { fn sample() {} }\n"),
     )
     .expect("`proc` produces the carrier");
+    let (_, carrier) = attributed(carrier).expect("the carrier has attributes");
     let stripped = recover(&carrier).to_string();
     assert!(!stripped.contains("__Carrier"), "`{stripped}`");
     assert!(!stripped.contains("refield"), "`{stripped}`");
@@ -1687,15 +1662,15 @@ fn strip_prepared_attrs_recovers_the_original_item() {
 #[test]
 fn proc_forwards_every_struct_level_argument() {
     let carrier = proc(
-        parse_fixture("crate = ::refield,\nref"),
+        parse_fixture("ref,\nunknown"),
         &parse_fixture("struct Sample { value: u8 }\n"),
     )
     .expect("`proc` forwards the arguments")
     .to_string();
-    // The forwarded arguments keep the order that they were written in.
-    let crate_pos = carrier.find("crate = ").expect("crate");
-    let ref_pos = carrier.rfind("ref").expect("ref");
-    assert!(crate_pos < ref_pos, "`{carrier}`");
+    assert!(
+        carrier.contains("# [refield (ref , unknown)]"),
+        "`{carrier}`"
+    );
 }
 
 // -----------------------------------------------------------------------
@@ -1838,35 +1813,26 @@ fn identity_check_is_sized_but_the_struct_need_not_be() {
 }
 
 // -----------------------------------------------------------------------
-// The `impl` block's `crate` is the one that is used
+// The macros name each other through `$crate`
 // -----------------------------------------------------------------------
 
 #[test]
-fn impl_context_forwards_the_impl_blocks_crate() {
-    let output = expand_refieldable(
-        quote! { crate = patches },
-        quote! {
-            impl Target {
-                fn build() {}
-            }
-        },
-    )
-    .expect("the impl block expands")
-    .to_string();
-    assert!(
-        output.contains("(patches)"),
-        "the `impl`-level crate must be forwarded to the companion macro: `{output}`"
-    );
-    assert!(
-        !output.contains("($ ($ krate : tt) +)"),
-        "the context macro arms no longer forward a caller-supplied crate: `{output}`"
-    );
+fn the_output_names_no_path_to_the_crate() {
+    let output = compact(proc(quote! { ref }, &quote! { struct Sample { a: u8 } }).unwrap());
+    let expected = "macro_rules!__attributed{($($item:tt)*)=>{#[derive($crate::Refield)]$($item)*};}__attributed!{#[refield(ref)]structSample{a:u8}}";
+    assert_eq!(output, expected);
+
+    let output = compact(derive(quote! { struct Sample { a: u8 } }).unwrap());
+    for name in ["$crate::construct!", "$crate::alias!"] {
+        assert!(output.contains(name), "`{output}`");
+    }
+    assert!(!output.contains("refield::"), "`{output}`");
 }
 
 #[test]
 fn non_nominal_self_reports_a_missing_context_rather_than_resolving() {
     let output = expand_refieldable(
-        quote! { crate = ::refield },
+        TokenStream::new(),
         quote! {
             impl Trait for () {
                 type Config = Target;

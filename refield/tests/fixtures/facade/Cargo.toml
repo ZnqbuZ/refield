@@ -8,4 +8,4 @@ publish = false
 release = false
 
 [dependencies]
-refield = { path = "../../.." }
+renamed = { package = "refield", path = "../../.." }

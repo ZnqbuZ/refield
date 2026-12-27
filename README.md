@@ -94,7 +94,7 @@ is in scope under its original name.
 | `Self` in impls | `#[refieldable] impl Target { ... }` | Resolves `refield!(Self { ... })` to the impl's type. |
 | Associated types | `refield!(<T as Trait>::Assoc as Schema { ..raw })` | Names the schema explicitly; an annotated `impl` resolves `Self::Assoc` for you, and the schema identity check rejects the wrong type. |
 | Custom `Deref` wrappers | `refield!(Target { &wrapper as &Raw.., a: 1 })` | Pins the final reference so each `Deref` layer runs once; `&make_wrapper() as &Raw..` also extends the temporary's lifetime. |
-| Crate redirect | `#[refield(crate = patches)]` | For renamed or re-exported `refield`. |
+| Re-exports | `pub use refield;` | The macros work under any path, also in a crate that does not depend on `refield`. |
 
 ## Examples
 
@@ -170,7 +170,7 @@ The API documentation covers each topic in depth:
   including value sources, `Deref` wrappers, and nested calls
 - [Generics, aliases, and `Self`](https://docs.rs/refield/latest/refield/#generics-aliases-and-self)
   and [associated types](https://docs.rs/refield/latest/refield/#associated-types)
-- [Visibility, exports, and crate paths](https://docs.rs/refield/latest/refield/#visibility-exports-and-crate-paths)
+- [Visibility and exports](https://docs.rs/refield/latest/refield/#visibility-and-exports)
 - [Limitations](https://docs.rs/refield/latest/refield/#limitations)
 
 ## Development

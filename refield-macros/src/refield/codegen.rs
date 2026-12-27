@@ -9,7 +9,6 @@ use syn::{
     TypePath, Visibility, WhereClause, braced,
 };
 
-use super::args::Crate;
 use super::field::{DefaultRule, FieldIr};
 use super::utils::{UniqueId, is_place, lints, member_to_string, parse, qs};
 
@@ -21,7 +20,6 @@ use super::utils::{UniqueId, is_place, lints, member_to_string, parse, qs};
 /// `@__refield_alias` arm at the alias definition site, which hands the schema
 /// to `alias!` to generate an alias companion macro with its own identity.
 pub(super) struct SchemaMacro {
-    pub(super) krate: Crate,
     pub(super) vis: Visibility,
     pub(super) ident: Ident,
     pub(super) check: Ident,
@@ -31,7 +29,6 @@ pub(super) struct SchemaMacro {
 impl Parse for SchemaMacro {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         parse!(input =>
-            (krate: Crate),
             (vis: Visibility),
             ident: Ident,
             check: Ident,
@@ -43,21 +40,15 @@ impl Parse for SchemaMacro {
 impl ToTokens for SchemaMacro {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let Self {
-            krate,
             vis,
             ident,
             check,
             schema,
         } = self;
 
-        let arms = quote! {
-            // A call-site provider is used whenever one exists: an annotated
-            // `impl` block, an alias, or `refield!` itself resolved `refield`
-            // at its own location, where a definition-site `crate = ...` alias
-            // may not be in scope at all.
-            (@__refield_call ($($krate:tt)+), ($($requested:tt)+), ($($path:tt)+), { $($body:tt)* }) => {
-                $($krate)+::__private::construct! {
-                    ($($krate)+),
+        let arms = qs! { ident.span() =>
+            (@__refield_call ($($requested:tt)+), ($($path:tt)+), { $($body:tt)* }) => {
+                $crate::construct! {
                     #check,
                     [ #schema ],
                     ($($requested)+),
@@ -65,22 +56,8 @@ impl ToTokens for SchemaMacro {
                     { $($body)* }
                 }
             };
-            // No provider: the call site cannot name the runtime crate (for
-            // example it reaches `refield!` only through a facade), so the
-            // definition-site `crate` configuration is the only usable path.
-            (@__refield_call (), ($($requested:tt)+), ($($path:tt)+), { $($body:tt)* }) => {
-                #krate::__private::construct! {
-                    (#krate),
-                    #check,
-                    [ #schema ],
-                    ($($requested)+),
-                    ($($path)+),
-                    { $($body)* }
-                }
-            };
-            (@__refield_alias ($($krate:tt)+), ($($vis:tt)*), $ident:tt) => {
-                $($krate)+::__private::alias! {
-                    ($($krate)+),
+            (@__refield_alias ($($vis:tt)*), $ident:tt) => {
+                $crate::alias! {
                     ($($vis)*),
                     $ident,
                     #check,
@@ -88,8 +65,7 @@ impl ToTokens for SchemaMacro {
                 }
             };
             ($($body:tt)*) => {
-                #krate::__private::construct! {
-                    (#krate),
+                $crate::construct! {
                     #check,
                     [ #schema ],
                     (#ident),
@@ -310,7 +286,6 @@ impl Parse for ConstructBody {
 
 /// A `construct!` request, and the expression it expands to.
 pub(super) struct ConstructInput {
-    pub(super) krate: Crate,
     check: Ident,
     schema: Vec<FieldIr>,
     requested: TokenStream,
@@ -325,7 +300,6 @@ impl ConstructInput {
     /// automatic fields are excluded by member alone.
     pub(super) fn expand(&self) -> TokenStream {
         let Self {
-            krate: _,
             check,
             schema,
             requested,
@@ -544,7 +518,6 @@ impl ConstructInput {
 impl Parse for ConstructInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         parse!(input =>
-            (krate: Crate),
             check: Ident,
             [schema: Vec<FieldIr>],
             (requested: TokenStream),

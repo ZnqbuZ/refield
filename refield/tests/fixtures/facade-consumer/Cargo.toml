@@ -9,3 +9,4 @@ release = false
 
 [dependencies]
 facade = { package = "refield-test-facade", path = "../facade" }
+models = { package = "refield-test-models", path = "../models" }

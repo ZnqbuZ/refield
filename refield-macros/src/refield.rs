@@ -14,12 +14,12 @@ use syn::{
     parse_quote, parse2,
 };
 
-use args::{AliasArgs, Crate, ImplArgs, StructArgs};
+use args::{AliasArgs, StructArgs};
 use codegen::{CallInput, ConstructInput, PreparedConstruct, SchemaMacro};
 use field::FieldIr;
 use utils::{
-    UniqueId, associated, bare, carried, carry, combine, concrete, is_refield, is_self, lints,
-    nominal, qs, retain, span, turbofish,
+    UniqueId, associated, attributed, bare, carried, carry, combine, concrete, is_refield, is_self,
+    lints, nominal, qs, retain, span, turbofish,
 };
 
 pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
@@ -28,13 +28,10 @@ pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
             if !args.is_empty() {
                 item.attrs.push(parse_quote! { #[refield(#args)] });
             }
-            let krate = StructArgs::from_attributes(&item.attrs)?
-                .krate
-                .or_else(Crate::infer)
-                .unwrap_or_default();
-            item.attrs
-                .insert(0, parse_quote! { #[derive(#krate::Refield)] });
-            Ok(quote! { #item })
+            Ok(attributed(
+                &qs! { Span::call_site() => #[derive($crate::Refield)] },
+                &quote! { #item },
+            ))
         }
         Item::Type(item) => {
             let args = AliasArgs::from_list(&NestedMeta::parse_meta_list(args)?)?;
@@ -44,7 +41,6 @@ pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
                     "`refield` attributes are not supported on type aliases; pass arguments to `#[refieldable(...)]`",
                 ));
             }
-            let krate = args.krate.or_else(Crate::infer).unwrap_or_default();
             let target = match args.r#as {
                 // `as = Self` / `as = Type::<T>::Assoc` / `as = Target<u32>` are
                 // validated here, at the alias definition site. Only the bare path
@@ -58,29 +54,26 @@ pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
             };
             // Ask the target's companion macro for its schema *at the alias
             // definition site*, so every path in the schema resolves where the alias
-            // was written. The target then calls `__private::alias!`, which
+            // was written. The target then calls `alias!`, which
             // generates an independent companion macro for the alias itself.
             let (vis, ident) = (&item.vis, &item.ident);
             Ok(quote! {
                 #item
                 #target! {
                     @__refield_alias
-                    (#krate),
                     (#vis),
                     #ident
                 }
             })
         }
         Item::Impl(item) => {
-            let krate = ImplArgs::from_list(&NestedMeta::parse_meta_list(args)?)?
-                .krate
-                .or_else(Crate::infer)
-                .unwrap_or_default();
-            Ok(carry(
-                &krate,
-                &format_ident!("__Carrier"),
-                &quote! { #item },
-            ))
+            if !args.is_empty() {
+                return Err(Error::new_spanned(
+                    &args,
+                    "`refieldable` takes no arguments on `impl` blocks",
+                ));
+            }
+            Ok(carry(&format_ident!("__Carrier"), &quote! { #item }))
         }
         mut item => {
             retain(&mut item, |_| false);
@@ -143,7 +136,6 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         }
     };
     let (fields, helpers) = FieldIr::extract(&data.fields, &args, &check)?;
-    let krate = args.krate.or_else(Crate::infer).unwrap_or_default();
 
     // The schema identity method and every field helper live on the struct
     // itself, so custom `default` expressions evaluate in the definition
@@ -184,7 +176,6 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         }
     };
     let companion = SchemaMacro {
-        krate,
         vis: input.vis,
         ident: input.ident,
         check,
@@ -230,10 +221,8 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
         // Without an explicit schema, `Self` and the associated types of
         // `Self` are resolved by the enclosing `#[refieldable] impl` context,
         // if any. The request is emitted as a call to an unqualified macro
-        // that is defined lexically inside such an `impl` block, and that
-        // carries the `crate` path resolved from the block's own attributes.
-        // Anywhere else, `rustc` reports the macro as missing, so its name is
-        // the diagnostic.
+        // that is defined lexically inside such an `impl` block. Anywhere else,
+        // `rustc` reports the macro as missing, so its name is the diagnostic.
         None => {
             let segments = &constructor.path.segments;
             // `Self::Assoc`, `Self::Assoc::<Args>`, and `<Self as Trait>::Assoc`
@@ -306,20 +295,9 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
         path: literal,
     });
 
-    // The runtime path is resolved where `refield!` is written, if this
-    // compilation names the `refield` crate at all: a definition-site
-    // `crate = patches` alias may only be in scope in the defining module.
-    // An empty group leaves the companion macro's definition-site `crate`
-    // as the fallback for callers that reach `refield!` through a facade
-    // without a direct dependency entry.
-    let entry = match Crate::infer() {
-        Some(krate) => quote! { (#krate) },
-        None => quote! { () },
-    };
     Ok(quote! {
         #path! {
             @__refield_call
-            #entry,
             (#requested),
             (#literal),
             #body
@@ -359,11 +337,7 @@ pub fn construct(input: TokenStream) -> Result<TokenStream> {
             let index = Index::from(index);
             quote! { #(#attrs)* #index: () }
         });
-    let carrier = carry(
-        &construct.krate,
-        &callback,
-        &quote! { __Entries { #(#entries),* }; },
-    );
+    let carrier = carry(&callback, &quote! { __Entries { #(#entries),* }; });
     Ok(qs! { Span::call_site() =>
         {
             #carrier
@@ -393,22 +367,16 @@ pub fn alias(input: TokenStream) -> Result<TokenStream> {
 /// Expand what a carrier is for once `rustc` has processed the attributes in it: a
 /// construction with attributed entries, or a `#[refieldable] impl` block.
 pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
-    let input = parse2::<DeriveInput>(input.clone())?;
-    let krate = StructArgs::from_attributes(&input.attrs)?
-        .krate
-        .or_else(Crate::infer)
-        .unwrap_or_default();
-    match carried(input) {
+    match carried(parse2(input.clone())?) {
         // Nothing that the user wrote is a part of the callback, which only passes the
         // request on: what is in a `macro_rules!` follows the edition of that instead of
         // the user's, and many lints ignore it.
         Some((callback, Stmt::Expr(Expr::Struct(entries), _))) => {
             let left = entries.fields.iter().map(|entry| &entry.member);
             Ok(quote! {
-                #[allow(unused_macros)]
                 macro_rules! #callback {
                     ($($request:tt)*) => {
-                        #krate::__private::prepared! { [#(#left),*], $($request)* }
+                        $crate::prepared! { [#(#left),*], $($request)* }
                     };
                 }
             })
@@ -421,7 +389,7 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
                         &mut errors,
                         Error::new_spanned(
                             attr,
-                            "`refield` attributes are not supported on `impl` blocks; pass arguments to `#[refieldable(...)]`",
+                            "`refield` attributes are not supported on `impl` blocks",
                         ),
                     );
                 }
@@ -473,7 +441,6 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
                         (@self $self_ident:ident, ($($requested:tt)+), { $($body:tt)* }) => {
                             #target! {
                                 @__refield_call
-                                (#krate),
                                 ($($requested)+),
                                 ($self_ident),
                                 { $($body)* }
@@ -493,7 +460,6 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
                         (@assoc #key, ($($requested:tt)+), { $($body:tt)* }) => {
                             #path! {
                                 @__refield_call
-                                (#krate),
                                 ($($requested)+),
                                 (#path),
                                 { $($body)* }

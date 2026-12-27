@@ -15,7 +15,7 @@
 //! - [Struct shapes](#struct-shapes)
 //! - [Generics, aliases, and `Self`](#generics-aliases-and-self)
 //! - [Associated types](#associated-types)
-//! - [Visibility, exports, and crate paths](#visibility-exports-and-crate-paths)
+//! - [Visibility and exports](#visibility-and-exports)
 //! - [Limitations](#limitations)
 //! - [Compatibility](#compatibility)
 //!
@@ -174,7 +174,6 @@
 //! | --- | --- | --- |
 //! | `ref` | field, struct | Stores `&source.field` instead of moving the field. `ref = false` moves the field although the struct says `ref`. See [Reading by reference](#reading-by-reference). |
 //! | `default` / `default = expr` / `default(where ... { ... })` | field | Initializes the field when there is no `..source`, or when it is written as `field: _`. See [When a default is used](#when-a-default-is-used). A `where` clause says what the value needs, and `const { ... }` makes it [`const`](#const-defaults). |
-//! | `crate = path` | struct | Redirects generated paths to a renamed or re-exported `refield` crate. |
 //!
 //! Attributes only apply to **automatically extracted** fields. A field written explicitly in the
 //! `refield!` body is initialized with exactly the expression given, bypassing `default`.
@@ -1155,7 +1154,7 @@
 //! struct Target { value: u8 }
 //! ```
 //!
-//! ## Visibility, exports, and crate paths
+//! ## Visibility and exports
 //!
 //! The companion macro inherits the struct's visibility and lives next to it. A private struct can
 //! be constructed from its module and descendants through a path:
@@ -1211,49 +1210,36 @@
 //! }
 //! ```
 //!
-//! When `refield` is renamed in `Cargo.toml`, or reached through a re-export, pass the path with
-//! `crate = ...` on the struct-level attribute:
+//! The macros of this crate can be re-exported as well, under any path. Whatever they generate
+//! finds the others on its own, so a crate that uses them through a re-export, or through a macro
+//! of another library, does not need a dependency on `refield`:
 //!
 //! ```rust
-//! use refield as patches;
+//! mod library {
+//!     pub mod reexport {
+//!         pub use refield::Refield;
+//!     }
+//!
+//!     macro_rules! config {
+//!         ($name:ident) => {
+//!             #[derive($crate::library::reexport::Refield, Debug, PartialEq)]
+//!             pub struct $name {
+//!                 pub port: u16,
+//!             }
+//!         };
+//!     }
+//!     pub(crate) use config;
+//! }
+//!
+//! library::config!(Config);
 //!
 //! struct Raw { port: u16 }
 //!
-//! #[derive(patches::Refield, Debug, PartialEq)]
-//! #[refield(crate = patches)]
-//! struct Config {
-//!     port: u16,
+//! fn main() {
+//!     let config = Config! { ..Raw { port: 8080 } };
+//!     assert_eq!(config, Config { port: 8080 });
 //! }
-//!
-//! let config = patches::refield!(Config { ..Raw { port: 8080 } });
-//! assert_eq!(config, Config { port: 8080 });
 //! ```
-//!
-//! The annotation's `crate` path is evaluated where the struct is defined. A
-//! `refield!` call expands with the runtime path of *its own* compilation when
-//! that compilation has a `refield` dependency entry, so a locally scoped
-//! alias used in `crate = ...` never has to be visible at call sites:
-//!
-//! ```rust
-//! use refield::{Refield, refield};
-//!
-//! mod models {
-//!     use refield as patches;
-//!
-//!     #[derive(patches::Refield, Debug, PartialEq)]
-//!     #[refield(crate = patches)]
-//!     pub struct Target { pub value: u8 }
-//! }
-//!
-//! // `patches` is not in scope here.
-//! let target = refield!(models::Target { value: 1 });
-//! assert_eq!(target, models::Target { value: 1 });
-//! ```
-//!
-//! A crate that reaches `refield!` only through a facade re-export has no
-//! direct dependency entry to resolve, so it uses the definition site's
-//! `crate = ...` path instead. Give the facade a `crate = ...` argument that
-//! names the facade.
 //!
 //! ## Limitations
 //!
@@ -1367,16 +1353,13 @@
 //!
 //! ## Compatibility
 //!
-//! The runtime crate is `#![no_std]`; generated code refers only to `core` and to the `refield`
-//! crate's hidden support module. It works on Rust 1.88 and later, from both edition 2021 and
-//! edition 2024 crates.
+//! The crate is `#![no_std]`; generated code refers only to `core` and to the macros. It works on
+//! Rust 1.88 and later, from both edition 2021 and edition 2024 crates.
 //!
 //! [`refield!`] supports every struct shape above in `const` contexts, as long as the defaults that it
 //! uses are [`const`](#const-defaults).
 
 #![no_std]
-
-extern crate self as refield;
 
 /// Derives the companion macro that implements [`refield!`] for this struct.
 ///
@@ -1399,8 +1382,6 @@ extern crate self as refield;
 ///
 /// - `#[refield(ref)]`: stores a reference to every automatic field of the source, for a view.
 ///   A field with `ref = false` is still moved.
-/// - `#[refield(crate = path)]`: uses `path` instead of `::refield` for generated support paths.
-///   Needed when the crate is renamed or re-exported.
 ///
 /// ## Field-level attributes
 ///
@@ -1504,8 +1485,8 @@ pub use refield_macros::refield;
 /// assert_eq!(config, Config { port: 8080 });
 /// ```
 ///
-/// Struct-level arguments are `ref` (store a reference to every automatic field) and `crate = path`
-/// (redirect generated support paths). `#[refield(...)]` attributes on the struct add to them.
+/// The struct-level argument is `ref` (store a reference to every automatic field).
+/// `#[refield(...)]` attributes on the struct add to it.
 /// Field-level ones work exactly as with the derive.
 ///
 /// ```rust
@@ -1574,7 +1555,7 @@ pub use refield_macros::refield;
 /// }
 /// ```
 ///
-/// `as` is only valid on type aliases.
+/// `as` is only valid on type aliases, and is the only argument there.
 ///
 /// On an `impl` block it provides a context for `refield!(Self { ... })` inside the block's items,
 /// resolving `Self` to the implementation's concrete type path. Associated types defined in the
@@ -1606,7 +1587,8 @@ pub use refield_macros::refield;
 /// ```
 ///
 /// The block's self type must either be a nominal type path or the block must define associated
-/// types with nominal paths; that is what allows `impl Trait for ()` to work.
+/// types with nominal paths; that is what allows `impl Trait for ()` to work. The attribute
+/// takes no arguments here.
 ///
 /// ## How the `impl` context is resolved
 ///
@@ -1651,11 +1633,6 @@ pub use refield_macros::refield;
 /// rules. Name the right schema with `as` to fix it:
 /// `refield!(<Self as OtherTrait>::Output as OtherSchema { ... })`.
 pub use refield_macros::refieldable;
-
-#[doc(hidden)]
-pub mod __private {
-    pub use refield_macros::{Prepare, alias, construct, discard, prepared};
-}
 
 // `cargo test --doc` compiles and runs the examples of the README as well.
 #[cfg(doctest)]

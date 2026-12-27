@@ -619,7 +619,7 @@ mod reexport {
     pub use refield::*;
 }
 
-#[reexport::refieldable(crate = reexport)]
+#[reexport::refieldable]
 #[derive(Debug, PartialEq, Eq)]
 struct CfgTarget {
     #[cfg(any())]
@@ -632,13 +632,13 @@ struct CfgTarget {
     r#type: String,
 }
 
-#[reexport::refieldable(crate = reexport)]
+#[reexport::refieldable]
 #[cfg(any())]
 struct RemovedStruct {
     field: NonExistentType,
 }
 
-#[reexport::refieldable(crate = reexport)]
+#[reexport::refieldable]
 #[cfg(any())]
 type RemovedAlias = NonExistentType;
 
@@ -1288,8 +1288,7 @@ mod alias_scope {
             pub host: String,
         }
 
-        // The alias lives in a nested module. The old `$crate::__refield_type_*`
-        // bridge looked it up at the crate root and failed here.
+        // The alias lives in a nested module, not at the root of the crate.
         #[refieldable]
         pub type NestedAlias = NestedConfig;
     }
@@ -1307,37 +1306,12 @@ mod alias_scope {
     pub mod alias_reexport {
         pub use super::schema::NestedAlias as ReexportedAlias;
     }
-
-    pub mod custom_target {
-        // `custom_reexport` is private to this module; the alias below must not
-        // need it in scope.
-        #[allow(unused_imports)]
-        use refield as custom_reexport;
-        use refield::Refield;
-
-        #[derive(Refield, Debug, PartialEq, Eq)]
-        #[refield(crate = custom_reexport)]
-        pub struct CustomConfig {
-            pub port: u16,
-        }
-    }
-
-    pub mod custom_alias {
-        use super::custom_target::CustomConfig;
-        use refield::refieldable;
-
-        // No `custom_reexport` in scope: forwarding uses the alias definition
-        // site's own `refield` path.
-        #[refieldable]
-        pub type CustomAlias = CustomConfig;
-    }
 }
 
 #[test]
-fn nested_module_aliases_work_through_renames_chains_and_custom_crate_paths() {
+fn nested_module_aliases_work_through_renames_and_chains() {
     use alias_scope::alias_reexport::ReexportedAlias;
     use alias_scope::chain::ChainedAlias;
-    use alias_scope::custom_alias::CustomAlias;
     // The direct companion spelling expands to a struct literal that names the
     // alias defined in `schema`, and `macro_rules!` resolves that path at the
     // invocation site (the same rule as a renamed struct companion macro), so
@@ -1379,16 +1353,6 @@ fn nested_module_aliases_work_through_renames_chains_and_custom_crate_paths() {
     // A re-exported alias keeps working under the re-exported name.
     let config = refield!(ReexportedAlias { ..raw() });
     assert_eq!(config.host, "nested");
-
-    // The target used `#[refield(crate = custom_reexport)]` in a private
-    // module; the alias is declared where that name is not in scope.
-    struct CustomRaw {
-        port: u16,
-    }
-    let config = refield!(CustomAlias {
-        ..CustomRaw { port: 7 }
-    });
-    assert_eq!(config, alias_scope::custom_target::CustomConfig { port: 7 });
 }
 
 // ---------------------------------------------------------------------------
@@ -2929,39 +2893,6 @@ fn attributes_on_the_struct_add_to_the_arguments_of_the_attribute_macro() {
 }
 
 // ---------------------------------------------------------------------------
-// 28. The `crate` argument next to another one
-// ---------------------------------------------------------------------------
-
-mod krate_struct {
-    use crate::patches_reexport::patches;
-    use crate::patches_reexport::{refield, refieldable};
-
-    #[refieldable(ref = false, crate = patches)]
-    #[derive(Debug, PartialEq, Eq)]
-    pub struct Target {
-        pub value: u8,
-    }
-
-    pub fn build(value: u8) -> Target {
-        refield!(Target { ..Raw { value } })
-    }
-
-    pub struct Raw {
-        pub value: u8,
-    }
-}
-
-mod patches_reexport {
-    pub use refield as patches;
-    pub use refield::*;
-}
-
-#[test]
-fn the_crate_argument_can_follow_another_one() {
-    assert_eq!(krate_struct::build(7), krate_struct::Target { value: 7 });
-}
-
-// ---------------------------------------------------------------------------
 // 29. Block defaults
 // ---------------------------------------------------------------------------
 
@@ -3133,68 +3064,34 @@ fn unsized_type_parameters_derive_and_construct() {
 }
 
 // ---------------------------------------------------------------------------
-// 32. The `impl` block's `crate` is used inside the context macro
+// 32. The macros need no path to `refield`
 // ---------------------------------------------------------------------------
 
-mod impl_crate {
-    use crate::patches_reexport::patches;
-    use crate::patches_reexport::{Refield, refield, refieldable};
+#[test]
+fn structs_of_a_crate_with_another_name_for_it_can_be_constructed() {
+    use refield_test_facade_consumer::facade::structs::{Alias, Target};
 
-    pub struct Raw {
-        pub value: u16,
+    let expected = Target { value: 1, other: 2 };
+    assert_eq!(refield!(Target { value: 1 }), expected);
+    assert_eq!(Target! { value: 1 }, expected);
+    assert_eq!(refield!(Alias { value: 1 }), expected);
+    assert_eq!(Alias! { value: 1 }, expected);
+}
+
+#[test]
+fn structs_can_be_constructed_in_a_crate_without_a_path() {
+    use refield_test_facade_consumer::{facade::structs, foreign};
+
+    for target in foreign::direct() {
+        assert_eq!(target, models::PreparedModel { value: 1, other: 2 });
     }
-
-    #[derive(Refield, Debug, PartialEq, Eq)]
-    pub struct Target {
-        pub value: u16,
-    }
-
-    // The generated context macro and the companion calls it forwards to use
-    // the `crate` path resolved from this `impl` block.
-    #[refieldable(crate = patches)]
-    impl Target {
-        pub fn build(raw: Raw) -> Self {
-            refield!(Self {
-                value: raw.value + 1,
-                ..raw
-            })
-        }
+    for target in foreign::facade() {
+        assert_eq!(target, structs::Target { value: 1, other: 2 });
     }
 }
 
 #[test]
-fn impl_level_crate_argument_drives_the_context_macro() {
-    let target = impl_crate::Target::build(impl_crate::Raw { value: 41 });
-    assert_eq!(target, impl_crate::Target { value: 42 });
-}
-
-// ---------------------------------------------------------------------------
-// 33. The call site's runtime path wins over a definition-site `crate` alias
-// ---------------------------------------------------------------------------
-
-mod local_crate_alias {
-    // The alias exists only inside this module. The schema captured the alias
-    // at its definition site, but the call below is expanded elsewhere.
-    use refield as patches;
-
-    #[derive(patches::Refield, Debug, PartialEq, Eq)]
-    #[refield(crate = patches)]
-    pub struct Target {
-        pub value: u8,
-    }
-}
-
-#[test]
-fn call_site_crate_path_does_not_leak_the_definition_site_alias() {
-    let target = refield!(local_crate_alias::Target { value: 7 });
-    assert_eq!(target, local_crate_alias::Target { value: 7 });
-}
-
-#[test]
-fn facade_only_dependency_falls_back_to_the_definition_site_crate() {
-    // `refield-test-facade-consumer` has no direct `refield` dependency: the
-    // call site cannot resolve a runtime path, so the definition-site
-    // `crate = facade` must be used.
+fn a_crate_that_only_depends_on_a_facade_can_define_structs() {
     let target =
         refield_test_facade_consumer::build(refield_test_facade_consumer::Raw { value: 3 });
     assert_eq!(target, refield_test_facade_consumer::Target { value: 3 });
@@ -3205,8 +3102,23 @@ fn facade_only_dependency_falls_back_to_the_definition_site_crate() {
     );
 }
 
+#[test]
+fn annotated_items_can_be_nested_in_a_crate_without_a_path() {
+    use refield_test_facade_consumer::nested::{Outer, Raw};
+
+    let raw = Raw {
+        first: 1,
+        second: 2,
+    };
+    let expected = Outer {
+        first: 12,
+        second: 2,
+    };
+    assert_eq!(Outer::new(raw), expected);
+}
+
 // ---------------------------------------------------------------------------
-// 34. `cfg` on explicit fields selects the automatic field instead
+// 33. `cfg` on explicit fields selects the automatic field instead
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -3336,7 +3248,7 @@ fn cfg_explicit_field_with_a_value_source_stays_single_evaluation() {
 }
 
 // ---------------------------------------------------------------------------
-// 35. Explicit field attributes are processed by the compiler first
+// 34. Explicit field attributes are processed by the compiler first
 //
 // A written field carrying any attribute routes the construction through a
 // carrier struct, so `rustc` itself strips disabled fields and expands
@@ -3513,35 +3425,6 @@ fn non_cfg_attributes_reach_the_kept_initializer() {
 #[refieldable]
 type PreparedAlias = PreparedTarget;
 
-// The `crate = patches` configuration of an annotated `impl` is resolved at
-// the definition site; a carrier for its body must call the same runtime path.
-mod prepared_crate {
-    use crate::patches_reexport::patches;
-    use crate::patches_reexport::{refield, refieldable};
-
-    pub struct Raw {
-        pub value: u8,
-        pub other: u8,
-    }
-
-    #[derive(patches::Refield, Debug, PartialEq, Eq)]
-    pub struct Target {
-        pub value: u8,
-        pub other: u8,
-    }
-
-    #[refieldable(crate = patches)]
-    impl Target {
-        pub fn build(raw: Raw) -> Self {
-            refield!(Self {
-                #[cfg(any())]
-                value: missing_name,
-                ..raw
-            })
-        }
-    }
-}
-
 trait PreparedBuilder {
     type Config;
     fn build(raw: PreparedRaw) -> Self::Config;
@@ -3631,12 +3514,6 @@ fn every_construction_entry_processes_attributes_the_same_way() {
             other: 9,
             converted: 3
         }
-    );
-
-    let via_impl_crate = prepared_crate::Target::build(prepared_crate::Raw { value: 3, other: 4 });
-    assert_eq!(
-        via_impl_crate,
-        prepared_crate::Target { value: 3, other: 4 }
     );
 }
 
@@ -3920,7 +3797,7 @@ fn facade_only_dependency_prepares_attributed_fields() {
 }
 
 // ---------------------------------------------------------------------------
-// 36. Explicit fields keep their native literal position
+// 35. Explicit fields keep their native literal position
 // ---------------------------------------------------------------------------
 
 // Written fields are emitted verbatim in the final struct literal, which is
@@ -4042,7 +3919,7 @@ mod native_positions {
 }
 
 // ---------------------------------------------------------------------------
-// 37. `#[forbid(deprecated)]` survives a clean schema
+// 36. `#[forbid(deprecated)]` survives a clean schema
 // ---------------------------------------------------------------------------
 
 mod forbid_without_deprecations {
@@ -4075,7 +3952,7 @@ mod forbid_without_deprecations {
 }
 
 // ---------------------------------------------------------------------------
-// 38. Field-less targets still evaluate their value source once
+// 37. Field-less targets still evaluate their value source once
 // ---------------------------------------------------------------------------
 
 mod field_less_targets {
@@ -4120,7 +3997,7 @@ mod field_less_targets {
 }
 
 // ---------------------------------------------------------------------------
-// 39. Conventional Rust targets keep their literal shape
+// 38. Conventional Rust targets keep their literal shape
 // ---------------------------------------------------------------------------
 
 mod literal_shapes {
@@ -4158,7 +4035,7 @@ mod literal_shapes {
 }
 
 // ---------------------------------------------------------------------------
-// 40. The written source position decides when the source is read
+// 39. The written source position decides when the source is read
 // ---------------------------------------------------------------------------
 
 mod source_position {
@@ -4418,7 +4295,7 @@ mod source_position {
 }
 
 // ---------------------------------------------------------------------------
-// 41. `Drop` targets and sources, const generics, bounds, and projections
+// 40. `Drop` targets and sources, const generics, bounds, and projections
 // ---------------------------------------------------------------------------
 
 mod drop_and_const_generic_targets {
@@ -4594,7 +4471,7 @@ mod drop_and_const_generic_targets {
 }
 
 // ---------------------------------------------------------------------------
-// 42. Borrowed value sources and attributed written fields keep their
+// 41. Borrowed value sources and attributed written fields keep their
 //     temporaries (Rust 2024 callers are covered by `tests/editions`)
 // ---------------------------------------------------------------------------
 
@@ -4668,7 +4545,7 @@ mod borrowed_sources_and_prepared_temporaries {
 }
 
 // ---------------------------------------------------------------------------
-// 43. Cleanup when a written field or the source fails
+// 42. Cleanup when a written field or the source fails
 // ---------------------------------------------------------------------------
 
 mod failure_cleanup {
@@ -4843,7 +4720,7 @@ mod failure_cleanup {
 }
 
 // ---------------------------------------------------------------------------
-// 44. Inference without an outer annotation and `Option` coercion
+// 43. Inference without an outer annotation and `Option` coercion
 // ---------------------------------------------------------------------------
 
 mod unannotated_inference {
@@ -4917,7 +4794,7 @@ mod unannotated_inference {
 }
 
 // ---------------------------------------------------------------------------
-// 45. Evaluation, names, references, and defaults in detail
+// 44. Evaluation, names, references, and defaults in detail
 // ---------------------------------------------------------------------------
 
 /// Fields called like a keyword.

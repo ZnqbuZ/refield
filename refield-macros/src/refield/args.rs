@@ -1,59 +1,9 @@
 use darling::util::{Override, SpannedValue};
 use darling::{FromAttributes, FromMeta};
-use proc_macro_crate::{FoundCrate, crate_name};
-use proc_macro2::TokenStream;
-use quote::{ToTokens, format_ident};
 use syn::parse::{Parse, ParseStream};
-use syn::{Expr, Meta, Path, Result, WhereClause, parse_quote};
+use syn::{Expr, Meta, Path, Result, WhereClause};
 
 use super::utils::reread;
-
-#[derive(Debug)]
-pub(super) struct Crate(Path);
-
-impl Crate {
-    /// The runtime path resolved from the *current* compilation's manifest.
-    ///
-    /// `None` means this crate has no usable `refield` dependency entry, so a
-    /// caller that needs to tell a real call-site entry from the definition-site
-    /// default can fall back to `Default::default` explicitly.
-    pub(super) fn infer() -> Option<Self> {
-        match crate_name("refield") {
-            Ok(FoundCrate::Name(name)) => {
-                let name = format_ident!("{}", name);
-                Some(Self(parse_quote! { ::#name }))
-            }
-            // Inside the runtime crate itself (including its doctests), the
-            // `extern crate self as refield` alias makes `::refield` valid.
-            Ok(FoundCrate::Itself) => Some(Self::default()),
-            Err(_) => None,
-        }
-    }
-}
-
-impl std::default::Default for Crate {
-    fn default() -> Self {
-        Self(parse_quote! { ::refield })
-    }
-}
-
-impl Parse for Crate {
-    fn parse(input: ParseStream<'_>) -> Result<Self> {
-        input.parse().map(Self)
-    }
-}
-
-impl FromMeta for Crate {
-    fn from_expr(expr: &Expr) -> darling::Result<Self> {
-        reread(expr)
-    }
-}
-
-impl ToTokens for Crate {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        self.0.to_tokens(tokens);
-    }
-}
 
 /// The argument written as `default = ...`, or as `default(where T: Trait { ... })`
 /// if it needs more than the struct promises.
@@ -94,27 +44,16 @@ pub(super) struct StructArgs {
     /// Whether the fields that do not say it read the source by reference.
     #[darling(rename = "ref")]
     pub(super) r#ref: bool,
-    #[darling(rename = "crate")]
-    pub(super) krate: Option<Crate>,
 }
 
 #[derive(Debug, Default, FromMeta)]
 #[darling(default)]
 pub(super) struct AliasArgs {
-    #[darling(rename = "crate")]
-    pub(super) krate: Option<Crate>,
     #[darling(
         rename = "as",
         with = |meta: &Meta| reread(&meta.require_name_value()?.value).map(Some)
     )]
     pub(super) r#as: Option<Path>,
-}
-
-#[derive(Debug, Default, FromMeta)]
-#[darling(default)]
-pub(super) struct ImplArgs {
-    #[darling(rename = "crate")]
-    pub(super) krate: Option<Crate>,
 }
 
 #[derive(Debug, Default, FromMeta)]

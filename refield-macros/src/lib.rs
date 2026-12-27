@@ -63,7 +63,7 @@ pub fn alias(input: TokenStream) -> TokenStream {
 /// built-in cfg-stripping runs over them before this macro inspects them. What
 /// they are for is emitted here; `discard` then removes the carrier.
 #[doc(hidden)]
-#[proc_macro_derive(Prepare, attributes(refield))]
+#[proc_macro_derive(Prepare)]
 pub fn prepare(input: TokenStream) -> TokenStream {
     let input = input.into();
     refield::prepare(&input)

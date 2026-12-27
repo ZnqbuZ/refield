@@ -13,8 +13,6 @@ use syn::{
 };
 use unicode_ident::is_xid_continue;
 
-use super::args::Crate;
-
 macro_rules! parse {
     ($input:ident => { $($rest:tt)* }) => {{
         let outer;
@@ -348,18 +346,30 @@ pub(super) fn retain(item: &mut Item, mut keep: impl FnMut(&Attribute) -> bool) 
     attrs.retain(keep);
 }
 
+/// `item` with `attrs`, in which `$crate` is this crate if it has the hygiene of [`qs!`].
+///
+/// Only a `macro_rules!` can write `$crate`, so there is one next to the item. It names
+/// the crate that wrote it, not the one that the item is in, which may not even know a
+/// path to this one.
+pub(super) fn attributed(attrs: &TokenStream, item: &TokenStream) -> TokenStream {
+    qs! { Span::call_site() =>
+        macro_rules! __attributed {
+            ($($item:tt)*) => { #attrs $($item)* };
+        }
+        __attributed! { #item }
+    }
+}
+
 /// A carrier: the input of a derive, inside which `rustc` applies the attributes
 /// that the user wrote before `Prepare` sees it.
 ///
 /// The statement `carried` is never type checked: `discard` removes the carrier.
 /// `Prepare` receives its `name` as well.
-pub(super) fn carry(krate: &Crate, name: &Ident, carried: &TokenStream) -> TokenStream {
-    quote! {
-        #[derive(#krate::__private::Prepare)]
-        #[refield(crate = #krate)]
-        #[#krate::__private::discard]
-        struct #name([(); { #carried 0 }]);
-    }
+pub(super) fn carry(name: &Ident, carried: &TokenStream) -> TokenStream {
+    attributed(
+        &qs! { Span::call_site() => #[derive($crate::Prepare)] #[$crate::discard] },
+        &quote! { struct #name([(); { #carried 0 }]); },
+    )
 }
 
 /// The name and the statement that [`carry`] put into a carrier.
