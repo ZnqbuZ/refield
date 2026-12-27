@@ -163,7 +163,13 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         // missing.
         let marker = format_ident!("__refield_marker", span = Span::mixed_site());
         let value = format_ident!("__refield_value", span = Span::mixed_site());
-        let ident = &input.ident;
+        // As in the output of the built-in derives, naming a deprecated struct
+        // here is no use of it.
+        let ident = {
+            let mut ident = input.ident.clone();
+            ident.set_span(Span::call_site().located_at(ident.span()));
+            ident
+        };
         let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
         quote! {
             #[automatically_derived]

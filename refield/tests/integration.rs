@@ -636,6 +636,29 @@ struct DeprecatedTarget {
     current: i32,
 }
 
+// Only a use of the struct is one, not its definition.
+#[deny(deprecated)]
+mod deprecated_struct {
+    #[derive(refield::Refield, Debug, PartialEq, Eq)]
+    #[deprecated]
+    pub struct Retired {
+        #[refield(default = 2)]
+        pub value: u8,
+    }
+}
+
+#[test]
+#[allow(deprecated)]
+fn a_deprecated_struct_can_be_constructed() {
+    use deprecated_struct::Retired;
+    struct Raw {
+        value: u8,
+    }
+    let retired = refield!(Retired { ..Raw { value: 1 } });
+    assert_eq!(retired, Retired { value: 1 });
+    assert_eq!(refield!(Retired {}), Retired { value: 2 });
+}
+
 #[test]
 #[deny(deprecated)]
 fn cfg_deprecated_raw_idents_and_hygiene_work() {
