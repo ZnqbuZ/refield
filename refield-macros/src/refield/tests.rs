@@ -39,8 +39,8 @@ fn impl_methods(item_impl: &syn::ItemImpl) -> Vec<&syn::ImplItemFn> {
 /// Whether a generated method matches `name`.
 ///
 /// Helper methods are prefixed with the schema identity (`#check_ident`),
-/// which is unique per derive. A lookup written as `__refield_default_a_0`
-/// therefore matches `__refield_check_Sample_<hash>_<seq>_default_a_0` by
+/// which is unique per derive. A lookup written as `__refield_default_a`
+/// therefore matches `__refield_check_Sample_<hash>_<seq>_default_a` by
 /// suffix, while any other name must match exactly.
 fn helper_name_matches(actual: &str, name: &str) -> bool {
     if name.starts_with("__refield_") {
@@ -55,13 +55,6 @@ fn helper_method<'a>(item_impl: &'a syn::ItemImpl, name: &str) -> &'a syn::ImplI
         .into_iter()
         .find(|func| helper_name_matches(&func.sig.ident.to_string(), name))
         .unwrap_or_else(|| panic!("expected a generated method named `{name}`"))
-}
-
-fn helper_count(item_impl: &syn::ItemImpl, name: &str) -> usize {
-    impl_methods(item_impl)
-        .into_iter()
-        .filter(|func| helper_name_matches(&func.sig.ident.to_string(), name))
-        .count()
 }
 
 fn check_method(item_impl: &syn::ItemImpl) -> &syn::ImplItemFn {
@@ -131,39 +124,7 @@ fn construct_input(body: TokenStream) -> TokenStream {
         __refield_check_test,
         [
             {
-                value,
-                { value, false, () },
-                [],
-                false,
-            },
-        ],
-        (Sample),
-        (Sample),
-        { #body }
-    }
-}
-
-fn construct_profile_input(profiles: TokenStream, body: TokenStream) -> TokenStream {
-    use syn::parse::Parser;
-    let profile_paths: Vec<syn::Path> = (|input: syn::parse::ParseStream<'_>| {
-        syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated_with(
-            input,
-            syn::Path::parse_mod_style,
-        )
-    })
-    .parse2(profiles)
-    .expect("test profiles are comma-separated paths")
-    .into_iter()
-    .collect();
-    quote! {
-        (::refield),
-        __refield_check_test,
-        [
-            {
-                value,
-                { value, false, () },
-                [ ([ #(#profile_paths),* ], { value, false, () }) ],
-                false,
+                value, value, false, (), false
             },
         ],
         (Sample),
@@ -390,188 +351,6 @@ fn field_rejects_skip_combined_with_other_attributes() {
 }
 
 #[test]
-fn field_rejects_empty_profile_list() {
-    let input = quote! {
-        struct Sample {
-            #[refield(on())]
-            value: u8,
-        }
-    };
-    assert_error(derive(input), "`on` requires at least one profile name");
-
-    let input_bare = quote! {
-        struct Sample {
-            #[refield(on)]
-            value: u8,
-        }
-    };
-    assert_error(derive(input_bare), "Unexpected meta-item format `word`");
-}
-
-#[test]
-fn field_rejects_non_path_profiles() {
-    for attribute in [
-        quote! { on(1) },
-        quote! { on("not a path") },
-        quote! { on(a = 1) },
-    ] {
-        let input = quote! {
-            struct Sample {
-                #[refield(#attribute)]
-                value: u8,
-            }
-        };
-        assert_error(derive(input), "Unexpected type `non-word`");
-    }
-    assert_error(
-        derive(quote! {
-            struct Sample {
-                #[refield(on = fast)]
-                value: u8,
-            }
-        }),
-        "Unexpected type `path`",
-    );
-
-    // Path-like profile names are accepted.
-    derive(quote! {
-        struct Sample {
-            #[refield(on(some::path))]
-            value: u8,
-        }
-    })
-    .expect("path profiles are accepted");
-}
-
-#[test]
-fn field_rejects_duplicate_profile_keys() {
-    let input = quote! {
-        struct Sample {
-            #[refield(on(fast), name = "a")]
-            #[refield(on(fast), name = "b")]
-            value: u8,
-        }
-    };
-    assert_error(derive(input), "Duplicate field `name`");
-}
-
-#[test]
-fn multiple_on_attributes_with_distinct_keys_merge() {
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(on(fast), name = "a")]
-            #[refield(on(fast), default = 1)]
-            value: u8,
-        }
-    });
-    let schema = companion_macro(&file, "Sample").mac.tokens.to_string();
-    assert!(schema.contains("a , false"), "got `{schema}`");
-    assert!(schema.contains("_default_value_1"), "got `{schema}`");
-    let item_impl = derived_impl(&file);
-    assert_eq!(helper_count(item_impl, "__refield_default_value_1"), 1);
-}
-
-#[test]
-fn field_accepts_profile_shorthands() {
-    for attribute in [
-        quote! { on(fast) },
-        quote! { on(fast, thorough) },
-        quote! { on(r#type) },
-    ] {
-        let input = quote! {
-            struct Sample {
-                #[refield(#attribute)]
-                value: u8,
-            }
-        };
-        derive(input).expect("every profile spelling should parse");
-    }
-}
-
-#[test]
-fn construct_rejects_unknown_profile() {
-    assert_error(
-        construct(construct_profile_input(
-            quote! { fast, thorough },
-            quote! { @unknown, ..raw },
-        )),
-        "unknown profile `unknown`",
-    );
-}
-
-#[test]
-fn construct_rejects_profile_after_fields() {
-    assert_error(
-        construct(construct_profile_input(
-            quote! { fast },
-            quote! { value: 1, @fast, ..raw },
-        )),
-        "`@profile` selector must be the first entry in the body",
-    );
-}
-
-#[test]
-fn construct_accepts_profile_as_first_body_entry() {
-    for body in [
-        quote! { @fast ..raw },
-        quote! { @fast, ..raw },
-        quote! { @fast value: 1, ..raw },
-        quote! { @fast, value: 1, ..raw },
-        quote! { @fast },
-        quote! { @fast, },
-    ] {
-        construct(construct_profile_input(quote! { fast }, body))
-            .expect("a leading profile selector should parse");
-    }
-}
-
-#[test]
-fn multi_segment_path_profile_works_end_to_end() {
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(on(mode::fast), name = "fast_v")]
-            value: u8,
-        }
-    });
-    let schema_macro = companion_macro(&file, "Sample");
-    let schema_tokens = schema_macro.mac.tokens.to_string();
-    assert!(
-        schema_tokens.contains("mode :: fast"),
-        "got `{schema_tokens}`"
-    );
-
-    let call_output = call(quote! { Sample { @mode::fast, ..raw } })
-        .expect("call with multi-segment profile should succeed")
-        .to_string();
-    assert!(
-        call_output.contains("@ mode :: fast"),
-        "got `{call_output}`"
-    );
-
-    let construct_output = construct(quote! {
-        (::refield),
-        __refield_check_test,
-        [
-            {
-                value,
-                { value, false, () },
-                [([mode::fast], { fast_v, false, () })],
-                false,
-            },
-        ],
-        (Sample),
-        (Sample),
-        { @mode::fast, ..raw }
-    })
-    .expect("construct with multi-segment profile should succeed")
-    .to_string();
-    assert!(
-        construct_output.contains("(raw) . fast_v"),
-        "got `{construct_output}`"
-    );
-}
-
-#[test]
 fn call_defers_bare_self_to_the_type_checker() {
     let output = call(quote! { Self { ..raw } })
         .expect("bare `Self` is deferred to the type checker")
@@ -622,60 +401,12 @@ fn call_accepts_associated_types_with_schema() {
     }
 }
 
-// -----------------------------------------------------------------------
-// One rule per profile attribute
-// -----------------------------------------------------------------------
-
-#[test]
-fn profile_rule_round_trips_through_the_schema_protocol() {
-    use syn::parse::Parser as _;
-
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(on(fast, thorough), default = 1)]
-            value: u8,
-        }
-    });
-    let schema = companion_macro(&file, "Sample").mac.tokens.to_string();
-    // The schema carries one rule with two profile names, not one entry
-    // per name.
-    assert!(
-        schema.contains("[fast , thorough]"),
-        "one rule lists both names: `{schema}`"
-    );
-
-    // The same protocol parses both spellings back.
-    let single =
-        <syn::punctuated::Punctuated<field::ProfileRule, syn::Token![,]>>::parse_terminated
-            .parse_str("([fast], { value, false, () })")
-            .expect("`[fast]` parses");
-    assert_eq!(single.len(), 1);
-
-    let multiple =
-        <syn::punctuated::Punctuated<field::ProfileRule, syn::Token![,]>>::parse_terminated
-            .parse_str("([fast, thorough], { value, false, () })")
-            .expect("`[fast, thorough]` parses");
-    assert_eq!(multiple.len(), 1);
-    let rendered = multiple[0].to_token_stream().to_string();
-    assert!(rendered.contains("([fast , thorough] ,"), "`{rendered}`");
-}
-
-#[test]
-fn duplicate_profiles_within_one_attribute_are_rejected() {
-    let message = derive_field_error(quote! { on(fast, fast), default = 1 });
-    assert!(
-        message.contains("duplicate profile `fast`"),
-        "got `{message}`"
-    );
-}
-
 #[test]
 fn schema_field_parses_back_into_the_shared_model() {
     let file = derive_file(quote! {
         struct Sample {
             #[refield(name = "raw", default = 1)]
             value: u8,
-            #[refield(on(fast))]
             other: u8,
         }
     });
@@ -683,8 +414,6 @@ fn schema_field_parses_back_into_the_shared_model() {
     // The schema is written by `FieldIr::to_tokens` itself; parsing the
     // rendered entries back proves both halves agree.
     let start = schema.find('[').expect("the schema has fields") + 1;
-    // The list contains nested `[ ... ]` profile lists, so find the
-    // matching bracket instead of the next one.
     let mut depth = 1_i32;
     let mut end = start;
     for (index, ch) in schema[start..].char_indices() {
@@ -717,9 +446,9 @@ fn schema_field_parses_back_into_the_shared_model() {
     .expect("the rendered schema parses back");
     assert_eq!(parsed.len(), 2);
     assert_eq!(parsed[0].target.to_token_stream().to_string(), "value");
-    assert!(!parsed[0].rule.skip);
-    assert!(parsed[1].profile(&syn::parse_quote!(fast)).is_some());
-    assert!(parsed[1].profile(&syn::parse_quote!(thorough)).is_none());
+    assert!(!parsed[0].skip);
+    assert_eq!(parsed[0].source.to_token_stream().to_string(), "raw");
+    assert_eq!(parsed[1].source.to_token_stream().to_string(), "other");
 }
 
 // -----------------------------------------------------------------------
@@ -805,10 +534,7 @@ fn construct_consumes_an_unused_place_once() {
         __refield_check_test,
         [
             {
-                value,
-                { value, true, (default) },
-                [],
-                false,
+                value, value, true, (default), false
             },
         ],
         (Sample),
@@ -843,8 +569,8 @@ fn construct_pair_input(body: TokenStream) -> TokenStream {
         (::refield),
         __refield_check_test,
         [
-            { value, { value, false, () }, [], false },
-            { other, { other, false, () }, [], false },
+            { value, value, false, (), false },
+            { other, other, false, (), false },
         ],
         (Sample),
         (Sample),
@@ -919,13 +645,6 @@ fn construct_accepts_every_source_position() {
         construct(construct_pair_input(body.clone()))
             .unwrap_or_else(|err| panic!("`{body}` should construct: {err}"));
     }
-    for body in [
-        quote! { @fast make_raw().., other: 1 },
-        quote! { @fast, raw.. },
-    ] {
-        construct(construct_profile_input(quote! { fast }, body.clone()))
-            .unwrap_or_else(|err| panic!("`{body}` should construct: {err}"));
-    }
 }
 
 #[test]
@@ -974,7 +693,7 @@ fn prepared_carriers_keep_the_source_position() {
     assert!(output.contains(".. make_raw ()"), "`{output}`");
 
     let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, true, (::refield), __refield_check_test, [ { value, { value, false, () }, [], false }, { other, { other, false, () }, [], false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2, ..make_raw() }; 0 }]);",
+        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, true, (::refield), __refield_check_test, [ { value, value, false, (), false }, { other, other, false, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2, ..make_raw() }; 0 }]);",
     );
     let rendered = prepare(&carrier)
         .expect("the carrier is prepared")
@@ -991,69 +710,6 @@ fn prepared_carriers_keep_the_source_position() {
 // -----------------------------------------------------------------------
 // Definition-site helper methods
 // -----------------------------------------------------------------------
-
-#[test]
-fn helper_is_shared_by_every_profile_of_one_rule() {
-    // One attribute binds the same rule to two profiles, so both schema
-    // entries reference one helper; it must be emitted exactly once.
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(on(fast, thorough), default = 1)]
-            value: u8,
-        }
-    });
-    let item_impl = derived_impl(&file);
-
-    assert_eq!(helper_count(item_impl, "__refield_default_value_1"), 1);
-    let helper = helper_method(item_impl, "__refield_default_value_1");
-    assert_eq!(helper.sig.inputs.len(), 1, "only `PhantomData<Self>`");
-
-    // Both profile entries in one schema point at that same helper. The
-    // companion macro repeats its schema in every arm, so restrict the
-    // count to the `@__refield_call` arm.
-    let schema = companion_macro(&file, "Sample").mac.tokens.to_string();
-    let call_arm = schema
-        .split("@ __refield_call")
-        .nth(1)
-        .and_then(|rest| rest.split("@ __refield_alias").next())
-        .expect("the companion macro has a call arm");
-    assert_eq!(
-        call_arm.matches("_default_value_1").count(),
-        1,
-        "one helper, two profiles: `{call_arm}`"
-    );
-    assert!(
-        call_arm.contains("[fast , thorough]"),
-        "both profiles must be listed: `{call_arm}`"
-    );
-}
-
-#[test]
-fn separate_profile_rules_get_distinct_helpers() {
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(on(fast), default = 1 + 1)]
-            #[refield(on(thorough), default = 1 + 2)]
-            value: u8,
-        }
-    });
-    let item_impl = derived_impl(&file);
-
-    assert_eq!(helper_count(item_impl, "__refield_default_value_1"), 1);
-    assert_eq!(helper_count(item_impl, "__refield_default_value_2"), 1);
-
-    let fast = helper_method(item_impl, "__refield_default_value_1")
-        .to_token_stream()
-        .to_string();
-    let thorough = helper_method(item_impl, "__refield_default_value_2")
-        .to_token_stream()
-        .to_string();
-    assert!(fast.contains("1 + 1"), "fast helper body: `{fast}`");
-    assert!(
-        thorough.contains("1 + 2"),
-        "thorough helper body: `{thorough}`"
-    );
-}
 
 // -----------------------------------------------------------------------
 // Helper visibility
@@ -1081,12 +737,12 @@ fn helper_visibility_matches_the_field_visibility() {
             .replace(' ', "")
     };
     assert_eq!(
-        vis_of("__refield_default_a_0"),
+        vis_of("__refield_default_a"),
         "",
         "private field, private fn"
     );
-    assert_eq!(vis_of("__refield_default_b_0"), "pub(crate)");
-    assert_eq!(vis_of("__refield_default_c_0"), "pub");
+    assert_eq!(vis_of("__refield_default_b"), "pub(crate)");
+    assert_eq!(vis_of("__refield_default_c"), "pub");
 
     // The schema identity method is always callable from other crates.
     let check = check_method(item_impl);
@@ -1115,8 +771,8 @@ fn helper_visibility_covers_restricted_forms() {
             .to_string()
             .replace(' ', "")
     };
-    assert_eq!(vis_of("__refield_default_a_0"), "pub(super)");
-    assert_eq!(vis_of("__refield_default_b_0"), "pub(incrate::nested)");
+    assert_eq!(vis_of("__refield_default_a"), "pub(super)");
+    assert_eq!(vis_of("__refield_default_b"), "pub(incrate::nested)");
 }
 
 #[test]
@@ -1257,7 +913,7 @@ fn default_preserves_string_literals_and_non_expr_keys_reject_strings() {
         }
     });
     let item_impl = derived_impl(&file);
-    let helper = helper_method(item_impl, "__refield_default_greeting_0");
+    let helper = helper_method(item_impl, "__refield_default_greeting");
     assert!(
         matches!(
             &helper.block.stmts[..],
@@ -1308,7 +964,6 @@ fn duplicate_keys_within_one_attribute_are_rejected() {
         (quote! { skip, skip }, "skip"),
         (quote! { default, default = 1 }, "default"),
         (quote! { const, const }, "const"),
-        (quote! { on(fast), on(thorough) }, "on"),
     ] {
         let message = derive_field_error(attribute);
         assert!(
@@ -1386,7 +1041,7 @@ fn every_bound_spelling_attaches_a_where_clause() {
                 marker: U,
             }
         });
-        let helper = helper_method(derived_impl(&file), "__refield_default_value_0");
+        let helper = helper_method(derived_impl(&file), "__refield_default_value");
         let where_clause = helper
             .sig
             .generics
@@ -1460,21 +1115,7 @@ fn schema_field_rule(file: &syn::File, struct_name: &str, target: &str) -> Strin
         .find(&marker)
         .unwrap_or_else(|| panic!("expected a schema entry for `{target}`: `{call_arm}`"));
     let rest = &call_arm[start + marker.len()..];
-    let mut depth = 0_i32;
-    let mut end = 0;
-    for (index, ch) in rest.char_indices() {
-        match ch {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    end = index + 1;
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
+    let end = rest.find('}').expect("the entry is closed");
     rest[..end].to_string()
 }
 
@@ -1579,7 +1220,6 @@ fn struct_level_duplicate_and_unknown_keys_are_rejected() {
     for (attribute, expected) in [
         (quote! { name = "a", name = "b" }, "Duplicate field `name`"),
         (quote! { const, const }, "Duplicate field `const`"),
-        (quote! { on(fast) }, "Unknown field: `on`"),
         (quote! { skip }, "Unknown field: `skip`"),
         (quote! { default }, "Unknown field: `default`"),
         (quote! { bound(T: Clone) }, "Unknown field: `bound`"),
@@ -1694,13 +1334,6 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
             "struct Sample {\n    #[refield(skip, name = \"x\")]\n    value: u8,\n}\n",
             "`skip` can only be combined with `default`",
             ((2, 14), (2, 18)),
-        ),
-        // A profile name that is not a path points at the
-        // literal that failed to parse.
-        (
-            "struct Sample {\n    #[refield(on(\"not an ident\"))]\n    value: u8,\n}\n",
-            "Unexpected type `non-word`",
-            ((2, 17), (2, 31)),
         ),
         // `bound` without parentheses points at the key.
         (
@@ -1904,9 +1537,8 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
 
 #[test]
 fn multiple_field_errors_accumulate_without_duplicates() {
-    // Two bad fields and one bad profile rule: two errors, in field
-    // order, and no spurious duplicate for the default rule.
-    let source = "struct Sample {\n    #[refield(on(fast), unknown_a)]\n    a: u8,\n    #[refield(untyped)]\n    b: u8,\n}\n";
+    // Two bad fields: two errors, in field order.
+    let source = "struct Sample {\n    #[refield(name = \"a\", unknown_a)]\n    a: u8,\n    #[refield(untyped)]\n    b: u8,\n}\n";
     let error = derive(parse_fixture(source)).unwrap_err();
     assert_eq!(error_count(&error), 2);
     let messages = error_messages(&error);
@@ -1922,9 +1554,7 @@ fn multiple_field_errors_accumulate_without_duplicates() {
         .into_iter()
         .map(|error| token_span(&error.to_compile_error()))
         .collect();
-    // The profile rule reports the key after `on(fast),`; the default
-    // rule reports its own key on the next field.
-    assert_eq!(spans, [((2, 24), (2, 33)), ((4, 14), (4, 21))]);
+    assert_eq!(spans, [((2, 26), (2, 35)), ((4, 14), (4, 21))]);
 }
 
 #[test]
@@ -2021,26 +1651,6 @@ fn call_and_construct_diagnostic_spans() {
 
 #[test]
 fn construct_diagnostic_spans() {
-    let unknown_profile =
-        "(::refield),\n__refield_check_test,\n[],\n(Sample),\n(Sample),\n{ @unknown, ..raw }\n";
-    let error = construct(parse_fixture(unknown_profile)).unwrap_err();
-    assert_eq!(error_count(&error), 1);
-    assert_eq!(error.to_string(), "unknown profile `unknown`");
-    assert_eq!(token_span(&error.to_compile_error()), ((6, 3), (6, 10)));
-
-    let profile_after_fields = "(::refield),\n__refield_check_test,\n[\n    {\n        value,\n        { value, false, () },\n        [([fast], { value, false, () })],\n        false,\n    },\n],\n(Sample),\n(Sample),\n{ value: 1, @fast, ..raw }\n";
-    let error = construct(parse_fixture(profile_after_fields)).unwrap_err();
-    assert_eq!(error_count(&error), 1);
-    assert_eq!(
-        error.to_string(),
-        "`@profile` selector must be the first entry in the body"
-    );
-    assert_eq!(
-        token_span(&error.to_compile_error()),
-        ((13, 12), (13, 13)),
-        "the `@` token is highlighted"
-    );
-
     let rest_trailing =
         "(::refield),\n__refield_check_test,\n[],\n(Sample),\n(Sample),\n{ ..rest, }\n";
     let error = construct(parse_fixture(rest_trailing)).unwrap_err();
@@ -2113,7 +1723,7 @@ fn strip_prepared_attrs_recovers_the_original_item() {
 #[test]
 fn prepared_carriers_rebuild_the_construction_from_the_stripped_fields() {
     let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, { value, false, () }, [], false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2 }; 0 }]);",
+        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, value, false, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: 2 }; 0 }]);",
     );
     let output = prepare(&carrier).expect("the carrier is prepared");
     let rendered = output.to_token_stream().to_string();
@@ -2149,7 +1759,7 @@ fn prepared_callbacks_escape_user_dollars_through_a_token_argument() {
     // `$` tokens: each one is rewritten to the callback's `$` metavariable,
     // which the caller restores by passing a single `$`.
     let carrier = parse_fixture(
-        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, { value, false, () }, [], false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: { macro_rules! pair { ($($a:expr),*) => { 0 $(+ $a)* }; } pair!(1, 2) } }; 0 }]);",
+        "#[derive(::refield::__private::Prepare)]\n#[refield(__construct(__cb, false, (::refield), __refield_check_test, [ { value, value, false, (), false } ], (Sample), (Sample), {}))]\n#[::refield::__private::discard]\nstruct __RefieldCarrier([(); { __RefieldCarrier { other: { macro_rules! pair { ($($a:expr),*) => { 0 $(+ $a)* }; } pair!(1, 2) } }; 0 }]);",
     );
     let rendered = prepare(&carrier)
         .expect("the carrier is prepared")
@@ -2224,10 +1834,6 @@ fn proc_forwards_every_struct_level_argument() {
 }
 
 // -----------------------------------------------------------------------
-// Attributes are classified by syntax, not by token scanning
-// -----------------------------------------------------------------------
-
-// -----------------------------------------------------------------------
 // Bodies of the helper methods
 // -----------------------------------------------------------------------
 
@@ -2242,10 +1848,7 @@ fn block_expressions_are_not_wrapped_in_extra_braces() {
         }
     });
     let item_impl = derived_impl(&file);
-    for name in [
-        "__refield_default_block_val_0",
-        "__refield_default_plain_val_0",
-    ] {
+    for name in ["__refield_default_block_val", "__refield_default_plain_val"] {
         let helper = helper_method(item_impl, name);
         let block = match &helper.block.stmts[..] {
             [syn::Stmt::Expr(syn::Expr::Block(_), None)] => {
@@ -2307,9 +1910,7 @@ fn generated_helpers_use_the_schema_identity_as_prefix() {
 }
 
 #[test]
-fn user_methods_named_like_old_helpers_do_not_collide() {
-    // The generated names are prefixed with the schema identity, so a user
-    // method that happens to use the old fixed pattern is untouched.
+fn helpers_leave_unprefixed_names_to_the_user() {
     let file = derive_file(quote! {
         struct Sample {
             #[refield(default = 1)]
@@ -2317,17 +1918,17 @@ fn user_methods_named_like_old_helpers_do_not_collide() {
         }
     });
     let generated = derived_impl(&file);
-    // The user's own methods keep the old fixed names; the generated ones
-    // are namespaced by the schema identity, so the two never collide.
+    // The schema identity comes first in every name, so the user can define
+    // methods that are called like the rest of it.
     let names: Vec<String> = impl_methods(generated)
         .iter()
         .map(|method| method.sig.ident.to_string())
         .collect();
     assert!(
-        !names.iter().any(|name| name == "__refield_default_a_0"),
+        !names.iter().any(|name| name == "__refield_default_a"),
         "the generated helper must not use the user-facing name: `{names:?}`"
     );
-    assert_eq!(helper_count(generated, "__refield_default_a_0"), 1);
+    helper_method(generated, "__refield_default_a");
 }
 
 // -----------------------------------------------------------------------
@@ -2361,7 +1962,7 @@ fn identity_check_is_sized_but_the_struct_need_not_be() {
         where_clause = where_clause.to_token_stream()
     );
 
-    let helper = helper_method(item_impl, "__refield_default_tail_0");
+    let helper = helper_method(item_impl, "__refield_default_tail");
     let where_clause = helper
         .sig
         .generics

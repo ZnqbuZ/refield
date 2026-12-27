@@ -90,7 +90,6 @@ is in scope under its original name.
 | `const` helpers | `#[refield(const)]`, `#[refieldable(const)]` | Generates `const fn` default helpers, so the call works in `const` contexts. |
 | Default value | `#[refield(default = 60)]` | Initializes omitted fields without `..source`, or when marked `skip`. |
 | Skip + default | `#[refield(skip, default = expr)]` | Never reads the source; initializes from the default. |
-| Per-profile rules | `#[refield(on(fast), name = "fast_{}")]` | Declares a rule for a profile; `refield!(Config { @fast ..raw })` selects it. |
 | Type aliases | `#[refieldable] type Alias = Target;` | Adds a companion macro under the alias's name. |
 | `Self` in impls | `#[refieldable] impl Target { ... }` | Resolves `refield!(Self { ... })` to the impl's type. |
 | Associated types | `refield!(<T as Trait>::Assoc as Schema { ..raw })` | Names the schema explicitly; an annotated `impl` resolves `Self::Assoc` for you, and the schema identity check rejects the wrong type. |
@@ -164,55 +163,12 @@ fn main() {
 }
 ```
 
-### Multiple raw layouts with profiles
-
-One target struct can be built from several raw layouts. Fields declare an extra rule per
-**profile** with `on(...)`, and the call selects one with `@name` as the first entry of the body.
-Fields without a rule for that profile use their default rule.
-
-```rust
-use refield::{Refield, refield};
-
-struct Raw {
-    host: String,
-    fast_host: String,
-    port: u16,
-}
-
-#[derive(Refield, Debug, PartialEq)]
-struct Config {
-    #[refield(on(fast), name = "fast_host")]
-    host: String,
-    #[refield(on(fast), skip, default = 50)]
-    port: u16,
-    #[refield(skip, default = 1)]
-    version: u8,
-}
-
-fn main() {
-    let raw = || Raw {
-        host: "default.example".into(),
-        fast_host: "fast.example".into(),
-        port: 100,
-    };
-
-    let plain = refield!(Config { ..raw() });
-    assert_eq!(plain.host, "default.example");
-    assert_eq!(plain.port, 100);
-
-    let fast = Config! { @fast ..raw() };
-    assert_eq!(fast.host, "fast.example");
-    assert_eq!(fast.port, 50);
-}
-```
-
 ## Learn more
 
 The API documentation covers each topic in depth:
 
 - [Field and struct attributes](https://docs.rs/refield/latest/refield/#field-and-struct-attributes),
-  including defaults, `const` helpers, and
-  [profiles](https://docs.rs/refield/latest/refield/#profiles-per-call-source-rules)
+  including defaults and `const` helpers
 - [Evaluation order and temporaries](https://docs.rs/refield/latest/refield/#evaluation-order-and-temporaries),
   including value sources, `Deref` wrappers, and nested calls
 - [Generics, aliases, and `Self`](https://docs.rs/refield/latest/refield/#generics-aliases-and-self)

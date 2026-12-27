@@ -11,7 +11,7 @@ use syn::{
 
 use super::args::Crate;
 use super::field::{DefaultRule, FieldIr};
-use super::utils::{UniqueId, is_place, member_to_string, parse, path_to_string, qs};
+use super::utils::{UniqueId, is_place, member_to_string, parse, qs};
 
 /// Emit the companion macro shared by `#[derive(Refield)]` structs and
 /// `#[refieldable] type` aliases.
@@ -212,8 +212,6 @@ impl Parse for CallInput {
 }
 
 pub(super) struct ConstructBody {
-    /// The profile selected by an `@name` selector at the start of the body.
-    pub(super) profile: Option<Path>,
     pub(super) fields: Vec<FieldValue>,
     /// The source, written either first as `source..` or last as `..source`.
     pub(super) rest: Option<Expr>,
@@ -251,19 +249,6 @@ impl ConstructBody {
 
 impl Parse for ConstructBody {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        // `@name` is only meaningful as the first entry of the body. The
-        // comma after it is optional, so `{ @alt ..raw }`, `{ @alt, ..raw }`,
-        // and `{ @alt }` all parse.
-        let profile = if input.peek(Token![@]) {
-            input.parse::<Token![@]>()?;
-            let profile = Path::parse_mod_style(input)?;
-            let _ = input.parse::<Token![,]>();
-            Some(profile)
-        } else {
-            None
-        };
-
-        // `source..` is the next entry after the selector, if any.
         let mut rest = Self::source(input)?;
         let front = rest.is_some();
         if front && !input.is_empty() {
@@ -285,13 +270,6 @@ impl Parse for ConstructBody {
                     return Err(input.error("cannot have a comma or fields after `..`"));
                 }
                 break;
-            }
-            if input.peek(Token![@]) {
-                let at = input.parse::<Token![@]>()?;
-                return Err(Error::new(
-                    at.span,
-                    "`@profile` selector must be the first entry in the body",
-                ));
             }
             if let Some(source) = Self::source(input)? {
                 return Err(Error::new_spanned(
@@ -318,7 +296,6 @@ impl Parse for ConstructBody {
             ));
         }
         Ok(Self {
-            profile,
             fields,
             rest,
             front,
@@ -391,9 +368,8 @@ impl ConstructInput {
             }
         });
 
-        // The number of written schema fields, and every other field with the
-        // rule it uses for the selected profile, falling back to its default
-        // rule. Automatic fields follow the schema's declaration order.
+        // The number of written schema fields, and every other field in the
+        // schema's declaration order.
         let (written, automatic) = {
             let members = body
                 .fields
@@ -403,17 +379,6 @@ impl ConstructInput {
             let (written, automatic) = schema
                 .iter()
                 .partition::<Vec<_>, _>(|field| members.contains(&member_to_string(&field.target)));
-            let automatic = automatic
-                .into_iter()
-                .map(|field| {
-                    let rule = body
-                        .profile
-                        .as_ref()
-                        .and_then(|profile| field.profile(profile))
-                        .unwrap_or(&field.rule);
-                    (field, rule)
-                })
-                .collect::<Vec<_>>();
             (written.len(), automatic)
         };
         // Whether an automatic field reads the source outside the
@@ -421,15 +386,15 @@ impl ConstructInput {
         let reads = body.rest.is_some()
             && automatic
                 .iter()
-                .any(|(field, rule)| !rule.skip && !field.deprecated);
+                .any(|field| !field.skip && !field.deprecated);
 
         // Each automatic field's initializer, keeping the `default` / `skip`
         // semantics. A field with neither a source nor a default gets
         // none and stays missing.
         let fills = automatic
             .into_iter()
-            .filter_map(|(field, rule)| {
-                let default = match &rule.default {
+            .filter_map(|field| {
+                let default = match &field.default {
                     DefaultRule::None => None,
                     DefaultRule::Trait(span) => {
                         Some((*span, qs! { *span => ::core::default::Default::default() }))
@@ -443,11 +408,11 @@ impl ConstructInput {
                 // does every field without `..rest`, which leaves nothing to
                 // extract from; a field without a default stays missing.
                 let rest = match &rest {
-                    Some(rest) if !rule.skip => rest,
+                    Some(rest) if !field.skip => rest,
                     _ => return default.map(|(_, default)| (field, default)),
                 };
                 let read = {
-                    let mut member = rule.source.clone();
+                    let mut member = field.source.clone();
                     match &mut member {
                         Member::Named(ident) => ident.set_span(close),
                         Member::Unnamed(index) => index.span = close,
@@ -566,27 +531,14 @@ impl ConstructInput {
 
 impl Parse for ConstructInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let construct = parse!(input =>
+        parse!(input =>
             (krate: Crate),
             check: Ident,
             [schema: Vec<FieldIr>],
             (requested: TokenStream),
             (constructor: TokenStream),
             {body: ConstructBody},
-        )?;
-        // Reject a selected profile that no field of the schema declares.
-        if let Some(profile) = &construct.body.profile
-            && !construct
-                .schema
-                .iter()
-                .any(|field| field.profile(profile).is_some())
-        {
-            return Err(Error::new_spanned(
-                profile,
-                format!("unknown profile `{}`", path_to_string(profile)),
-            ));
-        }
-        Ok(construct)
+        )
     }
 }
 
@@ -614,13 +566,10 @@ impl ToTokens for ConstructInput {
             body,
         } = self;
         let callback = format_ident!("{check}__prepared_call", span = Span::mixed_site());
-        // The `@profile` selector is not Rust syntax, so it travels in the
-        // metadata rather than in the placeholder expression. The metadata is
-        // the ordinary `construct!` protocol with an empty body, so the same
-        // parser reads it back. `source..` is not Rust syntax either: the
-        // placeholder always spells the source `..rest`, and its position
-        // travels in the metadata.
-        let profile = body.profile.as_ref().map(|profile| quote! { @ #profile });
+        // The metadata is the ordinary `construct!` protocol with an empty
+        // body, so the same parser reads it back. `source..` is not Rust
+        // syntax: the placeholder always spells the source `..rest`, and its
+        // position travels in the metadata.
         let front = body.front;
         let fields = &body.fields;
         let rest = body.rest.as_ref().map(|rest| quote! { ..#rest });
@@ -635,7 +584,7 @@ impl ToTokens for ConstructInput {
                     [ #(#schema,)* ],
                     (#requested),
                     (#constructor),
-                    { #profile }
+                    {}
                 ))]
                 #[#krate::__private::discard]
                 struct __RefieldCarrier([(); {

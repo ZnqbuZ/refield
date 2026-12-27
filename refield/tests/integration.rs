@@ -1069,219 +1069,7 @@ fn refieldable_impl_handles_generic_associated_types() {
 }
 
 // ---------------------------------------------------------------------------
-// 10. Multi-source profile mapping: per-profile rules with default fallback
-// ---------------------------------------------------------------------------
-
-#[allow(dead_code)]
-struct ProfileRaw {
-    host: String,
-    fast_host: String,
-    thorough_host: String,
-    port: u16,
-    fast_port: u16,
-    timeout: u32,
-    verbose: bool,
-    raw_label: String,
-}
-
-// Clippy does not know that `on(...)` tells the rules apart.
-#[allow(clippy::duplicated_attributes)]
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct ProfileTarget {
-    // Rules for two profiles; selecting any other profile falls back to `host`.
-    #[refield(on(fast), name = "fast_host")]
-    #[refield(on(thorough), name = "thorough_host")]
-    host: String,
-    // Each profile says something else: another source, or a value of its own.
-    #[refield(on(fast), name = "fast_port")]
-    #[refield(on(thorough), skip, default = 200)]
-    #[refield(on(minimal), skip, default = 1100)]
-    port: u16,
-    // No profile rule at all: always falls back to the default rule.
-    #[refield(default = 30)]
-    timeout: u32,
-    // A single attribute binds the same rule to several profiles; `minimal`
-    // is not listed and must fall back to the default rule.
-    #[refield(on(fast, thorough), skip)]
-    verbose: bool,
-    // Plain source mapping, no profile involvement.
-    #[refield(name = "raw_{}")]
-    label: String,
-}
-
-fn profile_raw() -> ProfileRaw {
-    ProfileRaw {
-        host: "default.example".into(),
-        fast_host: "fast.example".into(),
-        thorough_host: "thorough.example".into(),
-        port: 100,
-        fast_port: 50,
-        timeout: 29,
-        verbose: true,
-        raw_label: "profile".into(),
-    }
-}
-
-#[test]
-fn profile_rules_select_sources_and_fall_back_to_defaults() {
-    // No profile: every field uses its default rule.
-    let target = refield!(ProfileTarget { ..profile_raw() });
-    assert_eq!(target.host, "default.example");
-    assert_eq!(target.port, 100);
-    // The default is only for constructions that do not read the source.
-    assert_eq!(target.timeout, 29);
-    assert!(target.verbose);
-    assert_eq!(target.label, "profile");
-
-    // `fast`: dedicated sources, plus the default rules of `timeout` and
-    // `label`, which declare no `fast` rule.
-    let target = refield!(ProfileTarget { @fast ..profile_raw() });
-    assert_eq!(target.host, "fast.example");
-    assert_eq!(target.port, 50);
-    assert_eq!(target.timeout, 29);
-    assert!(!target.verbose);
-    assert_eq!(target.label, "profile");
-
-    // Companion-macro spelling of a different profile.
-    let target = ProfileTarget! { @thorough ..profile_raw() };
-    assert_eq!(target.host, "thorough.example");
-    assert_eq!(target.port, 200);
-    assert_eq!(target.timeout, 29);
-    assert!(!target.verbose);
-
-    // A profile that only some fields know about: `port` has a `minimal`
-    // rule, every other field falls back to its default rule.
-    let target = refield!(ProfileTarget { @minimal ..profile_raw() });
-    assert_eq!(target.host, "default.example");
-    assert_eq!(target.port, 1100);
-    assert_eq!(target.timeout, 29);
-    assert!(target.verbose);
-}
-
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct KeywordProfileTarget {
-    // A keyword is a valid profile name; the internal schema must accept it too.
-    #[refield(on(r#type), name = "other")]
-    value: u16,
-}
-
-#[allow(dead_code)]
-struct KeywordProfileRaw {
-    value: u16,
-    other: u16,
-}
-
-#[test]
-fn keyword_profile_names_work_through_the_internal_schema() {
-    let raw = KeywordProfileRaw {
-        value: 41,
-        other: 42,
-    };
-    let target = refield!(KeywordProfileTarget { @r#type, ..raw });
-    assert_eq!(target, KeywordProfileTarget { value: 42 });
-}
-
-#[test]
-fn profile_rules_leave_explicit_fields_untouched() {
-    let raw = ProfileRaw {
-        fast_port: 4,
-        timeout: 5,
-        ..profile_raw()
-    };
-    let target = ProfileTarget! {
-        @fast,
-        host: "explicit.example".into(),
-        timeout: 99,
-        ..raw
-    };
-    // Explicit fields win even when the selected profile has a rule.
-    assert_eq!(target.host, "explicit.example");
-    assert_eq!(target.timeout, 99);
-    assert_eq!(target.port, 4);
-    assert!(!target.verbose);
-}
-
-// `profile` only selects a rule; value expressions still see `raw` normally.
-#[test]
-fn profile_selection_works_with_a_value_rest_expression() {
-    let target = ProfileTarget! {
-        @minimal,
-        ..ProfileRaw {
-            host: "temp.example".into(),
-            fast_host: "fast.example".into(),
-            thorough_host: "thorough.example".into(),
-            port: 16,
-            fast_port: 8,
-            timeout: 7,
-            verbose: false,
-            raw_label: "temp".into(),
-        }
-    };
-    assert_eq!(target.host, "temp.example");
-    assert_eq!(target.port, 1100);
-    assert_eq!(target.timeout, 7);
-    assert!(!target.verbose);
-    assert_eq!(target.label, "temp");
-}
-
-// Omitting `..source` keeps the profile selection: fields with a rule for the
-// selected profile use it, and the rest are filled from their `default` rules.
-#[allow(clippy::duplicated_attributes)]
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct ProfileDefaults {
-    #[refield(on(alt), default = 1)]
-    #[refield(default = 2)]
-    port: u16,
-    #[refield(default = 3)]
-    retries: u8,
-}
-
-#[test]
-fn profile_selection_applies_without_a_rest_expression() {
-    // No selector: both fields use their default rules.
-    let target = refield!(ProfileDefaults {});
-    assert_eq!(
-        target,
-        ProfileDefaults {
-            port: 2,
-            retries: 3
-        }
-    );
-
-    // `@alt` switches only `port`, which has an `alt` rule; `retries` keeps
-    // its default rule because it declares no `alt` rule.
-    let target = refield!(ProfileDefaults { @alt });
-    assert_eq!(
-        target,
-        ProfileDefaults {
-            port: 1,
-            retries: 3
-        }
-    );
-
-    // Explicit fields still win over the selected profile.
-    let target = ProfileDefaults! { @alt, port: 9 };
-    assert_eq!(
-        target,
-        ProfileDefaults {
-            port: 9,
-            retries: 3
-        }
-    );
-
-    // The comma after the selector is optional in every spelling.
-    let target = ProfileDefaults! { @alt port: 10 };
-    assert_eq!(
-        target,
-        ProfileDefaults {
-            port: 10,
-            retries: 3
-        }
-    );
-}
-
-// ---------------------------------------------------------------------------
-// 11. Nested `refield!` and cross-layer partial moves
+// 10. Nested `refield!` and cross-layer partial moves
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)]
@@ -1356,7 +1144,7 @@ fn nested_refield_expands_inner_and_outer_layers_across_types() {
 }
 
 // ---------------------------------------------------------------------------
-// 12. `#[cfg]`-gated associated type definitions inside `#[refieldable] impl`
+// 11. `#[cfg]`-gated associated type definitions inside `#[refieldable] impl`
 // ---------------------------------------------------------------------------
 
 // Multiple `type Config = ...;` definitions may coexist in one `impl` block as
@@ -1476,7 +1264,7 @@ fn refieldable_impl_expands_two_live_cfg_candidates() {
 }
 
 // ---------------------------------------------------------------------------
-// 13. `#[refieldable] type` aliases in nested modules, renames, and chains
+// 12. `#[refieldable] type` aliases in nested modules, renames, and chains
 // ---------------------------------------------------------------------------
 
 mod alias_scope {
@@ -1598,7 +1386,7 @@ fn nested_module_aliases_work_through_renames_chains_and_custom_crate_paths() {
 }
 
 // ---------------------------------------------------------------------------
-// 14. Schema identity: the requested type must own the schema
+// 13. Schema identity: the requested type must own the schema
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -1654,7 +1442,7 @@ fn schema_check_preserves_generic_inference_of_the_requested_type() {
 }
 
 // ---------------------------------------------------------------------------
-// 15. Definition-site helpers: generics, private functions, `const`, bounds
+// 14. Definition-site helpers: generics, private functions, `const`, bounds
 // ---------------------------------------------------------------------------
 
 // A `default = expr` helper is defined inside `impl<T> GenericDefaultTarget<T>`,
@@ -1868,7 +1656,7 @@ fn refieldable_const_argument_promotes_helpers() {
 }
 
 // ---------------------------------------------------------------------------
-// 16. Deferred context resolution: macro transparency and trait disambiguation
+// 15. Deferred context resolution: macro transparency and trait disambiguation
 // ---------------------------------------------------------------------------
 
 // `refield!` expands at its own location: the surrounding macro sees the
@@ -2065,7 +1853,7 @@ fn cfg_attr_on_associated_type_survives_prepare() {
 }
 
 // ---------------------------------------------------------------------------
-// 17. Renamed trait imports in `<Self as Trait>::Assoc`
+// 16. Renamed trait imports in `<Self as Trait>::Assoc`
 // ---------------------------------------------------------------------------
 
 // The context macro keys associated types by name only; the schema identity
@@ -2108,7 +1896,7 @@ fn renamed_trait_alias_resolves_associated_type() {
 }
 
 // ---------------------------------------------------------------------------
-// 18. Custom `Deref` wrappers: `..&wrapper as &Raw`
+// 17. Custom `Deref` wrappers: `..&wrapper as &Raw`
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2208,7 +1996,7 @@ fn custom_deref_wrapper_reads_every_field_from_one_deref() {
 }
 
 // ---------------------------------------------------------------------------
-// 19. Temporary wrapper from a factory: `..&make_wrapper() as &Raw`
+// 18. Temporary wrapper from a factory: `..&make_wrapper() as &Raw`
 // ---------------------------------------------------------------------------
 
 struct DropLogger {
@@ -2313,7 +2101,7 @@ fn temporary_wrapper_from_factory_is_pinned_for_the_whole_call() {
 }
 
 // ---------------------------------------------------------------------------
-// 20. Drop order when a default panics
+// 19. Drop order when a default panics
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)]
@@ -2367,7 +2155,7 @@ fn a_panicking_default_keeps_remaining_fields_in_declaration_order() {
 }
 
 // ---------------------------------------------------------------------------
-// 21. Cross-crate definition-site helpers and generic inference
+// 20. Cross-crate definition-site helpers and generic inference
 // ---------------------------------------------------------------------------
 
 // `default_retries` is private to `refield-test-models`; the derived helper
@@ -2456,7 +2244,7 @@ struct LocalTupleAliasTarget(i32, String);
 type LocalTupleAlias = LocalTupleAliasTarget;
 
 // ---------------------------------------------------------------------------
-// 22. A `default` is only evaluated for an omitted field
+// 21. A `default` is only evaluated for an omitted field
 // ---------------------------------------------------------------------------
 
 thread_local!(static LAZY_LOG: Events = const { Events::new(Vec::new()) });
@@ -2502,7 +2290,7 @@ fn a_default_is_only_evaluated_when_it_is_needed() {
 }
 
 // ---------------------------------------------------------------------------
-// 23. `private_interfaces` / `private_bounds` under `deny`
+// 22. `private_interfaces` / `private_bounds` under `deny`
 // ---------------------------------------------------------------------------
 
 #[deny(private_interfaces, private_bounds)]
@@ -2563,7 +2351,7 @@ fn public_struct_with_private_field_types_stays_lint_clean() {
 }
 
 // ---------------------------------------------------------------------------
-// 24. `#[refieldable] impl`: `cfg_attr(..., cfg(...))`, renamed imports,
+// 23. `#[refieldable] impl`: `cfg_attr(..., cfg(...))`, renamed imports,
 //     const contexts, closures, and nested `impl` blocks
 // ---------------------------------------------------------------------------
 
@@ -2776,7 +2564,7 @@ fn nested_impl_blocks_override_or_inherit_the_enclosing_context() {
 }
 
 // ---------------------------------------------------------------------------
-// 25. Generic specialization through a renamed alias without the target
+// 24. Generic specialization through a renamed alias without the target
 // ---------------------------------------------------------------------------
 
 mod specialized_alias {
@@ -2816,7 +2604,7 @@ fn renamed_alias_preserves_generic_specialization_without_target_import() {
 }
 
 // ---------------------------------------------------------------------------
-// 26. `#[refieldable] type` aliases: conditional attributes and visibility
+// 25. `#[refieldable] type` aliases: conditional attributes and visibility
 // ---------------------------------------------------------------------------
 
 trait AliasAttrAssoc {
@@ -2876,7 +2664,7 @@ fn conditional_alias_attributes_and_restricted_visibility_work() {
 }
 
 // ---------------------------------------------------------------------------
-// 27. Shared-reference sources, cast sources, and place drop timing
+// 26. Shared-reference sources, cast sources, and place drop timing
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)]
@@ -2966,7 +2754,7 @@ fn local_place_source_keeps_remaining_fields_until_the_local_drops() {
 }
 
 // ---------------------------------------------------------------------------
-// 28. Call-site local variable hygiene against macro temporaries
+// 27. Call-site local variable hygiene against macro temporaries
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -3031,7 +2819,7 @@ fn call_site_locals_named_like_macro_temporaries_do_not_collide() {
 }
 
 // ---------------------------------------------------------------------------
-// 29. Struct-level `name`
+// 28. Struct-level `name`
 // ---------------------------------------------------------------------------
 
 struct StructNameRaw {
@@ -3163,46 +2951,6 @@ fn field_level_attributes_override_struct_level_defaults() {
     );
 }
 
-// Profile rules are also reachable through struct-level defaults: a profile that
-// says nothing about the source still reads the one of the struct-level `name`.
-#[derive(Refield, Debug, PartialEq, Eq)]
-#[refield(name = "raw_{}")]
-struct StructLevelProfileTarget {
-    enabled: bool,
-    #[refield(on(fast), name = "fast_enabled")]
-    #[refield(on(thorough))]
-    fast: bool,
-}
-
-#[test]
-fn profiles_inherit_the_struct_level_name() {
-    #[allow(dead_code)]
-    #[derive(Clone, Copy)]
-    struct Raw {
-        raw_enabled: bool,
-        fast_enabled: bool,
-        raw_fast: bool,
-    }
-    let raw = Raw {
-        raw_enabled: true,
-        fast_enabled: false,
-        raw_fast: true,
-    };
-    let target = |fast| StructLevelProfileTarget {
-        enabled: true,
-        fast,
-    };
-    assert_eq!(
-        refield!(StructLevelProfileTarget { @fast ..raw }),
-        target(false)
-    );
-    assert_eq!(
-        refield!(StructLevelProfileTarget { @thorough ..raw }),
-        target(true)
-    );
-    assert_eq!(refield!(StructLevelProfileTarget { ..raw }), target(true));
-}
-
 // Struct-level attributes work through `#[refieldable]` arguments too.
 #[refieldable(name = "raw_{}")]
 #[derive(Debug, PartialEq, Eq)]
@@ -3232,99 +2980,14 @@ fn struct_level_attributes_are_accepted_as_attribute_macro_arguments() {
     );
 }
 
-#[allow(clippy::duplicated_attributes)]
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct MergedProfileTarget {
-    #[refield(on(fast, slow), name = "alt_port")]
-    #[refield(on(fast), default = 40)]
-    port: u16,
-}
-
-#[test]
-fn per_profile_attributes_merge_across_multiple_attributes_on_field() {
-    struct Raw {
-        port: u16,
-        alt_port: u16,
-    }
-    let raw = Raw {
-        port: 10,
-        alt_port: 20,
-    };
-    // Without a profile, `port` is read
-    let def = refield!(MergedProfileTarget { ..raw });
-    assert_eq!(def.port, 10);
-
-    // `fast` reads `alt_port` and has a default
-    let fast = refield!(MergedProfileTarget { @fast ..raw });
-    assert_eq!(fast.port, 20);
-    let fast = refield!(MergedProfileTarget { @fast });
-    assert_eq!(fast.port, 40);
-
-    // `slow` only reads `alt_port`
-    let slow = refield!(MergedProfileTarget { @slow ..raw });
-    assert_eq!(slow.port, 20);
-}
-
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct MultiSegmentProfileTarget {
-    #[refield(on(mode::fast), name = "fast_v")]
-    value: u8,
-}
-
-#[test]
-fn multi_segment_path_profile_works_end_to_end() {
-    struct Raw {
-        value: u8,
-        fast_v: u8,
-    }
-    let raw = Raw {
-        value: 1,
-        fast_v: 2,
-    };
-    let target = refield!(MultiSegmentProfileTarget { @mode::fast, ..raw });
-    assert_eq!(target.value, 2);
-    let default_target = refield!(MultiSegmentProfileTarget { ..raw });
-    assert_eq!(default_target.value, 1);
-}
-
 // ---------------------------------------------------------------------------
-// 30. Attributes are classified by parsed syntax
+// 29. The `crate` argument next to another one
 // ---------------------------------------------------------------------------
-
-// `on` is a bare type name in the generic arguments of a default, which a scan of
-// the raw tokens would take for the profile key.
-#[allow(non_camel_case_types)]
-struct on;
-
-#[allow(clippy::extra_unused_type_parameters)]
-fn bump_generic<T, M>(value: u8) -> u8 {
-    value + 1
-}
-
-#[derive(Refield, Debug, PartialEq, Eq)]
-struct OnArgumentTarget {
-    #[refield(default = bump_generic::<(), on>(1))]
-    value: u8,
-}
-
-#[test]
-fn on_inside_a_default_is_not_a_profile() {
-    struct Raw {
-        value: u8,
-    }
-    let target = refield!(OnArgumentTarget {
-        ..Raw { value: 41 }
-    });
-    assert_eq!(target, OnArgumentTarget { value: 41 });
-    let target = refield!(OnArgumentTarget {});
-    assert_eq!(target, OnArgumentTarget { value: 2 });
-}
 
 mod krate_struct {
     use crate::patches_reexport::patches;
     use crate::patches_reexport::{refield, refieldable};
 
-    // `crate` is found behind another argument as well.
     #[refieldable(name = "raw_{}", crate = patches)]
     #[derive(Debug, PartialEq, Eq)]
     pub struct Target {
@@ -3353,7 +3016,7 @@ fn the_crate_argument_can_follow_another_one() {
 }
 
 // ---------------------------------------------------------------------------
-// 31. Block defaults
+// 30. Block defaults
 // ---------------------------------------------------------------------------
 
 // A block default is spliced in directly, so there are no braces to flag.
@@ -3373,7 +3036,7 @@ fn a_block_default_needs_no_second_pair_of_braces() {
 }
 
 // ---------------------------------------------------------------------------
-// 32. A derive inside an annotated `impl` leaves the context of the block alone
+// 31. A derive inside an annotated `impl` leaves the context of the block alone
 // ---------------------------------------------------------------------------
 
 // A local `#[derive(Refield)]` struct inside an annotated `impl` method used to
@@ -3463,7 +3126,7 @@ struct UserHelperNames {
 }
 
 impl UserHelperNames {
-    fn __refield_default_a_0(&self) -> u8 {
+    fn __refield_default_a(&self) -> u8 {
         self.a + 200
     }
 }
@@ -3472,11 +3135,11 @@ impl UserHelperNames {
 fn user_methods_named_like_generated_helpers_do_not_collide() {
     let target = refield!(UserHelperNames {});
     assert_eq!(target.a, 1);
-    assert_eq!(target.__refield_default_a_0(), 201);
+    assert_eq!(target.__refield_default_a(), 201);
 }
 
 // ---------------------------------------------------------------------------
-// 33. `?Sized` structs derive cleanly
+// 32. `?Sized` structs derive cleanly
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -3524,7 +3187,7 @@ fn unsized_type_parameters_derive_and_construct() {
 }
 
 // ---------------------------------------------------------------------------
-// 34. The `impl` block's `crate` is used inside the context macro
+// 33. The `impl` block's `crate` is used inside the context macro
 // ---------------------------------------------------------------------------
 
 mod impl_crate {
@@ -3560,7 +3223,7 @@ fn impl_level_crate_argument_drives_the_context_macro() {
 }
 
 // ---------------------------------------------------------------------------
-// 35. The call site's runtime path wins over a definition-site `crate` alias
+// 34. The call site's runtime path wins over a definition-site `crate` alias
 // ---------------------------------------------------------------------------
 
 mod local_crate_alias {
@@ -3597,7 +3260,7 @@ fn facade_only_dependency_falls_back_to_the_definition_site_crate() {
 }
 
 // ---------------------------------------------------------------------------
-// 36. `cfg` on explicit fields selects the automatic field instead
+// 35. `cfg` on explicit fields selects the automatic field instead
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -3727,7 +3390,7 @@ fn cfg_explicit_field_with_a_value_source_stays_single_evaluation() {
 }
 
 // ---------------------------------------------------------------------------
-// 37. Explicit field attributes are processed by the compiler first
+// 36. Explicit field attributes are processed by the compiler first
 //
 // A written field carrying any attribute routes the construction through a
 // carrier struct, so `rustc` itself strips disabled fields and expands
@@ -4272,7 +3935,7 @@ fn facade_only_dependency_prepares_attributed_fields() {
 }
 
 // ---------------------------------------------------------------------------
-// 38. Explicit fields keep their native literal position
+// 37. Explicit fields keep their native literal position
 // ---------------------------------------------------------------------------
 
 // Written fields are emitted verbatim in the final struct literal, which is
@@ -4394,7 +4057,7 @@ mod native_positions {
 }
 
 // ---------------------------------------------------------------------------
-// 39. `#[forbid(deprecated)]` survives a clean schema
+// 38. `#[forbid(deprecated)]` survives a clean schema
 // ---------------------------------------------------------------------------
 
 mod forbid_without_deprecations {
@@ -4427,7 +4090,7 @@ mod forbid_without_deprecations {
 }
 
 // ---------------------------------------------------------------------------
-// 40. Field-less targets still evaluate their value source once
+// 39. Field-less targets still evaluate their value source once
 // ---------------------------------------------------------------------------
 
 mod field_less_targets {
@@ -4472,7 +4135,7 @@ mod field_less_targets {
 }
 
 // ---------------------------------------------------------------------------
-// 41. Conventional Rust targets keep their literal shape
+// 40. Conventional Rust targets keep their literal shape
 // ---------------------------------------------------------------------------
 
 mod literal_shapes {
@@ -4510,7 +4173,7 @@ mod literal_shapes {
 }
 
 // ---------------------------------------------------------------------------
-// 42. The written source position decides when the source is read
+// 41. The written source position decides when the source is read
 // ---------------------------------------------------------------------------
 
 mod source_position {
@@ -4770,7 +4433,7 @@ mod source_position {
 }
 
 // ---------------------------------------------------------------------------
-// 43. `Drop` targets and sources, const generics, bounds, and projections
+// 42. `Drop` targets and sources, const generics, bounds, and projections
 // ---------------------------------------------------------------------------
 
 mod drop_and_const_generic_targets {
@@ -4945,7 +4608,7 @@ mod drop_and_const_generic_targets {
 }
 
 // ---------------------------------------------------------------------------
-// 44. Borrowed value sources and attributed written fields keep their
+// 43. Borrowed value sources and attributed written fields keep their
 //     temporaries (Rust 2024 callers are covered by `tests/editions`)
 // ---------------------------------------------------------------------------
 
@@ -5019,7 +4682,7 @@ mod borrowed_sources_and_prepared_temporaries {
 }
 
 // ---------------------------------------------------------------------------
-// 45. Cleanup when a written field or the source fails
+// 44. Cleanup when a written field or the source fails
 // ---------------------------------------------------------------------------
 
 mod failure_cleanup {
@@ -5194,7 +4857,7 @@ mod failure_cleanup {
 }
 
 // ---------------------------------------------------------------------------
-// 46. Inference without an outer annotation and `Option` coercion
+// 45. Inference without an outer annotation and `Option` coercion
 // ---------------------------------------------------------------------------
 
 mod unannotated_inference {
@@ -5266,3 +4929,7 @@ mod unannotated_inference {
         assert_eq!(named.name, "anonymous");
     }
 }
+
+// ---------------------------------------------------------------------------
+// 46. Evaluation, names, references, and defaults in detail
+// ---------------------------------------------------------------------------

@@ -71,14 +71,6 @@ macro_rules! parse {
             Some(parse!(@val $stream, $ty))
         }
     };
-    (@val $stream:ident, Vec<Path>) => {
-        syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated_with(
-            &$stream,
-            syn::Path::parse_mod_style,
-        )?
-        .into_iter()
-        .collect()
-    };
     (@val $stream:ident, Vec<$ty:ident>) => {
         syn::punctuated::Punctuated::<$ty, syn::Token![,]>::parse_terminated(&$stream)?
             .into_iter()
@@ -156,34 +148,11 @@ pub(super) fn is_place(expr: &Expr) -> bool {
     }
 }
 
-/// Whether two profile paths are the same, ignoring raw-identifier prefixes.
-pub(super) fn is_same(a: &Path, b: &Path) -> bool {
-    a.leading_colon.is_some() == b.leading_colon.is_some()
-        && a.segments.len() == b.segments.len()
-        && a.segments.iter().zip(&b.segments).all(|(a, b)| {
-            a.ident.unraw() == b.ident.unraw() && a.arguments.is_none() && b.arguments.is_none()
-        })
-}
-
 pub(super) fn member_to_string(member: &Member) -> String {
     match member {
         Member::Named(ident) => ident.unraw().to_string(),
         Member::Unnamed(index) => index.index.to_string(),
     }
-}
-
-pub(super) fn path_to_string(path: &Path) -> String {
-    let mut string = String::new();
-    if path.leading_colon.is_some() {
-        string.push_str("::");
-    }
-    for (index, segment) in path.segments.iter().enumerate() {
-        if index > 0 {
-            string.push_str("::");
-        }
-        string.push_str(&segment.ident.unraw().to_string());
-    }
-    string
 }
 
 /// The member a `name` pattern gives for `target`, with `{}` replaced by the

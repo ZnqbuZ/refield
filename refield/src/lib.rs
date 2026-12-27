@@ -177,7 +177,6 @@
 //! | `skip` | field | Never reads the field from `..source`; initializes it from its default. Combine with `default = expr` to choose the value. |
 //! | `bound(...)` | field | Adds `where` predicates to the generated helper method. Parentheses syntax only. |
 //! | `const` | field, struct | Generates `const fn` helper methods. On a struct, applies to every helper. |
-//! | `on(...)` | field | Declares a rule that only applies when the call selects one of those profiles with `@name` (e.g. `on(name)` or `on(first, second)`). Multiple attributes for the same profile merge. See [Profiles](#profiles-per-call-source-rules). |
 //! | `crate = path` | struct | Redirects generated paths to a renamed or re-exported `refield` crate. |
 //!
 //! Attributes only apply to **automatically extracted** fields. A field written explicitly in the
@@ -434,78 +433,6 @@
 //! }
 //! ```
 //!
-//! ### Profiles: per-call-source rules
-//!
-//! One struct often has several raw counterparts — a fast path, a thorough path, a legacy
-//! layout — that share the target type but name fields differently. A field can
-//! declare an extra rule per **profile** with `on(...)`, selected at the call site with `@name` as
-//! the first entry of the body:
-//!
-//! ```rust
-//! use refield::{Refield, refield};
-//!
-//! struct Raw {
-//!     host: String,
-//!     fast_host: String,
-//!     port: u16,
-//! }
-//!
-//! #[derive(Refield, Debug, PartialEq)]
-//! struct Config {
-//!     #[refield(on(fast), name = "fast_host")]
-//!     host: String,
-//!     #[refield(on(fast), skip, default = 50)]
-//!     port: u16,
-//! }
-//!
-//! let raw = || Raw { host: "default".into(), fast_host: "fast".into(), port: 100 };
-//! // No profile: every field uses its default rule.
-//! assert_eq!(
-//!     refield!(Config { ..raw() }),
-//!     Config { host: "default".into(), port: 100 },
-//! );
-//! // `@fast` selects the dedicated rule wherever one is declared.
-//! assert_eq!(
-//!     refield!(Config { @fast ..raw() }),
-//!     Config { host: "fast".into(), port: 50 },
-//! );
-//! ```
-//!
-//! Attributes contribute configuration per profile. Attributes without `on(...)`
-//! contribute to the field's default rule (several such attributes are merged). Similarly,
-//! multiple attributes specifying `on(...)` for the same profile merge their configuration
-//! keys. A field that does not declare a rule for the selected profile falls back to its
-//! default rule, so a profile only needs to mention the fields it actually changes.
-//! `on(...)` uses parentheses syntax and accepts one name or a list:
-//!
-//! - `#[refield(on(alt), name = "alt_host")]`
-//! - `#[refield(on(alt, legacy), skip)]`
-//!
-//! A rule can bind several profiles at once, and a field may declare different rules for
-//! different profiles; a profile with no rule of its own inherits the field's default rule.
-//!
-//! Multiple `#[refield(on(p), ...)]` attributes for the same profile `p` merge keys across
-//! attributes, but specifying conflicting or duplicate keys (such as multiple `name = ...` on the
-//! same profile) is an error. Selecting a profile the schema never mentions is rejected at the call
-//! site:
-//!
-//! ```compile_fail
-//! use refield::{Refield, refield};
-//! #[derive(Refield)]
-//! struct Config {
-//!     #[refield(on(fast))]
-//!     port: u16,
-//! }
-//! # struct Raw { port: u16 }
-//! # let raw = Raw { port: 1 };
-//! let _ = refield!(Config { @thorough ..raw });
-//! ```
-//!
-//! The selector is written `@name` and must be the first entry of the body. The comma after it is
-//! optional: `{ @alt ..raw }`, `{ @alt, ..raw }`, `{ @alt field: 1, ..raw }`, `{ @alt raw.. }`,
-//! and `{ @alt }` are all accepted. Selecting a profile switches the `default` strategy only for fields that declare
-//! a rule for it; every other field keeps its default rule, exactly as without a selector.
-//!
 //! ## Evaluation order and temporaries
 //!
 //! The source is read where it is written, and it can be written in two positions:
@@ -733,7 +660,7 @@
 //! out of the source; the shared-reference form can only copy or clone them.
 //!
 //! `..source` must be the last element, and no comma may follow it. `source..` must be the first
-//! entry, after an optional `@profile` selector, and a comma separates it from the fields.
+//! entry, and a comma separates it from the fields.
 //!
 //! ### Nested `refield!` and cross-layer partial moves
 //!
@@ -1485,10 +1412,6 @@ extern crate self as refield;
 ///   syntax `bound(...)` is required.
 /// - `#[refield(const)]`: generates this field's helper as a `const fn`. Equivalent to the
 ///   struct-level flag, applied per field: `#[refield(const, default = ...)]`.
-/// - `#[refield(on(...))]`: declares an extra rule that applies only when the call selects that
-///   profile with `@alt` as the first entry of the body (e.g. `#[refield(on(alt), name = "...")]`
-///   or `#[refield(on(alt, legacy), ...)]`). Attributes without `on(...)` contribute to the default
-///   rule. Multiple attributes for the same profile merge their configuration keys.
 ///
 /// Attributes only affect automatic extraction; explicitly written fields bypass them.
 ///
@@ -1529,8 +1452,6 @@ pub use refield_macros::Refield;
 /// refield!(Target { field: value, shorthand, 0: value, ..source })
 /// refield!(Target { source.., field: value, shorthand, 0: value })
 /// refield!(Target::<Args> { ..source })
-/// refield!(Target { @alt field: value, ..source })
-/// refield!(Target { @alt source.., field: value })
 /// refield!(Alias as Schema { ..source })
 /// refield!(<T as Trait>::Assoc as Schema { ..source })
 /// ```
@@ -1556,9 +1477,6 @@ pub use refield_macros::Refield;
 ///   A custom `Deref` wrapper is expanded per field as a place, which would run `Deref::deref`
 ///   once per field. Write `&wrapper as &Raw..` (or `&make_wrapper() as &Raw..` for a temporary)
 ///   to pin the final `&Raw` once and read every field through it.
-/// - `@alt` selects a profile declared with `#[refield(on(alt), ...)]`. It must be the first entry
-///   of the body; the comma after it is optional (`{ @alt ..raw }`, `{ @alt, ..raw }`, and
-///   `{ @alt raw.. }` all work). Fields without a rule for `alt` keep their default rule.
 ///
 /// # Requirements
 ///
