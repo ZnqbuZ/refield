@@ -16,12 +16,13 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 use std::{env, mem, slice};
 use syn::ext::IdentExt;
-use syn::parse::Parse;
+use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     Attribute, Block, Data, DeriveInput, Error, Expr, Field, Index, Item, Member, Meta, MetaList,
-    Path, PathArguments, PathSegment, Result, Stmt, Type, TypePath, parse_str, parse2,
+    Path, PathArguments, PathSegment, Result, Stmt, Token, Type, TypePath, WherePredicate,
+    parse_str, parse2,
 };
 use unicode_ident::is_xid_continue;
 
@@ -147,6 +148,47 @@ pub fn reread<Parsed: Parse>(expr: &Expr) -> darling::Result<Parsed> {
         // A fragment of a `macro_rules!` arrives in an invisible group.
         Expr::Group(group) => reread(&group.expr),
         _ => Ok(parse2(expr.to_token_stream())?),
+    }
+}
+
+/// Code that may need more than its item promises: `where T: Trait code`.
+#[derive(Debug)]
+pub struct Bounded<Code> {
+    pub bounds: Vec<WherePredicate>,
+    pub code: Code,
+}
+
+impl<Code: Parse> Parse for Bounded<Code> {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let mut bounds = Vec::new();
+        if input.parse::<Option<Token![where]>>()?.is_some() {
+            // The code begins where no other bound does.
+            while input.fork().parse::<WherePredicate>().is_ok() {
+                bounds.push(input.parse()?);
+                if input.parse::<Option<Token![,]>>()?.is_none() {
+                    break;
+                }
+            }
+        }
+        let code = input.parse()?;
+        // On a line of its own, the code ends in a comma like any last argument.
+        input.parse::<Option<Token![,]>>()?;
+        Ok(Self { bounds, code })
+    }
+}
+
+/// Written as `key = code`, or as `key(where T: Trait code)` with bounds.
+impl<Code: Parse + From<Expr>> FromMeta for Bounded<Code> {
+    fn from_meta(meta: &Meta) -> darling::Result<Self> {
+        match meta {
+            Meta::List(list) => Ok(list.parse_args()?),
+            Meta::NameValue(value) => Ok(Self {
+                bounds: Vec::new(),
+                code: value.value.clone().into(),
+            }),
+            Meta::Path(_) => Err(darling::Error::unsupported_format("word")),
+        }
+        .map_err(|error: darling::Error| error.with_span(meta))
     }
 }
 

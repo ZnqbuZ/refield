@@ -4,9 +4,10 @@ use quote::{ToTokens, format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::{Attribute, Field, Fields, Generics, Result, Visibility};
 
-use super::args::{self, FieldArgs, StructArgs};
+use super::args::{FieldArgs, StructArgs, Thunk};
 use super::common::{
-    Errors, ToStringExt, UniqueId, block, is_const, is_deprecated, lints, member, merge, parse, qs,
+    Bounded, Errors, ToStringExt, UniqueId, block, is_const, is_deprecated, lints, member, merge,
+    parse, qs,
 };
 use super::schema::{DefaultValue, FieldIr, Schema};
 
@@ -29,9 +30,9 @@ impl FieldIr {
 
         let default = default.map(|default| match &*default {
             Override::Inherit => DefaultValue::Trait(default.span()),
-            Override::Explicit(args::Default {
-                where_clause,
-                value,
+            Override::Explicit(Bounded {
+                bounds,
+                code: Thunk(value),
             }) => {
                 let lints = lints(attrs);
                 let konst = is_const(value).then(|| quote! { const });
@@ -43,7 +44,6 @@ impl FieldIr {
                     target.to_string(),
                     span = Span::mixed_site().located_at(default.span())
                 );
-                let predicates = where_clause.iter().flat_map(|clause| &clause.predicates);
                 let body = block(value);
                 // The body is the user's expression, so only the lints of the
                 // generated signature are allowed. Lints on the generated name
@@ -62,7 +62,7 @@ impl FieldIr {
                     #[allow(private_interfaces, private_bounds)]
                     #vis #konst fn #helper(_: ::core::marker::PhantomData<Self>) -> #ty
                     where
-                        #(#predicates,)*
+                        #(#bounds,)*
                         (#ty): ::core::marker::Sized,
                     {
                         #body

@@ -1501,7 +1501,7 @@ fn private_helper_functions_resolve_at_the_definition_site() {
 // only the generated helper method requires that.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct BoundedTarget<T> {
-    #[refield(default(where T: Default { T::default() }))]
+    #[refield(default(where T: Default || T::default()))]
     value: T,
 }
 
@@ -1582,7 +1582,7 @@ fn a_default_is_const_whatever_the_other_one_is() {
 // and what the default says that it needs.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct AssociatedConstTarget<T> {
-    #[refield(default(where T: Initial { const { T::INITIAL } }))]
+    #[refield(default(where T: Initial || const { T::INITIAL }))]
     value: T,
 }
 
@@ -3071,7 +3071,7 @@ struct UnsizedHolder<T: ?Sized> {
     head: u8,
     // The helper returns the `T: ?Sized` itself by value. It requires `T` to be
     // `Sized`, so the attribute only says what the default needs.
-    #[refield(default(where T: Default { T::default() }))]
+    #[refield(default(where T: Default || T::default()))]
     tail: T,
 }
 

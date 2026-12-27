@@ -1184,13 +1184,20 @@ fn duplicate_keys_across_default_attributes_are_rejected() {
 }
 
 #[test]
-fn a_default_in_parentheses_needs_a_where_clause() {
-    for value in [quote! { 1 }, quote! { const { 1 } }, quote! {}] {
+fn a_default_in_parentheses_is_a_closure_without_parameters() {
+    for (value, expected) in [
+        (quote! { 1 }, "expected `||`"),
+        (quote! { const { 1 } }, "expected `||`"),
+        (quote! { |value| value }, "expected `||`"),
+        (quote! {}, "expected `||`"),
+        (quote! { where u8: Copy }, "expected `||`"),
+        (quote! { where u8: Copy { 1 } }, "expected `||`"),
+        (quote! { where u8: Copy || }, "expected an expression"),
+        (quote! { || 1, || 2 }, "unexpected token"),
+    ] {
         let message = derive_field_error(quote! { default(#value) });
-        assert!(message.contains("expected `where`"), "`{value}`: {message}");
+        assert!(message.contains(expected), "`{value}`: {message}");
     }
-    let message = derive_field_error(quote! { default(where u8: Copy) });
-    assert!(message.contains("expected curly braces"), "{message}");
 }
 
 #[test]
@@ -1207,9 +1214,18 @@ fn a_default_says_what_it_needs() {
     // The field, and the helper's `where` clause without `Sized`.
     for (attribute, expected) in [
         (
-            quote! { default(where T: Clone, U: Default { make() }) },
+            quote! { default(where T: Clone, U: Default || make()) },
             "whereT:Clone,U:Default,",
         ),
+        (
+            quote! { default(where T: Clone, || make(),) },
+            "whereT:Clone,",
+        ),
+        (
+            quote! { default(where for<'v> &'v T: Into<U>, 'static: 'static, || make()) },
+            "wherefor<'v>&'vT:Into<U>,'static:'static,",
+        ),
+        (quote! { default(|| make()) }, "where"),
         (quote! { default = make() }, "where"),
     ] {
         let file = derive_file(quote! {
@@ -1272,7 +1288,7 @@ fn a_default_is_const_if_it_is_a_const_block() {
         // Parentheses and braces do not matter, but anything else may run code.
         (quote! { default = ({ const { 1 } }) }, true),
         (
-            quote! { default(where u8: Make { const { u8::NEW } }) },
+            quote! { default(where u8: Make || const { u8::NEW }) },
             true,
         ),
         (quote! { default = const { 1 } + make() }, false),
@@ -1301,7 +1317,7 @@ fn it_makes_no_difference_how_a_rule_is_split_over_attributes() {
         method.sig.ident = format_ident!("helper");
         (compact(method), rule(&file, "value"))
     };
-    let keys = ["ref", "default(where T: Make { make() })"];
+    let keys = ["ref", "default(where T: Make || make())"];
     let split = keys.map(|key| format!("#[refield({key})]")).concat();
     assert_eq!(
         expand(&format!("#[refield({})]", keys.join(", "))),

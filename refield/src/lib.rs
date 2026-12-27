@@ -239,7 +239,7 @@
 //! | Attribute | Scope | Effect |
 //! | --- | --- | --- |
 //! | `ref` | field, struct | Stores `&source.field` instead of moving the field. `ref = false` moves the field although the struct says `ref`. See [Reading by reference](#reading-by-reference). |
-//! | `default` / `default = expr` / `default(where ... { ... })` | field | Initializes the field when there is no `..source`, or when it is written as `field: _`. See [When a default is used](#when-a-default-is-used). A `where` clause says what the value needs, and `const { ... }` makes it [`const`](#const-defaults). |
+//! | `default` / `default = expr` / `default(where ... \|\| expr)` | field | Initializes the field when there is no `..source`, or when it is written as `field: _`. See [When a default is used](#when-a-default-is-used). A `where` clause says what the value needs, and `const { ... }` makes it [`const`](#const-defaults). |
 //!
 //! Attributes only apply to **automatically extracted** fields. A field written explicitly in the
 //! `refield!` body is initialized with exactly the expression given. No attribute changes a value on
@@ -423,8 +423,8 @@
 //! ```
 //!
 //! Because the helper is an ordinary method, it can have a `where` clause of its own, which does not
-//! constrain the struct. It cannot follow `=`, so such a default is written in parentheses, with the
-//! value in a block:
+//! constrain the struct. It cannot follow `=`, so such a default is written in parentheses, as a
+//! closure without parameters:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -432,7 +432,7 @@
 //! #[derive(Refield, Debug, PartialEq)]
 //! struct Config<T> {
 //!     // `T` has no `Default` bound on the struct; only this helper requires it.
-//!     #[refield(default(where T: Default { T::default() }))]
+//!     #[refield(default(where T: Default || T::default()))]
 //!     fallback: T,
 //! }
 //!
@@ -466,7 +466,7 @@
 //!
 //! `const` is needed whatever the expression is, even for a literal such as `default = 60`. As
 //! everywhere in Rust, a `const` block is evaluated at compile time, so a panic in it is a compile
-//! error. In parentheses, it is inside the block: `default(where ... { const { ... } })`.
+//! error. In parentheses, it is what the closure returns: `default(where ... || const { ... })`.
 //!
 //! ### When a default is used
 //!
@@ -475,7 +475,8 @@
 //! - **Without `..source`**: unwritten fields are initialized from their defaults.
 //! - **Written as `field: _`**: the field is initialized from its default, whatever the source has.
 //!
-//! Bare `default` means `Default::default()`; `default = expr` supplies any expression.
+//! Bare `default` means `Default::default()`; `default = expr`, or `default(|| expr)`, supplies any
+//! expression.
 //!
 //! Without `..source`, the fields without a default must still be written:
 //!
@@ -1488,7 +1489,8 @@
 /// - `#[refield(default)]` / `#[refield(default = expr)]`: initializes the field when there is no
 ///   `..source`, or when it is written as `field: _`. If the value needs more than the struct
 ///   promises, a `where` clause says so
-///   (`#[refield(default(where T: Default { T::default() }))]`). A `const` block
+///   (`#[refield(default(where T: Default || T::default()))]`). Both the clause and the closure
+///   may end in a comma. A `const` block
 ///   (`#[refield(default = const { 60 })]`) can be used in a `const` context.
 ///
 /// Attributes only affect automatic extraction; explicitly written fields bypass them.

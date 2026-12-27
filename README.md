@@ -89,7 +89,7 @@ is in scope under its original name.
 | Read by reference | `#[refield(ref)]` | Stores `&raw.field`, for a view that copies nothing. Also works on the struct, where a field with `ref = false` is still moved. |
 | Default value | `#[refield(default = 60)]` | Initializes omitted fields without `..source`. |
 | `const` default | `#[refield(default = const { 60 })]` | Can be used in `const` contexts. |
-| Default with bounds | `#[refield(default(where T: Default { T::default() }))]` | Only the helper requires the bound, not the struct. |
+| Default with bounds | `#[refield(default(where T: Default \|\| T::default()))]` | Only the helper requires the bound, not the struct. |
 | Default on demand | `refield!(Config { ttl: _, ..raw })` | Takes the declared default where the source does not have the field. |
 | Type aliases | `#[refieldable] type Alias = Target;` | Adds a companion macro under the alias's name. |
 | `Self` in impls | `#[refieldable] impl Target { ... }` | Resolves `refield!(Self { ... })` to the impl's type. |
