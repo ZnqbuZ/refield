@@ -383,10 +383,7 @@ impl ConstructInput {
         };
         // Whether an automatic field reads the source outside the
         // `#[allow(deprecated)]` of a deprecated target field.
-        let reads = body.rest.is_some()
-            && automatic
-                .iter()
-                .any(|field| !field.skip && !field.deprecated);
+        let reads = body.rest.is_some() && automatic.iter().any(|field| !field.deprecated);
 
         // The value of a field that is not read from the source, if it declares
         // one.
@@ -398,18 +395,13 @@ impl ConstructInput {
             }
         };
 
-        // Each automatic field's initializer, keeping the `default` / `skip`
-        // semantics. A field with neither a source nor a default gets
-        // none and stays missing.
+        // Each automatic field's initializer. Without a source it is the
+        // default; a field that declares none gets none and stays missing.
         let fills = automatic
             .into_iter()
             .filter_map(|field| {
-                // A skipped field takes its default, which it always has. So
-                // does every field without `..rest`, which leaves nothing to
-                // extract from; a field without a default stays missing.
-                let rest = match &rest {
-                    Some(rest) if !field.skip => rest,
-                    _ => return default(field).map(|default| (field, default)),
+                let Some(rest) = &rest else {
+                    return default(field).map(|default| (field, default));
                 };
                 let read = {
                     let mut member = field.source.clone();

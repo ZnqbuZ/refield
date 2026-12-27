@@ -16,7 +16,7 @@ use super::utils::{block, combine, format, is_refield, member_to_string, parse, 
 pub(super) enum DefaultRule {
     /// No default value.
     None,
-    /// Bare `default` or `skip` without an explicit expression: expands inline to `Default::default()`.
+    /// Bare `default` without an expression: expands inline to `Default::default()`.
     Trait(Span),
     /// Custom `default = expr`: names the generated helper method.
     Method(Ident),
@@ -57,7 +57,6 @@ impl ToTokens for DefaultRule {
 pub(super) struct FieldIr {
     pub(super) target: Member,
     pub(super) source: Member,
-    pub(super) skip: bool,
     pub(super) default: DefaultRule,
     /// Whether the target field carries `#[deprecated]`. The definition site is
     /// the only place this can be observed: at the call site the macro would
@@ -109,11 +108,9 @@ impl FieldIr {
             args
         };
 
-        let skip = args.skip.is_present();
-        let source = match (&args.name, &base.name) {
-            (Some(name), _) => format(name, &target)?,
-            (None, Some(name)) if !skip => format(name, &target)?,
-            _ => target.clone(),
+        let source = match args.name.as_ref().or(base.name.as_ref()) {
+            Some(name) => format(name, &target)?,
+            None => target.clone(),
         };
         let default = match &args.default {
             Some(default) => match &**default {
@@ -157,7 +154,6 @@ impl FieldIr {
                     DefaultRule::Method(ident)
                 }
             },
-            None if skip => DefaultRule::Trait(args.skip.span()),
             None => DefaultRule::None,
         };
         // Only the path's last segment is compared, so renamed imports
@@ -174,7 +170,6 @@ impl FieldIr {
         Ok(Self {
             target,
             source,
-            skip,
             default,
             deprecated,
         })
@@ -221,7 +216,6 @@ impl Parse for FieldIr {
         parse!(input => {
             target: Member,
             source: Member,
-            skip: bool,
             (default: DefaultRule),
             deprecated: bool,
         })
@@ -233,10 +227,9 @@ impl ToTokens for FieldIr {
         let Self {
             target,
             source,
-            skip,
             default,
             deprecated,
         } = self;
-        tokens.extend(quote! { { #target, #source, #skip, (#default), #deprecated } });
+        tokens.extend(quote! { { #target, #source, (#default), #deprecated } });
     }
 }

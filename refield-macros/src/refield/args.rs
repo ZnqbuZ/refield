@@ -120,25 +120,12 @@ pub(super) struct ImplArgs {
 }
 
 #[derive(Debug, Default, Deref, FromMeta)]
-#[darling(default, and_then = Self::finalize)]
+#[darling(default)]
 pub(super) struct FieldArgs {
     #[deref]
     #[darling(flatten)]
     pub(super) general: GeneralArgs,
-    pub(super) skip: Flag,
     pub(super) default: Option<SpannedValue<Override<PreservedStrExpr>>>,
     #[darling(multiple, rename = "bound")]
     pub(super) bounds: Vec<Bounds>,
-}
-
-impl FieldArgs {
-    fn finalize(self) -> darling::Result<Self> {
-        if self.skip.is_present() && self.name.is_some() {
-            return Err(
-                darling::Error::custom("`skip` can only be combined with `default`")
-                    .with_span(&self.skip.span()),
-            );
-        }
-        Ok(self)
-    }
 }

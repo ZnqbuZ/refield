@@ -173,14 +173,13 @@
 //! | Attribute | Scope | Effect |
 //! | --- | --- | --- |
 //! | `name = "..."` | field, struct | Reads the automatic value from a differently named source field. `{}` expands to the target field's name. On a struct, applies to every automatic field. |
-//! | `default` / `default = expr` | field | Fills an omitted or skipped field: initializes the field when there is no `..source`, when marked `skip`, or when written as `field: _`. |
-//! | `skip` | field | Never reads the field from `..source`; initializes it from its default. Combine with `default = expr` to choose the value. |
+//! | `default` / `default = expr` | field | Initializes the field when there is no `..source`, or when it is written as `field: _`. See [When a default is used](#when-a-default-is-used). |
 //! | `bound(...)` | field | Adds `where` predicates to the generated helper method. Parentheses syntax only. |
 //! | `const` | field, struct | Generates `const fn` helper methods. On a struct, applies to every helper. |
 //! | `crate = path` | struct | Redirects generated paths to a renamed or re-exported `refield` crate. |
 //!
 //! Attributes only apply to **automatically extracted** fields. A field written explicitly in the
-//! `refield!` body is initialized with exactly the expression given, bypassing `default` and `skip`.
+//! `refield!` body is initialized with exactly the expression given, bypassing `default`.
 //! No attribute changes a value on the way.
 //!
 //! An explicit field keeps its own `#[cfg(...)]` / `#[cfg_attr(..., cfg(...))]`: when the
@@ -231,8 +230,8 @@
 //! assert_eq!(config, Config { port: 8080, name: "node".into() });
 //! ```
 //!
-//! The same attributes can be written per field. A field-level `name` or `skip` **overrides** the struct-level default for that field, and a `skip` field reads nothing, so no
-//! struct-level pattern applies to it:
+//! The same attributes can be written per field. A field-level `name` **overrides** the struct-level one
+//! for that field:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -363,51 +362,16 @@
 //! it needs no `const` flag. The flag is required when the expression calls something that is
 //! not itself a literal.
 //!
-//! `default` fills a field when there is no source value:
+//! ### When a default is used
+//!
+//! `default` fills a field that is not read from the source:
 //!
 //! - **Without `..source`**: unwritten fields are initialized from their defaults.
-//! - **With `..source` and `skip`**: the field is not read, and initialized from its default.
 //! - **Written as `field: _`**: the field is initialized from its default, whatever the source has.
 //!
 //! Bare `default` means `Default::default()`; `default = expr` supplies any expression.
-//! `skip` implies `default` and removes the field from extraction entirely, which is useful for
-//! derived or cached values that the source never contains:
 //!
-//! ```rust
-//! use refield::{Refield, refield};
-//!
-//! struct Raw {
-//!     ttl: u32,
-//!     hosts: Vec<&'static str>,
-//! }
-//!
-//! #[derive(Refield, Debug, PartialEq)]
-//! struct Config {
-//!     #[refield(default = 60)]
-//!     ttl: u32,
-//!     #[refield(skip, default)]
-//!     retries: u32,
-//!     hosts: Vec<&'static str>,
-//!     #[refield(skip, default = String::from("generated"))]
-//!     tag: String,
-//!     #[refield(skip)]
-//!     hits: usize,
-//! }
-//!
-//! let config = refield!(Config {
-//!     ..Raw { ttl: 30, hosts: vec!["a", "b"] }
-//! });
-//! assert_eq!(config, Config {
-//!     ttl: 30,
-//!     retries: 0,
-//!     hosts: vec!["a", "b"],
-//!     tag: "generated".into(),
-//!     hits: 0,
-//! });
-//! ```
-//!
-//! Without `..source`, defaults fill the fields that are not written. The remaining fields must
-//! still be provided explicitly:
+//! Without `..source`, the fields without a default must still be written:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -423,8 +387,9 @@
 //! assert_eq!(config, Config { host: "localhost".into(), port: 8080 });
 //! ```
 //!
-//! A field without `skip` is read from `..source`. Where a source does not have it, write `_` to
-//! take the declared default anyway, instead of repeating it:
+//! With `..source`, every unwritten field is read from it, whether it has a default or not. Where a
+//! source does not have a field, or has another value than you want, write `_` to take the default
+//! instead of repeating it:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -436,26 +401,21 @@
 //!     host: String,
 //!     #[refield(default = 60)]
 //!     ttl: u32,
+//!     #[refield(default)]
+//!     hits: usize,
 //! }
 //!
 //! let raw = Raw { host: "localhost".into() };
-//! let config = refield!(Config { ttl: _, ..raw });
-//! assert_eq!(config, Config { host: "localhost".into(), ttl: 60 });
+//! let config = refield!(Config { ttl: _, hits: 42, ..raw });
+//! assert_eq!(config, Config { host: "localhost".into(), ttl: 60, hits: 42 });
+//!
+//! // An update of the same type keeps what is not written, like native update syntax.
+//! let config = refield!(Config { ttl: 10, ..config });
+//! assert_eq!(config, Config { host: "localhost".into(), ttl: 10, hits: 42 });
 //! ```
 //!
 //! `_` counts as a written field: it is evaluated where it is written, and it is an error for a
 //! field that declares no default.
-//!
-//! `skip` may only be combined with `default`:
-//!
-//! ```compile_fail
-//! use refield::Refield;
-//! #[derive(Refield)]
-//! struct Config {
-//!     #[refield(skip, name = "raw_port")]
-//!     port: u16,
-//! }
-//! ```
 //!
 //! ## Evaluation order and temporaries
 //!
@@ -1411,8 +1371,8 @@ extern crate self as refield;
 ///
 /// ## Struct-level attributes
 ///
-/// Struct-level defaults apply to every automatic field; a field-level `name` or `skip` overrides
-/// them for that field.
+/// A struct-level `name` applies to every automatic field; a field-level one overrides it for that
+/// field.
 ///
 /// - `#[refield(name = "...")]`: reads every automatic field from a differently named source.
 ///   `{}` expands to each target field's name, so one pattern covers a whole struct.
@@ -1427,10 +1387,7 @@ extern crate self as refield;
 /// - `#[refield(name = "...")]`: reads the automatic value from a differently named source field.
 ///   `{}` expands to the target field's name; numeric names select tuple fields and vice versa.
 /// - `#[refield(default)]` / `#[refield(default = expr)]`: initializes the field when there is no
-///   `..source`, when it is written as `field: _`, or when combined with `skip`.
-/// - `#[refield(skip)]`: never reads the field from `..source` and initializes it with
-///   `Default::default()`. Combine with `default = expr` to choose the value. `skip` cannot be
-///   combined with `name`.
+///   `..source`, or when it is written as `field: _`.
 /// - `#[refield(bound(T: Trait))]`: adds `where` predicates to the helper method generated for this
 ///   field's `default` expression, without constraining the struct itself. Parentheses
 ///   syntax `bound(...)` is required.

@@ -31,7 +31,7 @@ reference and has an example for every feature.
   `Clone` or a conversion trait, and only a `default` that you ask for needs `Default`.
 - **Fallible conversions fit naturally.** Write `port: raw.port.parse()?` and let the rest
   of the fields flow across with `..raw`, including inside `TryFrom` implementations.
-- **Declarative extraction.** `name`, `default`, and `skip` say once where each field comes
+- **Declarative extraction.** `name` and `default` say once where each field comes
   from.
 - **Any struct shape.** Named, tuple, and unit structs, and mappings between them;
   generics, type aliases, `const fn`, and `no_std`.
@@ -88,9 +88,8 @@ is in scope under its original name.
 | Rename the source | `#[refield(name = "raw_{}")]` | Reads `raw_port` for `port`; `{}` expands to the field name. On a struct, applies to every automatic field. |
 | Per-field bounds | `#[refield(bound(T: Trait))]` | Adds `where` predicates to the generated helper, without constraining the struct. Parentheses syntax only. |
 | `const` helpers | `#[refield(const)]`, `#[refieldable(const)]` | Generates `const fn` default helpers, so the call works in `const` contexts. |
-| Default value | `#[refield(default = 60)]` | Initializes omitted fields without `..source`, or when marked `skip`. |
+| Default value | `#[refield(default = 60)]` | Initializes omitted fields without `..source`. |
 | Default on demand | `refield!(Config { ttl: _, ..raw })` | Takes the declared default where the source does not have the field. |
-| Skip + default | `#[refield(skip, default = expr)]` | Never reads the source; initializes from the default. |
 | Type aliases | `#[refieldable] type Alias = Target;` | Adds a companion macro under the alias's name. |
 | `Self` in impls | `#[refieldable] impl Target { ... }` | Resolves `refield!(Self { ... })` to the impl's type. |
 | Associated types | `refield!(<T as Trait>::Assoc as Schema { ..raw })` | Names the schema explicitly; an annotated `impl` resolves `Self::Assoc` for you, and the schema identity check rejects the wrong type. |

@@ -79,7 +79,7 @@ fn works_in_const_fn() {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Field attributes: `name`, `default`, `skip`
+// 2. Field attributes: `name` and `default`
 // ---------------------------------------------------------------------------
 
 struct RawConfig {
@@ -99,14 +99,14 @@ struct ParsedConfig {
     zones: Vec<String>,
     #[refield(name = "raw_{}")]
     port: u16,
-    #[refield(skip, default = String::from("cached"))]
+    #[refield(default = String::from("cached"))]
     cache_tag: String,
-    #[refield(skip)]
+    #[refield(default)]
     hits: usize,
 }
 
 #[test]
-fn field_attributes_rename_default_and_skip_as_configured() {
+fn field_attributes_rename_and_default_as_configured() {
     let raw = RawConfig {
         origin: Some("example.com.".into()),
         ttl: 300,
@@ -115,7 +115,12 @@ fn field_attributes_rename_default_and_skip_as_configured() {
     };
 
     let origin = raw.origin.unwrap();
-    let parsed = refield!(ParsedConfig { origin, ..raw });
+    let parsed = refield!(ParsedConfig {
+        origin,
+        cache_tag: _,
+        hits: _,
+        ..raw
+    });
 
     assert_eq!(
         parsed,
@@ -129,7 +134,7 @@ fn field_attributes_rename_default_and_skip_as_configured() {
         }
     );
 
-    // Explicitly overriding defaulted or skipped fields bypasses the auto rules.
+    // Explicitly overriding a field bypasses its rules.
     let raw2 = RawConfig {
         origin: None,
         ttl: 60,
@@ -382,6 +387,7 @@ impl<T: From<u8>> From<GenericRaw<T>> for models::nested::GenericModel<T, String
         // Test both `refield!(Self { ... })` and nested `refield!(Self { ... })`
         let base = refield!(Self {
             first: T::from(10),
+            tag: _,
             ..raw
         });
         refield!(Self {
@@ -399,7 +405,7 @@ fn generics_type_aliases_and_impl_self_work() {
         raw_second: "hello".into(),
     };
     // Both `Type<Args> { ... }` (without `::`) and `Type::<Args> { ... }` work!
-    let m1 = refield!(models::nested::GenericModel < i32, String > { ..raw });
+    let m1 = refield!(models::nested::GenericModel < i32, String > { tag: _, ..raw });
     assert_eq!(m1.first, 42);
     assert_eq!(m1.second, "hello");
     assert_eq!(m1.tag, 99);
@@ -408,7 +414,7 @@ fn generics_type_aliases_and_impl_self_work() {
         first: 7_i64,
         raw_second: "world".into(),
     };
-    let m2 = refield!(LocalSpecialized::<i64> { ..raw2 });
+    let m2 = refield!(LocalSpecialized::<i64> { tag: _, ..raw2 });
     assert_eq!(m2.first, 7);
     assert_eq!(m2.second, "world");
     assert_eq!(m2.tag, 99);
@@ -418,7 +424,7 @@ fn generics_type_aliases_and_impl_self_work() {
         first: 5_i64,
         raw_second: "chained".into(),
     };
-    let m3 = refield!(models::ChainedAlias { ..raw3 });
+    let m3 = refield!(models::ChainedAlias { tag: _, ..raw3 });
     assert_eq!(m3.first, 5_i64);
     assert_eq!(m3.second, "chained");
 
@@ -428,7 +434,7 @@ fn generics_type_aliases_and_impl_self_work() {
         first: 8_i64,
         raw_second: "explicit-as".into(),
     };
-    let m4 = refield!(UnannotatedAlias as models::nested::GenericModel { ..raw4 });
+    let m4 = refield!(UnannotatedAlias as models::nested::GenericModel { tag: _, ..raw4 });
     assert_eq!(m4.first, 8_i64);
     assert_eq!(m4.second, "explicit-as");
 
@@ -597,19 +603,17 @@ fn make_default(log: &'static EventLog) -> i32 {
 struct DeferredTarget {
     a: i32,
     b: i32,
-    #[refield(skip, default = make_default(&LOG))]
+    #[refield(default = make_default(&LOG))]
     c: i32,
 }
 
 #[test]
-fn value_rest_is_dropped_after_automatic_defaults_run() {
+fn value_rest_is_dropped_after_defaults_run() {
     LOG.take();
 
-    // Every remaining field is either explicitly provided (`a`, `b`) or
-    // skipped with a default (`c`), so nothing is read from `make_raw(&LOG)..`.
-    // The source is still evaluated first and must stay alive until the
-    // automatic default expression and the explicit fields have run, so it is
-    // dropped only at the end of the expansion.
+    // Every field is written, so nothing is read from `make_raw(&LOG)..`. The
+    // source is still evaluated first and stays alive until all of them have run,
+    // so it is dropped only at the end of the expansion.
     let target = refield!(DeferredTarget {
         make_raw(&LOG)..,
         a: {
@@ -617,12 +621,13 @@ fn value_rest_is_dropped_after_automatic_defaults_run() {
             10
         },
         b: 20,
+        c: _,
     });
 
     assert_eq!(target, DeferredTarget { a: 10, b: 20, c: 7 });
     assert_eq!(
         LOG.take(),
-        vec!["make_raw", "make_default", "explicit field", "drop raw"]
+        vec!["make_raw", "explicit field", "make_default", "drop raw"]
     );
 }
 
@@ -814,7 +819,7 @@ struct NoRestTarget {
     a: i32,
     #[refield(default = 7)]
     b: i32,
-    #[refield(skip, default = String::from("skipped"))]
+    #[refield(default = String::from("default"))]
     c: String,
 }
 
@@ -827,7 +832,7 @@ fn defaults_fill_fields_when_rest_is_omitted() {
         NoRestTarget {
             a: 1,
             b: 7,
-            c: "skipped".into(),
+            c: "default".into(),
         }
     );
 }
@@ -1452,13 +1457,12 @@ fn schema_check_preserves_generic_inference_of_the_requested_type() {
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct GenericDefaultTarget<T: Default> {
     a: i32,
-    #[refield(skip, default = T::default())]
+    #[refield(default = T::default())]
     b: T,
-    #[refield(skip, default = Vec::<T>::new())]
+    #[refield(default = Vec::<T>::new())]
     c: Vec<T>,
 }
 
-#[allow(dead_code)]
 struct GenericDefaultRaw {
     a: i32,
 }
@@ -1467,7 +1471,8 @@ struct GenericDefaultRaw {
 fn generic_default_expressions_resolve_struct_type_parameters() {
     let target = refield!(GenericDefaultTarget::<String> {
         GenericDefaultRaw { a: 1 }..,
-        a: 1,
+        b: _,
+        c: _,
     });
     assert_eq!(
         target,
@@ -1480,8 +1485,8 @@ fn generic_default_expressions_resolve_struct_type_parameters() {
 
     let target = refield!(GenericDefaultTarget::<u32> {
         GenericDefaultRaw { a: 2 }..,
-        a: 2,
         b: 9,
+        c: _,
     });
     assert_eq!(
         target,
@@ -1506,7 +1511,7 @@ mod private_helpers {
     #[derive(Refield, Debug, PartialEq, Eq)]
     pub struct CrossModConfig {
         pub tag: String,
-        #[refield(skip, default = fallback_port())]
+        #[refield(default = fallback_port())]
         pub port: u16,
     }
 }
@@ -1518,7 +1523,7 @@ struct CrossModRaw {
 #[test]
 fn private_helper_functions_resolve_at_the_definition_site() {
     let raw = CrossModRaw { tag: "node".into() };
-    let config = refield!(private_helpers::CrossModConfig { ..raw });
+    let config = refield!(private_helpers::CrossModConfig { port: _, ..raw });
     assert_eq!(
         config,
         private_helpers::CrossModConfig {
@@ -1565,19 +1570,19 @@ const fn const_double(value: u16) -> u16 {
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct ConstHelperTarget {
     doubled: u16,
-    #[refield(skip, const, default = const_double(2) + 1)]
+    #[refield(const, default = const_double(2) + 1)]
     port: u16,
 }
 
-#[allow(dead_code)]
 struct ConstHelperRaw {
     doubled: u16,
 }
 
 const CONST_HELPER: ConstHelperTarget = refield!(ConstHelperTarget {
-    ..ConstHelperRaw {
+    ConstHelperRaw {
         doubled: const_double(21),
-    }
+    }..,
+    port: _,
 });
 
 #[test]
@@ -1596,12 +1601,13 @@ fn const_helpers_evaluate_in_const_contexts() {
 #[refield(const)]
 struct StructConstTarget {
     doubled: u16,
-    #[refield(skip, default = const_double(3) + 1)]
+    #[refield(default = const_double(3) + 1)]
     port: u16,
 }
 
 const STRUCT_CONST: StructConstTarget = refield!(StructConstTarget {
-    ..ConstHelperRaw { doubled: 4 }
+    ConstHelperRaw { doubled: 4 }..,
+    port: _,
 });
 
 #[test]
@@ -1637,11 +1643,12 @@ fn helpers_resolve_through_type_aliases() {
 #[derive(Debug, PartialEq, Eq)]
 struct ProcConstTarget {
     doubled: u16,
-    #[refield(skip, default = const_double(3))]
+    #[refield(default = const_double(3))]
     port: u16,
 }
 const PROC_CONST: ProcConstTarget = refield!(ProcConstTarget {
-    ..ConstHelperRaw { doubled: 3 }
+    ConstHelperRaw { doubled: 3 }..,
+    port: _,
 });
 
 #[test]
@@ -2115,7 +2122,7 @@ struct PanicRaw {
 #[derive(Refield)]
 struct PanicTarget {
     a: DropLogger,
-    #[refield(skip, default = panic!("no value for b"))]
+    #[refield(default = panic!("no value for b"))]
     b: DropLogger,
 }
 
@@ -2124,7 +2131,7 @@ struct PanicTarget {
 // let edition-2024 disjoint capture move `a` and `b` separately and leave
 // `spare` to the caller.
 fn build_panicking(raw: PanicRaw) {
-    let _ = refield!(PanicTarget { ..raw });
+    let _ = refield!(PanicTarget { raw.., b: _ });
 }
 
 #[test]
@@ -2883,33 +2890,7 @@ fn struct_level_name_maps_tuple_fields_to_named_sources() {
     assert_eq!(target, StructNameTuple(3, "tuple".into()));
 }
 
-#[test]
-fn struct_level_name_does_not_apply_to_skipped_fields() {
-    #[derive(Refield, Debug, PartialEq, Eq)]
-    #[refield(name = "raw_{}")]
-    struct Target {
-        port: u32,
-        #[refield(skip, default = String::from("skipped"))]
-        name: String,
-    }
-
-    #[allow(dead_code)]
-    struct Raw {
-        raw_port: u32,
-        raw_name: &'static str,
-    }
-
-    let target = refield!(Target {
-        ..Raw {
-            raw_port: 7,
-            raw_name: "unused"
-        }
-    });
-    assert_eq!(target.port, 7);
-    assert_eq!(target.name, "skipped");
-}
-
-// Field-level `name` and `skip` each override the struct-level default.
+// A field-level `name` overrides the struct-level one.
 #[derive(Refield, Debug, PartialEq, Eq)]
 #[refield(name = "raw_{}")]
 struct OverrideTarget {
@@ -2918,9 +2899,6 @@ struct OverrideTarget {
     first: u8,
     // The struct-level `name` applies here because the field names no rule.
     second: u8,
-    // `skip` override: never read the source at all.
-    #[refield(skip, default = 9)]
-    third: u8,
 }
 
 #[test]
@@ -2930,7 +2908,6 @@ fn field_level_attributes_override_struct_level_defaults() {
         direct: u8,
         raw_first: u8,
         raw_second: u8,
-        raw_third: u8,
     }
 
     let target = refield!(OverrideTarget {
@@ -2938,7 +2915,6 @@ fn field_level_attributes_override_struct_level_defaults() {
             direct: 1,
             raw_first: 2,
             raw_second: 3,
-            raw_third: 4,
         }
     });
     assert_eq!(
@@ -2946,7 +2922,6 @@ fn field_level_attributes_override_struct_level_defaults() {
         OverrideTarget {
             first: 1,
             second: 3,
-            third: 9,
         }
     );
 }
@@ -3668,12 +3643,13 @@ fn value_rest_with_attributes_keeps_evaluation_and_drop_order() {
             10
         },
         b: 20,
+        c: _,
     });
 
     assert_eq!(target, DeferredTarget { a: 10, b: 20, c: 7 });
     assert_eq!(
         LOG.take(),
-        vec!["make_raw", "make_default", "explicit field", "drop raw"]
+        vec!["make_raw", "explicit field", "make_default", "drop raw"]
     );
 }
 
@@ -4547,7 +4523,7 @@ mod drop_and_const_generic_targets {
         body: C::Wire,
         header: &'a str,
         bytes: [u8; N],
-        #[refield(skip, default)]
+        #[refield(default)]
         codec: PhantomData<C>,
     }
 
@@ -4565,6 +4541,7 @@ mod drop_and_const_generic_targets {
                 bytes: [1, 2],
             }..,
             header: &header,
+            codec: _,
         });
         assert_eq!(
             (message.body.as_str(), message.header, message.bytes),

@@ -41,7 +41,7 @@ pub mod nested {
         pub first: T,
         #[refield(name = "raw_{}")]
         pub second: U,
-        #[refield(skip, default = 99)]
+        #[refield(default = 99)]
         pub tag: u32,
     }
 

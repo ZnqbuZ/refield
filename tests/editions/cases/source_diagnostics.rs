@@ -63,7 +63,7 @@ mod clean {
     pub struct Helped {
         #[refield(default = 1)]
         pub a: u8,
-        #[refield(skip, default = 7)]
+        #[refield(default = 7)]
         pub c: u8,
     }
 }
@@ -82,7 +82,7 @@ fn main() {
     #[cfg(primitive)]
     let _ = refield!(Target { 5u8.. });
     let small = Small { a: 1 };
-    let helped = refield!(clean::Helped { ..small });
+    let helped = refield!(clean::Helped { c: _, ..small });
     assert_eq!((helped.a, helped.c), (1, 7));
     let target = refield!(Target { ..raw });
     assert_eq!((target.a, target.b.len()), (1, 0));
