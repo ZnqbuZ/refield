@@ -10,11 +10,11 @@ use syn::{
     Type, TypePath, Visibility, WhereClause, braced,
 };
 
-use super::field::{DefaultValue, FieldIr};
+use super::field::{DefaultValue, FieldIr, Schema};
 use super::utils::{ToStringExt, UniqueId, is_place, lints, parse, qs};
 
 /// The companion macro of a `#[derive(Refield)]` struct or of a
-/// `#[refieldable] type` alias, which hands its schema to `construct!`.
+/// `#[refieldable] type` alias, which hands its [`Schema`] to `construct!`.
 ///
 /// Both carry the same schema; the only difference is which constructor the
 /// direct (body-only) arm uses. An alias calls its target's `@__refield_alias`
@@ -24,7 +24,7 @@ pub(super) struct Companion {
     pub(super) vis: Visibility,
     pub(super) ident: Ident,
     pub(super) check: Ident,
-    pub(super) schema: TokenStream,
+    pub(super) schema: Schema,
 }
 
 impl Parse for Companion {
@@ -33,7 +33,7 @@ impl Parse for Companion {
             (vis: Visibility),
             ident: Ident,
             check: Ident,
-            [schema: TokenStream],
+            [schema: Schema],
         )
     }
 }
@@ -287,7 +287,7 @@ impl Parse for ConstructBody {
 /// A `construct!` request, and the expression it expands to.
 pub(super) struct ConstructInput {
     check: Ident,
-    schema: Vec<FieldIr>,
+    schema: Schema,
     requested: TokenStream,
     constructor: TokenStream,
     pub(super) body: ConstructBody,
@@ -323,6 +323,7 @@ impl ConstructInput {
                 .map(|entry| entry.member.to_string())
                 .collect::<HashSet<_>>();
             schema
+                .fields
                 .iter()
                 .filter(|field| !written.contains(&field.target.to_string()))
                 .collect::<Vec<_>>()
@@ -426,7 +427,11 @@ impl ConstructInput {
             FieldValue {
                 expr: Expr::Verbatim({
                     let name = field.member.to_string();
-                    match schema.iter().find(|field| field.target.to_string() == name) {
+                    match schema
+                        .fields
+                        .iter()
+                        .find(|field| field.target.to_string() == name)
+                    {
                         Some(target) => self.default(target, &marker).unwrap_or_else(|| {
                             let message = format!(
                                 "`{name}` declares no default for `_` to take; \
@@ -500,13 +505,10 @@ impl ConstructInput {
     /// The default that `field` declares.
     fn default(&self, field: &FieldIr, marker: &Ident) -> Option<TokenStream> {
         let requested = &self.requested;
-        match &field.default {
-            DefaultValue::None => None,
-            DefaultValue::Trait(span) => Some(qs! { *span => ::core::default::Default::default() }),
-            DefaultValue::Helper(helper) => {
-                Some(qs! { helper.span() => #requested::#helper(#marker) })
-            }
-        }
+        Some(match field.default.as_ref()? {
+            DefaultValue::Trait(span) => qs! { *span => ::core::default::Default::default() },
+            DefaultValue::Helper(helper) => qs! { helper.span() => #requested::#helper(#marker) },
+        })
     }
 }
 
@@ -514,7 +516,7 @@ impl Parse for ConstructInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         parse!(input =>
             check: Ident,
-            [schema: Vec<FieldIr>],
+            [schema: Schema],
             (requested: TokenStream),
             (constructor: TokenStream),
             {body: ConstructBody},

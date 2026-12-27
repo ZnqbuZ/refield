@@ -16,7 +16,7 @@ use syn::{
 
 use args::AliasArgs;
 use codegen::{CallInput, Companion, ConstructInput, PreparedConstruct};
-use field::FieldIr;
+use field::Schema;
 use utils::{
     Errors, UniqueId, associated, attributed, bare, carried, carry, concrete, is_refield, is_self,
     lints, nominal, qs, retain, turbofish,
@@ -127,7 +127,7 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         UniqueId::new(&input.ident, &raw),
         span = Span::mixed_site()
     );
-    let (fields, helpers) = FieldIr::extract(&data.fields, &input.attrs, &check)?;
+    let (schema, helpers) = Schema::extract(&data.fields, &input.attrs, &check)?;
 
     // The schema identity method and every field helper live on the struct
     // itself, so custom `default` expressions evaluate in the definition
@@ -171,7 +171,7 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         vis: input.vis,
         ident: input.ident,
         check,
-        schema: quote! { #(#fields,)* },
+        schema,
     };
 
     Ok(quote! {

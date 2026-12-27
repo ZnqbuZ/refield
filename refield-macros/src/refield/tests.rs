@@ -1,5 +1,7 @@
 use super::*;
+use proc_macro2::{Delimiter, TokenTree};
 use quote::{ToTokens, quote};
+use utils::ToStringExt;
 
 fn error_message<T, E: std::fmt::Display>(result: std::result::Result<T, E>) -> String {
     match result {
@@ -11,8 +13,8 @@ fn error_message<T, E: std::fmt::Display>(result: std::result::Result<T, E>) -> 
 /// Expand a derive and parse the generated items back with `syn`, so the
 /// tests can inspect the inherent impl block and the companion macro.
 fn derive_file(input: TokenStream) -> syn::File {
-    let output = derive(input).expect("derive should expand");
-    parse2::<syn::File>(output).expect("generated output should parse as items")
+    parse2(derive(input).expect("derive should expand"))
+        .expect("generated output should parse as items")
 }
 
 fn derived_impl(file: &syn::File) -> &syn::ItemImpl {
@@ -81,6 +83,41 @@ fn companion_macro<'f>(file: &'f syn::File, struct_name: &str) -> &'f syn::ItemM
             _ => None,
         })
         .expect("every derive emits a companion macro")
+}
+
+/// The schema in the companion macro of `Sample`, parsed like in a construction.
+fn schema(file: &syn::File) -> Schema {
+    fn bracketed(tokens: TokenStream) -> Option<TokenStream> {
+        tokens.into_iter().find_map(|tree| match tree {
+            TokenTree::Group(group) if group.delimiter() == Delimiter::Bracket => {
+                Some(group.stream())
+            }
+            TokenTree::Group(group) => bracketed(group.stream()),
+            _ => None,
+        })
+    }
+
+    let arms = companion_macro(file, "Sample").mac.tokens.clone();
+    let schema = bracketed(arms).expect("the companion macro has the schema in brackets");
+    parse2(schema).expect("the schema parses back")
+}
+
+/// What a field of `Sample` reads and its default, with `-` for nothing. The
+/// helpers are named without the common prefix, and everything without `r#`.
+fn rule(file: &syn::File, field: &str) -> String {
+    let schema = schema(file);
+    let field = schema
+        .fields
+        .iter()
+        .find(|candidate| candidate.target.to_string() == field)
+        .unwrap_or_else(|| panic!("no field `{field}` in the schema"));
+    let read = if field.r#ref { "ref" } else { "move" };
+    let check = check_method(derived_impl(file)).sig.ident.to_string();
+    let default = match &*compact(&field.default) {
+        "" => "-".to_owned(),
+        default => default.replace(&check, ""),
+    };
+    format!("{read} {default}")
 }
 
 fn companion_macro_ident(file: &syn::File, struct_name: &str) -> String {
@@ -370,49 +407,18 @@ fn call_accepts_associated_types_with_schema() {
 fn schema_field_parses_back_into_the_shared_model() {
     let file = derive_file(quote! {
         struct Sample {
-            #[refield(default = 1)]
+            #[refield(ref, default = 1)]
             value: u8,
+            #[refield(default)]
             other: u8,
         }
     });
-    let schema = companion_macro(&file, "Sample").mac.tokens.to_string();
-    // The schema is written by `FieldIr::to_tokens` itself; parsing the
-    // rendered entries back proves both halves agree.
-    let start = schema.find('[').expect("the schema has fields") + 1;
-    let mut depth = 1_i32;
-    let mut end = start;
-    for (index, ch) in schema[start..].char_indices() {
-        match ch {
-            '[' => depth += 1,
-            ']' => {
-                depth -= 1;
-                if depth == 0 {
-                    end = start + index;
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-    let fields: TokenStream = schema[start..end]
-        .parse()
-        .expect("the rendered schema is a token stream");
-    let parsed = syn::parse::Parser::parse2(
-        |input: syn::parse::ParseStream<'_>| {
-            let mut fields = Vec::new();
-            while !input.is_empty() {
-                fields.push(input.parse::<field::FieldIr>()?);
-                let _ = input.parse::<syn::Token![,]>();
-            }
-            Ok(fields)
-        },
-        fields,
-    )
-    .expect("the rendered schema parses back");
-    assert_eq!(parsed.len(), 2);
+    let schema = schema(&file);
+    let targets = schema.fields.iter().map(|field| compact(&field.target));
     // Raw identifiers are the same field in every edition.
-    assert_eq!(parsed[0].target.to_token_stream().to_string(), "r#value");
-    assert_eq!(parsed[1].target.to_token_stream().to_string(), "r#other");
+    assert_eq!(targets.collect::<Vec<_>>(), ["r#value", "r#other"]);
+    assert_eq!(rule(&file, "value"), "ref _default_value");
+    assert_eq!(rule(&file, "other"), "move default");
 }
 
 // -----------------------------------------------------------------------
@@ -605,7 +611,7 @@ fn a_placeholder_takes_the_default_that_the_field_declares() {
             output.contains("value : :: core :: default :: Default :: default ()"),
             "`{output}`"
         );
-        let output = expand(quote! { fn make }, placeholder.clone());
+        let output = expand(quote! { make }, placeholder.clone());
         assert!(
             output.contains("value : Sample :: make (__refield_marker)"),
             "`{output}`"
@@ -1155,6 +1161,26 @@ fn a_default_is_const_if_it_is_a_const_block() {
 }
 
 #[test]
+fn it_makes_no_difference_how_a_rule_is_split_over_attributes() {
+    let expand = |attributes: &str| {
+        let file = derive_file(
+            format!("struct Sample<T> {{ {attributes} value: T }}")
+                .parse()
+                .unwrap(),
+        );
+        let mut method = helper_method(derived_impl(&file), "__refield_default_value").clone();
+        method.sig.ident = format_ident!("helper");
+        (compact(method), rule(&file, "value"))
+    };
+    let keys = ["ref", "default(where T: Make { make() })"];
+    let split = keys.map(|key| format!("#[refield({key})]")).concat();
+    assert_eq!(
+        expand(&format!("#[refield({})]", keys.join(", "))),
+        expand(&split)
+    );
+}
+
+#[test]
 fn a_field_says_whether_to_borrow() {
     let file = derive_file(quote! {
         #[refield(ref)]
@@ -1164,9 +1190,8 @@ fn a_field_says_whether_to_borrow() {
             owned: u8,
         }
     });
-    let schema = companion_macro(&file, "Sample").mac.tokens.to_string();
-    assert!(schema.contains("borrowed , true ,"), "`{schema}`");
-    assert!(schema.contains("owned , false ,"), "`{schema}`");
+    assert_eq!(rule(&file, "borrowed"), "ref -");
+    assert_eq!(rule(&file, "owned"), "move -");
 }
 
 #[test]
