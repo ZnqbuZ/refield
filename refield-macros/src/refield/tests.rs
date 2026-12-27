@@ -23,6 +23,10 @@ fn reported(output: Result<TokenStream>) -> Result<TokenStream> {
     reports.0.finish_with(output)
 }
 
+fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
+    reported(Ok(super::proc(args, input.clone())))
+}
+
 fn derive(input: TokenStream) -> Result<TokenStream> {
     reported(super::derive(input))
 }
@@ -239,28 +243,6 @@ fn proc_rejects_as_on_structs_and_impls() {
 }
 
 #[test]
-fn strip_refield_attrs_clears_struct_and_field_attributes() {
-    let output = strip(&quote! {
-        #[refield(invalid)]
-        #[derive(Debug)]
-        struct Sample {
-            #[refield(default)]
-            value: u8,
-            #[derive(Clone)]
-            other: u8,
-        }
-    })
-    .to_string();
-    assert!(
-        !output.contains("refield"),
-        "expected every `refield` attribute to be stripped, got `{output}`"
-    );
-    assert!(output.contains("derive"), "got `{output}`");
-    assert!(output.contains("Debug"), "got `{output}`");
-    assert!(output.contains("Clone"), "got `{output}`");
-}
-
-#[test]
 fn type_aliases_accept_as() {
     let output = expand_refieldable(
         quote! { as = Target },
@@ -366,6 +348,76 @@ fn an_impl_resolves_every_form_of_an_associated_type() {
         output.contains("Target ! { @ __refield_call"),
         "expected both arms to forward to `Target!`, got `{output}`"
     );
+}
+
+#[test]
+fn an_unsupported_item_only_loses_its_refield_attributes() {
+    let input = quote! {
+        #[refield(unknown)]
+        #[derive(Clone)]
+        enum Sample {
+            #[refield(ref)]
+            #[default]
+            A(#[refield(default)] u8),
+            B,
+        }
+    };
+    let message = "`refieldable` can only be applied to structs, type aliases, or `impl` blocks";
+    let error = proc(TokenStream::new(), &input).unwrap_err();
+    assert_eq!(error_messages(&error), [message]);
+    let output = compact(super::proc(TokenStream::new(), input));
+    let item = "#[derive(Clone)]enumSample{#[default]A(u8),B,}";
+    assert!(output.starts_with(item), "`{output}`");
+
+    // What is no item is left for `rustc` to judge.
+    let input = quote! { fn sample(&self) {} };
+    let output = compact(super::proc(TokenStream::new(), input));
+    assert!(output.starts_with("fnsample(&self){}"), "`{output}`");
+}
+
+#[test]
+fn an_invalid_argument_leaves_the_others_alone() {
+    let alias = quote! { type Alias = <T as Trait>::Assoc; };
+    let nominal = quote! { type Alias = Target; };
+    let block = quote! { impl Target {} };
+    // The arguments, the item, the messages, and what the output names anyway.
+    for (args, input, expected, named) in [
+        (
+            quote! { as = Schema, unknown },
+            &alias,
+            "Unknown field: `unknown`",
+            "Schema!{@__refield_alias",
+        ),
+        (
+            quote! { unknown = 1 },
+            &nominal,
+            "Unknown field: `unknown`",
+            "Target!{@__refield_alias",
+        ),
+        (
+            quote! { as = Self },
+            &nominal,
+            "cannot resolve struct schema from `Self` alone",
+            "Target!{@__refield_alias",
+        ),
+        (
+            quote! { unknown },
+            &block,
+            "`refieldable` takes no arguments on `impl` blocks",
+            "struct__Carrier([();{implTarget{}0}]);",
+        ),
+        // Only the argument could name the target, which is no other error.
+        (quote! { as = 5 }, &alias, "expected identifier", "Assoc;"),
+        (quote! { as = Self }, &alias, "cannot resolve", "Assoc;"),
+        (quote! { as = }, &alias, "unexpected end of input", "Assoc;"),
+    ] {
+        let error = proc(args.clone(), input).unwrap_err();
+        let messages = error_messages(&error);
+        assert_eq!(messages.len(), 1, "`{args}`: {messages:?}");
+        assert!(messages[0].starts_with(expected), "`{args}`: {messages:?}");
+        let output = compact(super::proc(args.clone(), input.clone()));
+        assert!(output.contains(named), "`{args}`: `{output}`");
+    }
 }
 
 #[test]
@@ -1719,42 +1771,6 @@ fn a_rejected_impl_is_recovered_from_its_carrier() {
     let (_, carrier) = attributed(carrier).expect("the carrier has attributes");
     prepare(&carrier).unwrap_err();
     assert_eq!(compact(recover(&carrier)), "implTarget{fnsample(){}}");
-}
-
-#[test]
-fn strip_refield_attrs_clears_nested_items() {
-    // Struct, field, enum variant, variant field, and `impl` item
-    // attributes are all removed; unrelated attributes survive.
-    let stripped = strip(&parse_fixture(
-            "#[refield(unknown)]\nstruct Sample {\n    #[refield(from)]\n    a: u8,\n    #[derive(Clone)]\n    b: u8,\n}\n",
-        ))
-        .to_string();
-    assert!(
-        !stripped.contains("refield"),
-        "every struct and field attribute is stripped: `{stripped}`"
-    );
-    assert!(stripped.contains("derive"), "`{stripped}`");
-    assert!(stripped.contains("Clone"), "`{stripped}`");
-
-    let stripped = strip(&parse_fixture(
-            "#[refield(unknown)]\nenum Sample {\n    #[refield(as = X)]\n    A(#[refield(default)] u8),\n    B,\n}\n",
-        ))
-        .to_string();
-    assert!(
-        !stripped.contains("refield"),
-        "enum, variant, and variant-field attributes are stripped: `{stripped}`"
-    );
-
-    let stripped = strip(&parse_fixture(
-            "#[refield(unknown)]\nimpl Target {\n    #[refield(default)]\n    fn sample() {}\n    #[refield(x)]\n    type Assoc = u8;\n}\n",
-        ))
-        .to_string();
-    assert!(
-        !stripped.contains("refield"),
-        "attributes on `impl` items are stripped: `{stripped}`"
-    );
-    assert!(stripped.contains("fn sample"), "`{stripped}`");
-    assert!(stripped.contains("type Assoc"), "`{stripped}`");
 }
 
 #[test]

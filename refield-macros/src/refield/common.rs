@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Formatter};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
-use std::{env, mem};
+use std::{env, mem, slice};
 use syn::ext::IdentExt;
 use syn::parse::Parse;
 use syn::spanned::Spanned;
@@ -128,6 +128,10 @@ impl Errors {
         result.map_err(|error| self.push(error)).ok()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
     /// `value`, unless an error was collected.
     pub fn finish_with<T>(self, value: T) -> Result<T> {
         match self.0 {
@@ -147,6 +151,20 @@ pub fn reread<Parsed: Parse>(expr: &Expr) -> darling::Result<Parsed> {
         Expr::Group(group) => reread(&group.expr),
         _ => Ok(parse2(expr.to_token_stream())?),
     }
+}
+
+/// Read the arguments of an attribute macro.
+///
+/// The ones next to an invalid argument still say what they say: what needs them would
+/// only fail as well.
+pub fn read<Args: FromMeta + Default>(args: TokenStream, errors: &mut Errors) -> Args {
+    let mut metas = errors
+        .handle(NestedMeta::parse_meta_list(args))
+        .unwrap_or_default();
+    errors.handle(Args::from_list(&metas)).unwrap_or_else(|| {
+        metas.retain(|meta| Args::from_list(slice::from_ref(meta)).is_ok());
+        Args::from_list(&metas).unwrap_or_default()
+    })
 }
 
 /// Whether `attr` is the attribute that configures the macros of this crate.

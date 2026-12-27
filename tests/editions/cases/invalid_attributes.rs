@@ -74,10 +74,24 @@ fn beside(place: Raw) {
     let _ = refield!(Beside { b: 1, ..place });
 }
 
-#[refieldable]
+#[cfg_attr(not(invalid), refieldable)]
+#[cfg_attr(invalid, refieldable(unknown_on_an_alias))]
 type Alias = Derived;
 
-#[refieldable]
+trait Associated {
+    type Type;
+}
+
+impl Associated for Raw {
+    type Type = Derived;
+}
+
+#[cfg_attr(not(invalid), refieldable(as = Derived))]
+#[cfg_attr(invalid, refieldable(as = Derived, unknown_next_to_as))]
+type Assoc = <Raw as Associated>::Type;
+
+#[cfg_attr(not(invalid), refieldable)]
+#[cfg_attr(invalid, refieldable(unknown_on_an_impl))]
 impl Derived {
     fn new(a: u8) -> Self {
         refield!(Self { raw().., a })
@@ -89,6 +103,7 @@ fn main() {
     assert_eq!(refield!(Derived { a: 2, ..place }).a, 2);
     assert_eq!(Derived! { raw().., #[cfg(all())] a: 3 }.a, 3);
     assert_eq!(refield!(Alias { ..raw() }).a, 1);
+    assert_eq!(refield!(Assoc { ..raw() }).a, 1);
     assert_eq!(refield!(Annotated { ..raw() }).b, "");
     assert_eq!(refield!(exported::Generic::<u8> { ..raw() }).a, 1);
     assert_eq!(Derived::new(2).a, 2);

@@ -5,8 +5,6 @@ mod context;
 mod extract;
 mod schema;
 
-use darling::FromMeta;
-use darling::ast::NestedMeta;
 use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
@@ -18,8 +16,8 @@ use syn::{
 
 use args::AliasArgs;
 use common::{
-    Errors, UniqueId, associated, attributed, bare, carried, carry, is_own, is_self, qs, retain,
-    turbofish,
+    Errors, UniqueId, associated, attributed, bare, carried, carry, is_own, is_self, qs, read,
+    retain, turbofish,
 };
 use construct::{CallInput, ConstructInput, PreparedConstruct};
 use context::Context;
@@ -29,83 +27,88 @@ use schema::{Schema, concrete, nominal};
 /// The attribute that configures the macros.
 const NAME: &str = "refield";
 
-pub fn proc(args: TokenStream, input: &TokenStream) -> Result<TokenStream> {
-    match parse2(input.clone())? {
-        Item::Struct(mut item) => {
+pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
+    let mut errors = Errors::default();
+    let output = match parse2(input.clone()) {
+        Ok(Item::Struct(mut item)) => {
             if !args.is_empty() {
                 item.attrs.push(parse_quote! { #[refield(#args)] });
             }
             // The derive reports what is invalid, together with the fields.
-            Ok(attributed(
+            attributed(
                 &qs! { Span::call_site() => #[derive($crate::Refield)] },
                 &quote! { #item },
-            ))
+            )
         }
-        Item::Type(item) => {
-            let AliasArgs { r#as } = AliasArgs::from_list(&NestedMeta::parse_meta_list(args)?)?;
-            if let Some(attr) = item.attrs.iter().find(|attr| is_own(attr)) {
-                return Err(Error::new_spanned(
-                    attr,
-                    "`refield` attributes are not supported on type aliases; pass arguments to `#[refieldable(...)]`",
-                ));
-            }
+        Ok(Item::Type(alias)) => {
+            let AliasArgs { r#as } = read(args, &mut errors);
             // `as = Self` / `as = Type::<T>::Assoc` / `as = Target<u32>` are
             // validated here, at the alias definition site. Only the bare path is
             // kept: it names the companion macro, while a literal is written with
             // the alias itself.
-            let target = match r#as {
-                Some(path) => bare(concrete(&path)?),
-                None => nominal(&item.ty).ok_or_else(|| {
-                    Error::new_spanned(
-                        &item.ty,
-                        "`refieldable` type aliases must alias a struct or type alias path, \
-                        or specify `#[refieldable(as = Schema)]`",
-                    )
-                })?,
-            };
+            let target = r#as
+                .and_then(|path| errors.handle(concrete(&path).map(bare)))
+                .or_else(|| nominal(&alias.ty));
+            // An invalid argument may be the one that names the target.
+            if target.is_none() && errors.is_empty() {
+                errors.push(Error::new_spanned(
+                    &alias.ty,
+                    "`refieldable` type aliases must alias a struct or type alias path, \
+                    or specify `#[refieldable(as = Schema)]`",
+                ));
+            }
             // Ask the target's companion macro for its schema *at the alias
             // definition site*, so every path in the schema resolves where the alias
             // was written. The target then calls `companion!`, which
             // generates an independent companion macro for the alias itself.
-            let (vis, ident) = (&item.vis, &item.ident);
-            Ok(quote! {
-                #item
-                #target! {
-                    @__refield_alias
-                    (#vis),
-                    #ident
+            let companion = target.map(|target| {
+                let (vis, ident) = (&alias.vis, &alias.ident);
+                quote! {
+                    #target! {
+                        @__refield_alias
+                        (#vis),
+                        #ident
+                    }
                 }
-            })
+            });
+            let mut item = Item::Type(alias);
+            retain(&mut item, |attr| {
+                if is_own(attr) {
+                    errors.push(Error::new_spanned(
+                        attr,
+                        "`refield` attributes are not supported on type aliases; pass arguments to `#[refieldable(...)]`",
+                    ));
+                }
+                !is_own(attr)
+            });
+            quote! { #item #companion }
         }
-        Item::Impl(item) => {
+        Ok(Item::Impl(item)) => {
             if !args.is_empty() {
-                return Err(Error::new_spanned(
+                errors.push(Error::new_spanned(
                     &args,
                     "`refieldable` takes no arguments on `impl` blocks",
                 ));
             }
-            Ok(carry(&format_ident!("__Carrier"), &quote! { #item }))
+            carry(&format_ident!("__Carrier"), &quote! { #item })
         }
-        mut item => {
-            retain(&mut item, |_| false);
-            Err(Error::new_spanned(
-                item,
-                "`refieldable` can only be applied to structs, type aliases, or `impl` blocks",
-            ))
-        }
-    }
-}
-
-/// Remove every `#[refield(...)]` attribute from the item and everything it
-/// contains, returning the cleaned tokens.
-pub fn strip(input: &TokenStream) -> TokenStream {
-    match parse2::<Item>(input.clone()) {
         Ok(mut item) => {
             retain(&mut item, |attr| !is_own(attr));
+            let mut bare = item.clone();
+            retain(&mut bare, |_| false);
+            errors.push(Error::new_spanned(
+                bare,
+                "`refieldable` can only be applied to structs, type aliases, or `impl` blocks",
+            ));
             quote! { #item }
         }
-        Err(_) => input.clone(),
-    }
+        Err(error) => {
+            errors.push(error);
+            input
+        }
+    };
+    let error = errors.finish_with(()).err().map(Error::into_compile_error);
+    quote! { #output #error }
 }
 
 pub fn derive(input: TokenStream) -> Result<TokenStream> {

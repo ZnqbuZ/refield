@@ -5,17 +5,7 @@ mod refield;
 
 #[proc_macro_attribute]
 pub fn refieldable(args: TokenStream, input: TokenStream) -> TokenStream {
-    let input = input.into();
-    refield::proc(args.into(), &input)
-        .unwrap_or_else(|error| {
-            let input = refield::strip(&input);
-            let error = error.to_compile_error();
-            quote! {
-                #input
-                #error
-            }
-        })
-        .into()
+    refield::proc(args.into(), input.into()).into()
 }
 
 #[proc_macro_derive(Refield, attributes(refield))]
