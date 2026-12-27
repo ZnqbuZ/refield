@@ -415,7 +415,8 @@ impl ConstructInput {
                     }
                     let mut group = Group::new(Delimiter::Parenthesis, rest.clone());
                     group.set_span(open);
-                    qs! { close => #group.#member }
+                    let r#ref = field.r#ref.then(|| qs! { open => & });
+                    qs! { close => #r#ref #group.#member }
                 };
                 Some((field, read))
             })

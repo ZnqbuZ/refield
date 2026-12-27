@@ -172,6 +172,7 @@
 //!
 //! | Attribute | Scope | Effect |
 //! | --- | --- | --- |
+//! | `ref` | field, struct | Stores `&source.field` instead of moving the field. `ref = false` moves the field although the struct says `ref`. See [Reading by reference](#reading-by-reference). |
 //! | `default` / `default = expr` | field | Initializes the field when there is no `..source`, or when it is written as `field: _`. See [When a default is used](#when-a-default-is-used). |
 //! | `bound(...)` | field | Adds `where` predicates to the generated helper method. Parentheses syntax only. |
 //! | `const` | field, struct | Generates `const fn` helper methods. On a struct, applies to every helper. |
@@ -234,7 +235,71 @@
 //! If the source is an expression such as `make_raw()`, give it a name with `let` first, so that the
 //! written fields can refer to it.
 //!
-//! If the source is borrowed, clone it, or only the fields that cannot be copied:
+//! ### Reading by reference
+//!
+//! An automatic field is moved out of the source, so a borrowed source can only fill `Copy`
+//! fields. With `ref`, the field stores `&raw.field` instead, which coerces to the field's type as
+//! usual. This builds a view that copies nothing:
+//!
+//! ```rust
+//! use refield::{Refield, refield};
+//!
+//! struct Raw { host: String, tags: Vec<String>, port: u16 }
+//!
+//! #[derive(Refield, Debug, PartialEq)]
+//! struct View<'a> {
+//!     #[refield(ref)]
+//!     host: &'a str,
+//!     #[refield(ref)]
+//!     tags: &'a [String],
+//!     port: u16,
+//! }
+//!
+//! let raw = Raw { host: "localhost".into(), tags: vec!["a".into()], port: 80 };
+//! let view = refield!(View { ..raw });
+//! assert_eq!(view, View { host: &raw.host, tags: &raw.tags, port: 80 });
+//! ```
+//!
+//! The view borrows from the source, so the source has to be there afterwards:
+//!
+//! ```compile_fail,E0716
+//! use refield::{Refield, refield};
+//!
+//! struct Raw { host: String }
+//!
+//! #[derive(Refield)]
+//! struct View<'a> {
+//!     #[refield(ref)]
+//!     host: &'a str,
+//! }
+//!
+//! let view = refield!(View { ..&Raw { host: "localhost".into() } });
+//! assert_eq!(view.host, "localhost");
+//! ```
+//!
+//! On the struct, `ref` applies to every automatic field. A field with `ref = false` is moved:
+//!
+//! ```rust
+//! use refield::{Refield, refield};
+//!
+//! struct Raw<'a> { host: String, tags: &'a mut Vec<String> }
+//!
+//! #[derive(Refield)]
+//! #[refield(ref)]
+//! struct View<'a> {
+//!     host: &'a str,
+//!     #[refield(ref = false)]
+//!     tags: &'a mut Vec<String>,
+//! }
+//!
+//! let raw = Raw { host: "localhost".into(), tags: &mut Vec::new() };
+//! let view = refield!(View { ..raw });
+//! view.tags.push(view.host.into());
+//! assert_eq!(raw.host, "localhost");
+//! ```
+//!
+//! A target that owns its fields needs no attribute to be built from a borrowed source: clone the
+//! source, or only the fields that cannot be copied.
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -1336,6 +1401,8 @@ extern crate self as refield;
 ///
 /// ## Struct-level attributes
 ///
+/// - `#[refield(ref)]`: stores a reference to every automatic field of the source, for a view.
+///   A field with `ref = false` is still moved.
 /// - `#[refield(const)]`: generates the custom `default` helpers as `const fn`, so the
 ///   whole `refield!` call can run in a `const` context. Literal defaults are already `const fn`
 ///   without the flag.
@@ -1344,6 +1411,8 @@ extern crate self as refield;
 ///
 /// ## Field-level attributes
 ///
+/// - `#[refield(ref)]`: stores `&source.field` instead of moving the field. `ref = false` moves the
+///   field although the struct says `ref`.
 /// - `#[refield(default)]` / `#[refield(default = expr)]`: initializes the field when there is no
 ///   `..source`, or when it is written as `field: _`.
 /// - `#[refield(bound(T: Trait))]`: adds `where` predicates to the helper method generated for this
@@ -1444,9 +1513,23 @@ pub use refield_macros::refield;
 /// assert_eq!(config, Config { port: 8080 });
 /// ```
 ///
-/// Struct-level arguments are `const` (generate every custom `default` helper as a `const fn`) and
-/// `crate = path` (redirect generated support paths). Field-level `#[refield(...)]` attributes work
-/// exactly as with the derive, including `bound(...)` and `const`.
+/// Struct-level arguments are `ref` (store a reference to every automatic field), `const` (generate
+/// every custom `default` helper as a `const fn`) and `crate = path` (redirect generated support
+/// paths). `#[refield(...)]` attributes on the struct add to them. Field-level ones work exactly as
+/// with the derive.
+///
+/// ```rust
+/// use refield::{refieldable, refield};
+///
+/// struct Raw { name: String, tags: Vec<String> }
+///
+/// #[refieldable(ref)]
+/// #[derive(Debug, PartialEq)]
+/// struct View<'a> { name: &'a str, tags: &'a [String] }
+///
+/// let raw = Raw { name: "node".into(), tags: vec!["a".into()] };
+/// assert_eq!(refield!(View { ..raw }), View { name: "node", tags: &["a".into()] });
+/// ```
 ///
 /// On a `type` alias it generates a companion macro under the alias's name, so the alias can be
 /// used with both `refield!(Alias { ... })` and `Alias! { ... }`. Aliases may be generic and may

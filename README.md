@@ -31,8 +31,8 @@ reference and has an example for every feature.
   or a conversion trait, and only a `default` that you ask for needs `Default`.
 - **Fallible conversions fit naturally.** Write `port: raw.port.parse()?` and let the rest
   of the fields flow across with `..raw`, including inside `TryFrom` implementations.
-- **The target describes only itself.** `default` says what a field is without a source. Where
-  a source differs, the construction says so.
+- **The target describes only itself.** `ref` and `default` say how it holds a field and what
+  the field is without a source. Where a source differs, the construction says so.
 - **Any struct shape.** Named, tuple, and unit structs; generics, type aliases, `const fn`, and `no_std`.
 
 It is a lightweight layer over a struct literal: the macro expands to field accesses and
@@ -85,6 +85,7 @@ is in scope under its original name.
 | Explicit overrides | `refield!(Config { port: parse(raw.port)?, ..raw })` | Written fields bypass all automatic rules. |
 | Source written first | `refield!(Config { make_raw()?.., port: 1 })` | Reads the source before the written fields; any expression may come first. |
 | Renamed and nested fields | `refield!(Config { cert: raw.tls.cert, ..raw })` | Moves only that field, so the rest of `raw.tls` stays usable. |
+| Read by reference | `#[refield(ref)]` | Stores `&raw.field`, for a view that copies nothing. Also works on the struct, where a field with `ref = false` is still moved. |
 | Per-field bounds | `#[refield(bound(T: Trait))]` | Adds `where` predicates to the generated helper, without constraining the struct. Parentheses syntax only. |
 | `const` helpers | `#[refield(const)]`, `#[refieldable(const)]` | Generates `const fn` default helpers, so the call works in `const` contexts. |
 | Default value | `#[refield(default = 60)]` | Initializes omitted fields without `..source`. |
@@ -134,12 +135,37 @@ fn main() {
 `raw.port` is consumed before `..raw` moves `raw.host`, so the fallible conversion and
 the automatic spread coexist. Neither type needs `Clone`.
 
+### A view that copies nothing
+
+`ref` stores `&raw.field`. On the struct it applies to every field that does not say otherwise:
+
+```rust
+use refield::{Refield, refield};
+
+struct Raw { host: String, tags: Vec<String>, port: u16 }
+
+#[derive(Refield, Debug, PartialEq)]
+#[refield(ref)]
+struct View<'a> {
+    host: &'a str,
+    tags: &'a [String],
+    #[refield(ref = false)]
+    port: u16,
+}
+
+fn main() {
+    let raw = Raw { host: "localhost".into(), tags: vec!["a".into()], port: 80 };
+    let view = refield!(View { ..raw });
+    assert_eq!(view, View { host: &raw.host, tags: &raw.tags, port: 80 });
+}
+```
+
 ## Learn more
 
 The API documentation covers each topic in depth:
 
 - [Field and struct attributes](https://docs.rs/refield/latest/refield/#field-and-struct-attributes),
-  including defaults and `const` helpers
+  including views, defaults and `const` helpers
 - [Evaluation order and temporaries](https://docs.rs/refield/latest/refield/#evaluation-order-and-temporaries),
   including value sources, `Deref` wrappers, and nested calls
 - [Generics, aliases, and `Self`](https://docs.rs/refield/latest/refield/#generics-aliases-and-self)

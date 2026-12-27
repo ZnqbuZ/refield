@@ -96,6 +96,9 @@ pub(super) struct StructArgs {
     #[deref]
     #[darling(flatten)]
     pub(super) general: GeneralArgs,
+    /// Whether the fields that do not say it read the source by reference.
+    #[darling(rename = "ref")]
+    pub(super) r#ref: bool,
     #[darling(rename = "crate")]
     pub(super) krate: Option<Crate>,
 }
@@ -122,6 +125,9 @@ pub(super) struct FieldArgs {
     #[deref]
     #[darling(flatten)]
     pub(super) general: GeneralArgs,
+    /// Whether to read the source by reference.
+    #[darling(rename = "ref")]
+    pub(super) r#ref: Option<bool>,
     pub(super) default: Option<SpannedValue<Override<PreservedStrExpr>>>,
     #[darling(multiple, rename = "bound")]
     pub(super) bounds: Vec<Bounds>,

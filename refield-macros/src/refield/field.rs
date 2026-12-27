@@ -51,11 +51,13 @@ impl ToTokens for DefaultRule {
 
 /// One target field as carried by the companion macro's schema.
 ///
-/// The schema only needs the member and its default; the field's type,
-/// visibility, and span were used while the helper method was generated and are
-/// not retained.
+/// The schema only needs the target member and where its value comes from; the
+/// field's type, visibility, and span were used while the helper method was
+/// generated and are not retained.
 pub(super) struct FieldIr {
     pub(super) target: Member,
+    /// Whether the field reads the source by reference.
+    pub(super) r#ref: bool,
     pub(super) default: DefaultRule,
     /// Whether the target field carries `#[deprecated]`. The definition site is
     /// the only place this can be observed: at the call site the macro would
@@ -167,6 +169,7 @@ impl FieldIr {
 
         Ok(Self {
             target,
+            r#ref: args.r#ref.unwrap_or(base.r#ref),
             default,
             deprecated,
         })
@@ -200,6 +203,7 @@ impl Parse for FieldIr {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         parse!(input => {
             target: Member,
+            r#ref: bool,
             (default: DefaultRule),
             deprecated: bool,
         })
@@ -210,9 +214,10 @@ impl ToTokens for FieldIr {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let Self {
             target,
+            r#ref,
             default,
             deprecated,
         } = self;
-        tokens.extend(quote! { { #target, (#default), #deprecated } });
+        tokens.extend(quote! { { #target, #r#ref, (#default), #deprecated } });
     }
 }

@@ -195,6 +195,19 @@ fn tuple_and_unit_structs_are_supported() {
     assert_eq!(unit2, UnitTarget);
 }
 
+#[derive(Refield, Debug, PartialEq, Eq)]
+#[refield(ref)]
+struct WithoutFields {
+    #[cfg(any())]
+    value: u8,
+}
+
+#[test]
+fn cfg_can_leave_a_struct_without_fields() {
+    let target = refield!(WithoutFields { ..() });
+    assert_eq!(target, WithoutFields {});
+}
+
 // ---------------------------------------------------------------------------
 // 4. Visibility, same-module ordering, `use ... as ...`, re-exports, cross-crate
 // ---------------------------------------------------------------------------
@@ -2884,6 +2897,48 @@ fn call_site_locals_named_like_macro_temporaries_do_not_collide() {
 }
 
 // ---------------------------------------------------------------------------
+// 28. Attributes of a struct as arguments of `#[refieldable]`
+// ---------------------------------------------------------------------------
+
+#[refieldable(ref)]
+#[derive(Debug, PartialEq, Eq)]
+struct AttributeMacroArgsTarget<'a> {
+    name: &'a str,
+    ports: &'a [u16],
+}
+
+#[test]
+fn struct_level_attributes_are_accepted_as_attribute_macro_arguments() {
+    struct Raw {
+        name: String,
+        ports: Vec<u16>,
+    }
+    let raw = Raw {
+        name: "macro".into(),
+        ports: vec![80, 443],
+    };
+    let target = refield!(AttributeMacroArgsTarget { ..raw });
+    assert_eq!((target.name, target.ports), (&*raw.name, &*raw.ports));
+}
+
+#[refieldable]
+#[refield(ref)]
+struct AttributedArgsTarget<'a> {
+    name: &'a str,
+}
+
+#[test]
+fn attributes_on_the_struct_add_to_the_arguments_of_the_attribute_macro() {
+    struct Raw {
+        name: String,
+    }
+    let raw = Raw {
+        name: "borrowed".into(),
+    };
+    assert_eq!(refield!(AttributedArgsTarget { ..raw }).name, raw.name);
+}
+
+// ---------------------------------------------------------------------------
 // 28. The `crate` argument next to another one
 // ---------------------------------------------------------------------------
 
@@ -4882,6 +4937,150 @@ mod keyword_names {
         };
         assert_eq!(refield!(Keywords { r#match: 3, ..raw }), expected);
         assert_eq!(refield!(Keywords { raw.., r#type: 1 }).r#match, 2);
+    }
+}
+
+/// `ref` reads `&source.field` instead of moving the field.
+mod by_reference {
+    use refield::{Refield, refield};
+
+    struct Tls {
+        cert: String,
+        key: String,
+    }
+
+    struct Raw {
+        host: String,
+        tags: Vec<String>,
+        port: u16,
+        tls: Tls,
+    }
+
+    fn raw() -> Raw {
+        Raw {
+            host: "host".into(),
+            tags: vec!["a".into(), "b".into()],
+            port: 80,
+            tls: Tls {
+                cert: "cert".into(),
+                key: "secret".into(),
+            },
+        }
+    }
+
+    /// Borrows what it can, and takes the rest.
+    #[derive(Refield)]
+    #[refield(ref)]
+    struct Partly<'a> {
+        host: &'a str,
+        #[refield(ref = false)]
+        tags: &'a mut Vec<String>,
+        #[refield(ref = false)]
+        port: u16,
+    }
+
+    #[test]
+    fn a_field_takes_back_what_is_said_for_all() {
+        struct Raw<'a> {
+            host: String,
+            tags: &'a mut Vec<String>,
+            port: u16,
+        }
+
+        let mut tags = Vec::new();
+        let raw = Raw {
+            host: "host".into(),
+            tags: &mut tags,
+            port: 80,
+        };
+        let partly = refield!(Partly { ..raw });
+        partly.tags.push(partly.host.into());
+        assert_eq!(partly.port, 80);
+        assert_eq!(raw.host, "host");
+        assert_eq!(tags, ["host"]);
+    }
+
+    #[derive(Refield, Debug, PartialEq, Eq)]
+    struct View<'a> {
+        #[refield(ref)]
+        host: &'a str,
+        #[refield(ref)]
+        tags: &'a [String],
+        port: u16,
+        key: &'a str,
+    }
+
+    #[test]
+    fn a_view_borrows_from_the_source() {
+        fn view(raw: &Raw) -> View<'_> {
+            refield!(View {
+                key: &raw.tls.key,
+                ..raw
+            })
+        }
+
+        let raw = raw();
+        let borrowed = view(&raw);
+        assert!(std::ptr::eq(borrowed.host, raw.host.as_str()));
+        assert!(std::ptr::eq(borrowed.tags, raw.tags.as_slice()));
+        assert_eq!((borrowed.port, borrowed.key), (80, "secret"));
+
+        // Other fields may be moved while the view borrows from the rest.
+        let cert = raw.tls.cert;
+        let borrowed = refield!(View { key: "", ..raw });
+        assert_eq!((borrowed.host, &*cert), ("host", "cert"));
+    }
+
+    // `Drop` forbids moving fields out, but not borrowing them.
+    struct Guarded {
+        name: String,
+    }
+
+    impl Drop for Guarded {
+        fn drop(&mut self) {
+            self.name.clear();
+        }
+    }
+
+    #[derive(Refield, Debug, PartialEq, Eq)]
+    struct Named<'a> {
+        #[refield(ref)]
+        name: &'a str,
+    }
+
+    #[test]
+    fn a_source_with_a_destructor_can_be_borrowed() {
+        let guarded = Guarded {
+            name: "guarded".into(),
+        };
+        assert_eq!(refield!(Named { ..guarded }).name, "guarded");
+    }
+
+    struct Frame {
+        head: u8,
+        body: [u8; 3],
+    }
+
+    #[derive(Refield)]
+    struct FrameView<'a> {
+        head: u8,
+        #[refield(ref)]
+        body: &'a [u8],
+    }
+
+    const fn frame_view(frame: &Frame) -> FrameView<'_> {
+        refield!(FrameView { ..frame })
+    }
+
+    static FRAME: Frame = Frame {
+        head: 1,
+        body: [2, 3, 4],
+    };
+    static FRAME_VIEW: FrameView<'static> = frame_view(&FRAME);
+
+    #[test]
+    fn views_can_be_built_in_const_contexts() {
+        assert_eq!((FRAME_VIEW.head, FRAME_VIEW.body), (1, &[2, 3, 4][..]));
     }
 }
 
