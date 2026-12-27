@@ -4936,3 +4936,23 @@ mod written_placeholders {
         assert_eq!((CONFIG.port, CONFIG.ttl), (1, 60));
     }
 }
+
+// The expression is the body of a method, where a leading block is a statement
+// unless it is put in parentheses.
+mod expressions_that_start_with_a_block {
+    use super::*;
+
+    #[derive(Refield, Debug, PartialEq)]
+    struct Target {
+        #[refield(default = match 0 { 0 => 1, _ => 2 } + 1)]
+        matched: u8,
+        #[refield(default = if cfg!(all()) { 1 } else { 2 } + 1)]
+        chosen: u8,
+    }
+
+    #[test]
+    fn they_are_read_to_their_end() {
+        let (matched, chosen) = (2, 2);
+        assert_eq!(refield!(Target {}), Target { matched, chosen });
+    }
+}

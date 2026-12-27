@@ -1,5 +1,5 @@
 use proc_macro2::{Delimiter, Group, Ident, Spacing, Span, TokenStream, TokenTree};
-use quote::quote;
+use quote::{ToTokens, quote};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fmt::{Display, Formatter};
@@ -252,13 +252,17 @@ pub(super) fn lints(attrs: &[Attribute]) -> impl Iterator<Item = TokenStream> {
 /// The statements of an unlabelled block are spliced into the method body
 /// instead of the block itself, which would otherwise nest one block inside
 /// another and trip `unused_braces`.
+///
+/// Any other expression is printed as the statement that it becomes. One that starts
+/// with a block, such as `match value { ... } + 1`, would end there, so `syn` puts
+/// parentheses around that.
 pub(super) fn block(expr: &Expr) -> TokenStream {
     match expr {
         Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
             let stmts = &block.block.stmts;
             quote! { #(#stmts)* }
         }
-        _ => quote! { #expr },
+        _ => Stmt::Expr(expr.clone(), None).into_token_stream(),
     }
 }
 
