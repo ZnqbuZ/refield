@@ -74,7 +74,7 @@ impl FieldIr {
 
         Ok(Self {
             target,
-            r#ref: r#ref.unwrap_or(base.r#ref),
+            r#ref: Some(r#ref.unwrap_or(base.r#ref)),
             default,
             deprecated: is_deprecated(&field.attrs),
         })
@@ -101,6 +101,23 @@ impl Schema {
         }
 
         errors.finish_with((Self { fields: irs }, helpers))
+    }
+
+    /// The schema of a struct with an invalid attribute. Nothing is known about
+    /// the values of the fields, so they all come from the method `invalid`.
+    pub fn invalid(fields: &Fields, invalid: &Ident) -> Self {
+        Self {
+            fields: fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| FieldIr {
+                    target: member(field, index),
+                    r#ref: None,
+                    default: Some(DefaultValue::Helper(invalid.clone())),
+                    deprecated: is_deprecated(&field.attrs),
+                })
+                .collect(),
+        }
     }
 }
 

@@ -18,6 +18,7 @@ cases=(
   post_value
   source_diagnostics
   target_diagnostics
+  invalid_attributes
   keyword_names
   other_edition
 )
@@ -53,6 +54,8 @@ negatives=(
   "another_crate target_diagnostics error[E0599] && target_diagnostics.rs:36:17"
   "another_crate_without_tokens target_diagnostics error[E0599] && target_diagnostics.rs:43:17"
   "unused_in_default source_diagnostics unused variable: \`x\` && source_diagnostics.rs:54:35"
+  "invalid invalid_attributes unknown_on_a_field && unknown_on_a_struct && unknown_on_another_field && Unknown value && unknown_that_decides && unknown_in_a_constant && !error[E && !cannot find && !unused"
+  "beside invalid_attributes unknown_beside && error[E0308]"
 )
 status=0
 for ed in 2021 2024; do

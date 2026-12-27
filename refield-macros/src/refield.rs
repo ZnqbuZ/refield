@@ -123,7 +123,25 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         UniqueId::new(&input.ident, &raw),
         span = Span::mixed_site()
     );
-    let (schema, helpers) = Schema::extract(&data.fields, &input.attrs, &check)?;
+    let (schema, helpers) =
+        Schema::extract(&data.fields, &input.attrs, &check).unwrap_or_else(|error| {
+            // The type of the method that every field comes from contains the error.
+            // `rustc` reports an error where it is, and nothing that follows from the
+            // type of a value with one.
+            let invalid = format_ident!("{check}_invalid", span = Span::mixed_site());
+            let error = error.into_compile_error();
+            (
+                Schema::invalid(&data.fields, &invalid),
+                vec![quote! {
+                    #[doc(hidden)]
+                    pub const fn #invalid(
+                        _: ::core::marker::PhantomData<Self>,
+                    ) -> [(); { #error 0 }] {
+                        loop {}
+                    }
+                }],
+            )
+        });
 
     Ok(DerivedStruct {
         attrs: input.attrs,

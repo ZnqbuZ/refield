@@ -236,11 +236,11 @@ impl ConstructInput {
                     // hard error.
                     let allow = field.deprecated.then(|| quote! { #[allow(deprecated)] });
                     let target = &field.target;
-                    let fill = match &source {
+                    let fill = match source.as_ref().zip(field.r#ref) {
                         None => self.default(field, &marker)?,
-                        Some((source, close)) => {
+                        Some(((source, close), r#ref)) => {
                             let read = {
-                                let r#ref = field.r#ref.then(|| qs! { source.span() => & });
+                                let r#ref = r#ref.then(|| qs! { source.span() => & });
                                 let mut member = target.clone();
                                 match &mut member {
                                     Member::Named(ident) => ident.set_span(*close),

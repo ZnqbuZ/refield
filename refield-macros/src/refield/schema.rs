@@ -40,8 +40,9 @@ impl ToTokens for DefaultValue {
 /// generated and are not retained.
 pub struct FieldIr {
     pub target: Member,
-    /// Whether the field reads the source by reference.
-    pub r#ref: bool,
+    /// Whether the field reads the source by reference, or `None` if it does not read
+    /// it at all, because its struct has an invalid attribute.
+    pub r#ref: Option<bool>,
     pub default: Option<DefaultValue>,
     /// Whether the target field carries `#[deprecated]`. The definition site is
     /// the only place this can be observed: at the call site the macro would
@@ -53,7 +54,7 @@ impl Parse for FieldIr {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         parse!(input => {
             target: Member,
-            r#ref: bool,
+            (r#ref: Option<bool>),
             (default: Option<DefaultValue>),
             deprecated: bool,
         })
@@ -68,7 +69,7 @@ impl ToTokens for FieldIr {
             default,
             deprecated,
         } = self;
-        tokens.extend(quote! { { #target, #r#ref, (#default), #deprecated } });
+        tokens.extend(quote! { { #target, (#r#ref), (#default), #deprecated } });
     }
 }
 

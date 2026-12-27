@@ -1,0 +1,97 @@
+//! An item with an invalid attribute reports that attribute, and nothing that
+//! follows from it in the constructions that need the item. `--cfg invalid`
+//! switches the attributes on. What is wrong in such a construction itself is
+//! still reported, see `--cfg beside`.
+#![allow(dead_code)]
+use refield::{Refield, refield, refieldable};
+
+struct Raw {
+    a: u8,
+    b: String,
+}
+
+fn raw() -> Raw {
+    Raw { a: 1, b: String::new() }
+}
+
+#[derive(Refield)]
+struct Derived {
+    #[cfg_attr(invalid, refield(unknown_on_a_field))]
+    a: u8,
+    b: String,
+}
+
+#[cfg_attr(not(invalid), refieldable)]
+#[cfg_attr(invalid, refieldable(unknown_on_a_struct))]
+struct Annotated {
+    a: u8,
+    #[cfg_attr(invalid, refield(unknown_on_another_field))]
+    b: String,
+}
+
+mod exported {
+    #[derive(refield::Refield)]
+    pub struct Generic<T> {
+        #[cfg_attr(invalid, refield(ref = "not a bool"))]
+        pub a: T,
+        pub b: String,
+    }
+}
+
+// Generic arguments that only the field decides, and written fields.
+#[derive(Refield)]
+struct Deciding<T> {
+    #[cfg_attr(invalid, refield(unknown_that_decides))]
+    a: T,
+    c: u8,
+}
+
+fn deciding() -> u8 {
+    let c = 4;
+    let chosen = refield!(Deciding { raw().., c });
+    let _ = chosen.a;
+    let c = 5;
+    refield!(Deciding { a: chosen.c, #[cfg(all())] c }).c
+}
+
+#[derive(Refield)]
+struct Constant {
+    #[cfg_attr(invalid, refield(unknown_in_a_constant))]
+    #[refield(default = const { 1 })]
+    a: u8,
+}
+
+const CONSTANT: Constant = refield!(Constant {});
+
+#[cfg(beside)]
+fn beside(place: Raw) {
+    #[derive(Refield)]
+    struct Beside {
+        #[refield(unknown_beside)]
+        a: u8,
+        b: String,
+    }
+    let _ = refield!(Beside { b: 1, ..place });
+}
+
+#[refieldable]
+type Alias = Derived;
+
+#[refieldable]
+impl Derived {
+    fn new(a: u8) -> Self {
+        refield!(Self { raw().., a })
+    }
+}
+
+fn main() {
+    let place = raw();
+    assert_eq!(refield!(Derived { a: 2, ..place }).a, 2);
+    assert_eq!(Derived! { raw().., #[cfg(all())] a: 3 }.a, 3);
+    assert_eq!(refield!(Alias { ..raw() }).a, 1);
+    assert_eq!(refield!(Annotated { ..raw() }).b, "");
+    assert_eq!(refield!(exported::Generic::<u8> { ..raw() }).a, 1);
+    assert_eq!(Derived::new(2).a, 2);
+    assert_eq!((deciding(), CONSTANT.a), (5, 1));
+    println!("invalid attributes ok");
+}

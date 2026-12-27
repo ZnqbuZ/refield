@@ -2,6 +2,30 @@ use super::*;
 use common::ToStringExt;
 use proc_macro2::{Delimiter, TokenTree};
 use quote::{ToTokens, quote};
+use syn::visit_mut::VisitMut;
+
+/// The output of an entry point, or the errors that it reports in there.
+fn reported(output: Result<TokenStream>) -> Result<TokenStream> {
+    struct Reports(Errors);
+
+    impl VisitMut for Reports {
+        fn visit_macro_mut(&mut self, mac: &mut syn::Macro) {
+            if mac.path.segments.last().unwrap().ident == "compile_error" {
+                let message = mac.parse_body::<syn::LitStr>().unwrap().value();
+                self.0.push(Error::new_spanned(mac, message));
+            }
+        }
+    }
+
+    let output = output?;
+    let mut reports = Reports(Errors::default());
+    reports.visit_file_mut(&mut parse2(output.clone())?);
+    reports.0.finish_with(output)
+}
+
+fn derive(input: TokenStream) -> Result<TokenStream> {
+    reported(super::derive(input))
+}
 
 fn error_message<T, E: std::fmt::Display>(result: std::result::Result<T, E>) -> String {
     match result {
@@ -111,7 +135,11 @@ fn rule(file: &syn::File, field: &str) -> String {
         .iter()
         .find(|candidate| candidate.target.to_string() == field)
         .unwrap_or_else(|| panic!("no field `{field}` in the schema"));
-    let read = if field.r#ref { "ref" } else { "move" };
+    let read = match field.r#ref {
+        Some(false) => "move",
+        Some(true) => "ref",
+        None => "-",
+    };
     let check = check_method(derived_impl(file)).sig.ident.to_string();
     let default = match &*compact(&field.default) {
         "" => "-".to_owned(),
@@ -161,7 +189,7 @@ fn construct_input(body: TokenStream) -> TokenStream {
     quote! {
         __refield_check_test,
         [
-            { value, false, (), false },
+            { value, (false), (), false },
         ],
         (Sample),
         (Sample),
@@ -544,8 +572,8 @@ fn construct_pair_input(body: TokenStream) -> TokenStream {
     quote! {
         __refield_check_test,
         [
-            { value, false, (), false },
-            { other, false, (), false },
+            { value, (false), (), false },
+            { other, (false), (), false },
         ],
         (Sample),
         (Sample),
@@ -598,7 +626,7 @@ fn a_placeholder_takes_the_default_that_the_field_declares() {
     let expand = |default: TokenStream, value: TokenStream| {
         construct(quote! {
             __refield_check_test,
-            [ { value, false, (#default), false } ],
+            [ { value, (false), (#default), false } ],
             (Sample), (Sample), { value: #value, ..raw }
         })
         .expect("the construction expands")
@@ -1495,6 +1523,25 @@ fn type_alias_as_is_read_as_a_path() {
         assert_eq!(error.to_string(), expected, "{args}");
         assert_eq!(token_span(&error.to_compile_error()), span, "{args}");
     }
+}
+
+#[test]
+fn the_fields_of_a_struct_with_invalid_attributes_inherit_the_errors() {
+    let input = parse_fixture(
+        "#[refield(unknown)]\npub struct Sample<T> {\n    #[refield(ref)]\n    value: T,\n    #[refield(wrong)]\n    #[deprecated]\n    other: u8,\n}\n",
+    );
+    let output = super::derive(input).expect("the errors are part of the output");
+    let file = parse2(output).expect("the output is items");
+    for field in ["value", "other"] {
+        assert_eq!(rule(&file, field), "- _invalid");
+    }
+    let schema = schema(&file);
+    assert!(!schema.fields[0].deprecated);
+    assert!(schema.fields[1].deprecated);
+    let invalid = helper_method(derived_impl(&file), "__refield_invalid");
+    let invalid = compact(&invalid.sig.output);
+    assert_eq!(invalid.matches("compile_error!").count(), 2, "`{invalid}`");
+    assert_eq!(impl_methods(derived_impl(&file)).len(), 2);
 }
 
 #[test]

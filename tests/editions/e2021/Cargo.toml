@@ -20,6 +20,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(missing)", "cfg(mismatch)", "cfg(behind)", "cfg(primitive)", "cfg(lifetime)", "cfg(element)",
     "cfg(deprecated_last)", "cfg(deprecated_name)", "cfg(unused_in_default)", "cfg(destructor)",
     "cfg(private_field)", "cfg(non_exhaustive)", "cfg(another_crate)", "cfg(another_crate_without_tokens)",
+    "cfg(invalid)", "cfg(beside)",
 ] }
 
 [[bin]]
@@ -69,6 +70,10 @@ path = "../cases/source_diagnostics.rs"
 [[bin]]
 name = "target_diagnostics_e2021"
 path = "../cases/target_diagnostics.rs"
+
+[[bin]]
+name = "invalid_attributes_e2021"
+path = "../cases/invalid_attributes.rs"
 
 [[bin]]
 name = "keyword_names_e2021"
