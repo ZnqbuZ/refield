@@ -65,7 +65,7 @@ fn check_method(item_impl: &syn::ItemImpl) -> &syn::ImplItemFn {
 }
 
 /// The companion macro is named `__refield__<Struct>__IN__<hash>_<seq>`;
-/// the fallback context macro is `__refield_ctx__`, so the prefix filter
+/// the fallback context macro is `__refield_self_requires_a_refieldable_impl`, so the prefix filter
 /// picks out the schema carrier.
 fn companion_macro<'a>(file: &'a syn::File, struct_name: &str) -> &'a syn::ItemMacro {
     let prefix = format!("__refield__{struct_name}__IN__");
@@ -251,7 +251,7 @@ fn expand_item_accepts_non_nominal_impl_with_associated_types() {
     .expect("associated type definitions provide the schema")
     .to_string();
     assert!(
-        output.contains("macro_rules ! __refield_ctx__"),
+        output.contains("macro_rules ! __refield_self_requires_a_refieldable_impl"),
         "expected a local context macro, got `{output}`"
     );
     assert!(
@@ -345,7 +345,7 @@ fn call_defers_bare_self_to_the_type_checker() {
         .expect("bare `Self` is deferred to the type checker")
         .to_string();
     assert!(
-        output.contains("__refield_ctx__"),
+        output.contains("__refield_self_requires_a_refieldable_impl"),
         "expected the context macro, got `{output}`"
     );
     assert!(
@@ -1819,9 +1819,9 @@ fn derive_does_not_define_a_fallback_context_macro() {
                 if item_macro
                     .ident
                     .as_ref()
-                    .is_some_and(|ident| ident == "__refield_ctx__")
+                    .is_some_and(|ident| ident == "__refield_self_requires_a_refieldable_impl")
         )),
-        "only `#[refieldable] impl` may define `__refield_ctx__`"
+        "only `#[refieldable] impl` may define `__refield_self_requires_a_refieldable_impl`"
     );
 }
 

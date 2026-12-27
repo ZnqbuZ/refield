@@ -825,14 +825,14 @@
 //! }
 //! ```
 //!
-//! `refield!(Self { ... })` is routed through a `__refield_ctx__` macro that only an
+//! `refield!(Self { ... })` is routed through a context macro that only an
 //! [`#[refieldable]`](refieldable) `impl` block defines. A `#[derive(Refield)]` does **not**
 //! define one: redefining the same `macro_rules!` name in every module that derives would shadow
 //! the enclosing `impl` context, so `refield!(Self { ... })` would stop resolving as soon as a
 //! method body declared its own derived struct.
 //!
-//! Outside an annotated `impl` block the context macro is therefore not in scope, and the
-//! invocation fails to resolve it:
+//! Outside an annotated `impl` block the context macro is therefore not in scope, and the error
+//! names what is missing, ``cannot find macro `__refield_self_requires_a_refieldable_impl` ``:
 //!
 //! ```compile_fail
 //! use refield::{Refield, refield};
@@ -1536,11 +1536,11 @@ pub use refield_macros::refield;
 ///
 /// ## How the `impl` context is resolved
 ///
-/// The block is wrapped in an anonymous `const` that defines a hidden, lexically scoped
-/// `__refield_ctx__` macro. Method bodies are left untouched: `refield!` expands where it is
-/// written and emits an unqualified call to that macro, so the nearest enclosing annotated `impl`
-/// provides the candidates and an inner annotated block overrides an outer one. No token scanning
-/// happens, so other macros (including `stringify!`) still observe the original spelling.
+/// The block is wrapped in an anonymous `const` that defines a hidden, lexically scoped context
+/// macro. Method bodies are left untouched: `refield!` expands where it is written and emits an
+/// unqualified call to that macro, so the nearest enclosing annotated `impl` provides the
+/// candidates and an inner annotated block overrides an outer one. No token scanning happens, so
+/// other macros (including `stringify!`) still observe the original spelling.
 ///
 /// Associated types are keyed by name only. The trait is not compared by spelling, so a renamed
 /// import resolves like any other:

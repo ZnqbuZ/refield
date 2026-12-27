@@ -1698,7 +1698,7 @@ fn refield_call_is_transparent_inside_refieldable_impl() {
         }
     );
     assert_eq!(rendered, "refield!(Self { ..raw })");
-    assert!(!rendered.contains("__refield_ctx__"));
+    assert!(!rendered.contains("__refield_self_requires_a_refieldable_impl"));
     assert!(!rendered.contains(" as "));
     assert_eq!(wrapped, "identity_call!(refield!(Self { ..raw }))");
 
@@ -2848,7 +2848,7 @@ fn a_block_default_needs_no_second_pair_of_braces() {
 // ---------------------------------------------------------------------------
 
 // A local `#[derive(Refield)]` struct inside an annotated `impl` method used to
-// shadow `__refield_ctx__` with the derive's fallback, so the following
+// shadow `__refield_self_requires_a_refieldable_impl` with the derive's fallback, so the following
 // `refield!(Self { ... })` calls could no longer resolve.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct LocalDeriveOuter {
@@ -2878,7 +2878,7 @@ struct LocalDeriveService;
 impl LocalDeriveOuter {
     fn make(raw: LocalDeriveRaw) -> LocalDeriveOuter {
         // The derive inside the method body used to define
-        // `macro_rules! __refield_ctx__`, shadowing the `impl`'s context.
+        // `macro_rules! __refield_self_requires_a_refieldable_impl`, shadowing the `impl`'s context.
         #[derive(Refield)]
         struct Local {
             #[allow(dead_code)]

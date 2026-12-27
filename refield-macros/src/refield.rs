@@ -230,10 +230,11 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
         }
         // Without an explicit schema, `Self` and the associated types of
         // `Self` are resolved by the enclosing `#[refieldable] impl` context,
-        // if any. The request is emitted as a call to the unqualified
-        // `__refield_ctx__` macro, which is defined lexically inside such an
-        // `impl` block. The context macro carries the `crate` path resolved
-        // from the `impl` block's own attributes.
+        // if any. The request is emitted as a call to an unqualified macro
+        // that is defined lexically inside such an `impl` block, and that
+        // carries the `crate` path resolved from the block's own attributes.
+        // Anywhere else, `rustc` reports the macro as missing, so its name is
+        // the diagnostic.
         None => {
             let segments = &constructor.path.segments;
             // `Self::Assoc`, `Self::Assoc::<Args>`, and `<Self as Trait>::Assoc`
@@ -261,7 +262,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
                 let key = assoc.ident.unraw();
                 span!(key.span());
                 return Ok(q! {
-                    __refield_ctx__! {
+                    __refield_self_requires_a_refieldable_impl! {
                         @assoc
                         #key,
                         (#requested),
@@ -285,7 +286,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
                 let ident = &segments[0].ident;
                 span!(ident.span());
                 return Ok(q! {
-                    __refield_ctx__! {
+                    __refield_self_requires_a_refieldable_impl! {
                         @self
                         #ident,
                         (#requested),
@@ -507,7 +508,7 @@ pub fn prepare(input: &TokenStream) -> Result<TokenStream> {
     Ok(quote! {
         const _: () = {
             #[allow(unused_macros)]
-            macro_rules! __refield_ctx__ {
+            macro_rules! __refield_self_requires_a_refieldable_impl {
                 #arms
                 (@assoc $($rest:tt)*) => {
                     ::core::compile_error!(
