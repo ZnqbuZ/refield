@@ -1910,82 +1910,6 @@ pub use refield_macros::refield;
 /// `refield!(<Self as OtherTrait>::Output as OtherSchema { ... })`.
 pub use refield_macros::refieldable;
 
-/// Compile-fail checks that only `cargo test --doc` sees: each construction is
-/// rejected with the same error as the equivalent native struct literal.
-#[cfg(doctest)]
-mod compile_fail_tests {
-    /// A source that implements `Drop` cannot give up a non-`Copy` field:
-    ///
-    /// ```compile_fail,E0509
-    /// use refield::{Refield, refield};
-    /// struct Raw { a: String, b: String }
-    /// impl Drop for Raw { fn drop(&mut self) {} }
-    /// #[derive(Refield)]
-    /// struct Target { a: String }
-    /// let raw = Raw { a: String::new(), b: String::new() };
-    /// let _ = refield!(Target { ..raw });
-    /// ```
-    struct MoveOutOfDropSource;
-
-    /// A private field of the target cannot be filled from outside its module:
-    ///
-    /// ```compile_fail,E0451
-    /// use refield::refield;
-    /// mod model {
-    ///     #[derive(refield::Refield)]
-    ///     pub struct Target {
-    ///         pub open: u8,
-    ///         hidden: u8,
-    ///     }
-    /// }
-    /// struct Raw { open: u8, hidden: u8 }
-    /// let _ = refield!(model::Target { ..Raw { open: 1, hidden: 2 } });
-    /// ```
-    struct PrivateTargetField;
-
-    /// A `#[non_exhaustive]` struct cannot be built outside its crate:
-    ///
-    /// ```compile_fail,E0639
-    /// use refield::refield;
-    /// struct Raw { port: u16 }
-    /// let _ = refield!(refield_test_models::NonExhaustiveModel { ..Raw { port: 1 } });
-    /// ```
-    struct NonExhaustiveTarget;
-
-    /// A written field the target does not have:
-    ///
-    /// ```compile_fail,E0560
-    /// use refield::{Refield, refield};
-    /// struct Raw { a: u8 }
-    /// #[derive(Refield)]
-    /// struct Target { a: u8 }
-    /// let _ = refield!(Target { Raw { a: 1 }.., missing: 2 });
-    /// ```
-    struct UnknownWrittenField;
-
-    /// A field written twice:
-    ///
-    /// ```compile_fail,E0062
-    /// use refield::{Refield, refield};
-    /// struct Raw { a: u8 }
-    /// #[derive(Refield)]
-    /// struct Target { a: u8 }
-    /// let _ = refield!(Target { Raw { a: 1 }.., a: 2, a: 3 });
-    /// ```
-    struct DuplicateWrittenField;
-
-    /// A written field of the wrong type:
-    ///
-    /// ```compile_fail,E0308
-    /// use refield::{Refield, refield};
-    /// struct Raw { a: u8 }
-    /// #[derive(Refield)]
-    /// struct Target { a: u8 }
-    /// let _ = refield!(Target { Raw { a: 1 }.., a: "two" });
-    /// ```
-    struct MistypedWrittenField;
-}
-
 #[doc(hidden)]
 pub mod __private {
     pub use refield_macros::{Prepare, alias, construct, discard};
@@ -2036,3 +1960,8 @@ pub mod __private {
         ::core::mem::forget(value)
     }
 }
+
+// `cargo test --doc` compiles and runs the examples of the README as well.
+#[cfg(doctest)]
+#[doc = include_str!("../../README.md")]
+mod readme {}
