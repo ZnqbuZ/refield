@@ -102,17 +102,18 @@ pub fn nominal(Type: &Type) -> Option<Path> {
     match Type {
         Type::Path(TypePath {
             qself: None, path, ..
-        }) => Some(bare(concrete(path).ok()?)),
+        }) => resolve(path).ok(),
         // A `$ty:ty` that a `macro_rules!` passes on.
         Type::Group(group) => nominal(&group.elem),
         _ => None,
     }
 }
 
-/// Validate the path of a schema, such as the one written after `as`: it must name
-/// a concrete schema, neither `Self` nor an associated type. The path keeps its
-/// generic arguments for the struct literal; [`bare`] gives its companion macro.
-pub fn concrete(path: &Path) -> Result<&Path> {
+/// Returns the path of the companion macro that has the schema named by `path`, such as the path
+/// after `as`. It has no generic arguments: `Model` for `Model<u8>`.
+///
+/// `Self` and an associated type are errors, because there is no macro with their name.
+pub fn resolve(path: &Path) -> Result<Path> {
     if is_self(path) {
         return Err(Error::new(
             path.segments[0].ident.span(),
@@ -125,5 +126,5 @@ pub fn concrete(path: &Path) -> Result<&Path> {
             "schema path after `as` cannot be an associated type",
         ));
     }
-    Ok(path)
+    Ok(bare(path))
 }

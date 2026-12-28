@@ -23,7 +23,7 @@ use common::{
 use construct::{CallInput, ConstructInput, PreparedConstruct};
 use context::Context;
 use extract::{Companion, DerivedStruct};
-use schema::{Schema, concrete, nominal};
+use schema::{Schema, nominal, resolve};
 
 /// The attribute that configures the macros.
 const NAME: &str = "refield";
@@ -48,7 +48,7 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
             // kept: it names the companion macro, while a literal is written with
             // the alias itself.
             let Target = r#as
-                .and_then(|path| errors.handle(concrete(&path).map(bare)))
+                .and_then(|path| errors.handle(resolve(&path)))
                 .or_else(|| nominal(&alias.ty));
             // An invalid argument may be the one that names the target.
             if Target.is_none() && errors.is_empty() {
@@ -181,7 +181,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
         //
         // The companion macro itself is named by the bare path; only the
         // literal keeps the generic arguments.
-        Some(path) => (bare(concrete(&path)?), path),
+        Some(path) => (resolve(&path)?, path),
         // Without an explicit schema, `Self` and the associated types of
         // `Self` are resolved by the enclosing `#[refieldable] impl` context,
         // if any. The request is emitted as a call to an unqualified macro
