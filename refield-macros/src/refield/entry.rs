@@ -7,19 +7,23 @@ use syn::{Attribute, Error, FieldValue, Result, Token, parse2};
 use super::common::{ToStringExt, replace, split};
 use super::schema::{FieldIr, Schema};
 
-/// An entry of the body that writes a field, or with `for<X>` every field that fits.
+/// An entry in the body of a construction: `field: value`, or `for<X> new_X: raw.old_X`, which
+/// writes every field with a name that fits.
 pub struct Entry {
-    /// The `X` of `for<X> new_X: raw.old_X`.
+    /// The `X` in `for<X> new_X: raw.old_X`.
     pub var: Option<Ident>,
     pub field: FieldValue,
 }
 
 impl Entry {
-    /// The fields that the entry writes: its own, or with `for<X>` one for each name in
-    /// `schema` that fits, except for the ones that `is_written` by an entry of their own.
+    /// Returns the fields that the entry writes. Without `for`, this is only the field in the
+    /// entry. With `for<X>`, it is every field in `schema` with a name that fits, except for
+    /// the names for which `is_written` returns `true`, because these fields have an entry of
+    /// their own.
     ///
-    /// Such an entry means what it would mean written out for every field. Only
-    /// identifiers are replaced, each on its own, so all tokens keep their spans.
+    /// If the schema has the field `new_host`, the entry `for<X> new_X: raw.old_X` returns
+    /// `new_host: raw.old_host`. All tokens keep their spans, so an error in one of the fields
+    /// points to the entry that the user has written.
     pub fn fields(
         &self,
         schema: &Schema,

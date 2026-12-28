@@ -5,16 +5,15 @@ use syn::{ImplItem, ItemImpl, Path};
 
 use super::schema::nominal;
 
-/// What a `#[refieldable] impl` block tells the constructions in it about `Self`: a macro
-/// next to the block, which only they see.
+/// Generates the macro that `refield!(Self { ... })` and `refield!(Self::Assoc { ... })` call
+/// in an `impl` block with `#[refieldable]`. The macro is defined next to the block, where only
+/// the code in the block can use it.
 pub struct Context {
-    /// The struct that the block is for, if a path names it.
+    /// The companion macro of the type that the block is for, or `None` if this type is not the
+    /// path of a struct or of a type alias, such as `()`.
     pub Target: Option<Path>,
-    /// The associated types that the block defines, with the structs that they are.
-    ///
-    /// They are keyed by name only. Whether `<Self as Trait>::Assoc` really is the type
-    /// this block defines is decided by the schema identity check on the requested type,
-    /// not by matching the trait's spelling here.
+    /// The names of the associated types in the block, each with the companion macro of its
+    /// type.
     pub assoc: Vec<(Ident, Path)>,
 }
 
@@ -37,7 +36,8 @@ impl Context {
 impl ToTokens for Context {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let Self { Target, assoc } = self;
-        // The request of a construction inside the block, now that its schema is known.
+        // A call of the companion macro `Target`, like `refield!` generates it for a struct
+        // that is named in the construction.
         let call = |Target, Constructor: &dyn ToTokens| {
             quote! {
                 #Target! {

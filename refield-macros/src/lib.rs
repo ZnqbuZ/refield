@@ -25,6 +25,8 @@ pub fn refield(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Generates the struct literal of a construction. The companion macro of a struct calls this
+/// with the schema of the struct and the body that the user has written.
 #[doc(hidden)]
 #[proc_macro]
 pub fn construct(input: TokenStream) -> TokenStream {
@@ -33,6 +35,8 @@ pub fn construct(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Does the same as `construct!` for a construction whose fields have attributes, after the
+/// compiler has applied these. See `Prepare`.
 #[doc(hidden)]
 #[proc_macro]
 pub fn prepared(input: TokenStream) -> TokenStream {
@@ -41,6 +45,8 @@ pub fn prepared(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Generates the companion macro of a type alias. It is called by the companion macro of the
+/// aliased type, because only this macro knows the schema.
 #[doc(hidden)]
 #[proc_macro]
 pub fn companion(input: TokenStream) -> TokenStream {
@@ -49,12 +55,17 @@ pub fn companion(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Second half of the carrier pipeline.
+/// Lets the compiler apply attributes such as `#[cfg(...)]` before a macro of this crate looks
+/// at the code that contains them. A macro cannot do this itself, because it does not know
+/// which features are enabled.
 ///
-/// An `#[refieldable] impl` block, and the attributes of the entries in a
-/// construction, are placed in a carrier struct's derive input, so `rustc`'s
-/// built-in cfg-stripping runs over them before this macro inspects them. What
-/// they are for is emitted here; `discard` then removes the carrier.
+/// The compiler does this for the input of a derive. So `#[refieldable]` on an `impl` block,
+/// and `construct!` for a field with attributes, output a struct that contains the code, which
+/// is called a carrier. It has two attributes:
+///
+/// - `#[derive(Prepare)]` receives the struct after the compiler has applied the attributes in
+///   it, and generates what is really needed, such as the `impl` block.
+/// - `#[discard]` then deletes the struct.
 #[doc(hidden)]
 #[proc_macro_derive(Prepare)]
 pub fn prepare(input: TokenStream) -> TokenStream {
@@ -63,6 +74,7 @@ pub fn prepare(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Deletes the struct that it is on. See `Prepare`.
 #[doc(hidden)]
 #[proc_macro_attribute]
 pub fn discard(_: TokenStream, _: TokenStream) -> TokenStream {

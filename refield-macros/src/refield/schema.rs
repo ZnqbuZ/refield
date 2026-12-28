@@ -5,11 +5,13 @@ use syn::{Error, Member, Path, Result, Token, Type, TypePath};
 
 use super::common::{associated, bare, is_self, parse, qs};
 
-/// How a missing field value is produced.
+/// The default of a field.
 pub enum DefaultValue {
-    /// Bare `default` without an explicit expression: expands inline to `Default::default()`.
+    /// `default` without a value, which means `Default::default()`. The span is that of the
+    /// attribute.
     Trait(Span),
-    /// Custom `default = expr`: names the generated helper method.
+    /// `default = value`. The identifier is the name of the generated method that returns the
+    /// value.
     Helper(Ident),
 }
 
@@ -33,20 +35,19 @@ impl ToTokens for DefaultValue {
     }
 }
 
-/// One target field as carried by the companion macro's schema.
-///
-/// The schema only needs the target member and where its value comes from; the
-/// field's type, visibility, and span were used while the helper method was
-/// generated and are not retained.
+/// What the schema contains about a field. This is only what a construction needs. The type and
+/// the visibility of the field, for example, are only needed for the method that returns the
+/// default, which is generated together with the schema.
 pub struct FieldIr {
+    /// The name of the field, or its index in a tuple struct.
     pub member: Member,
-    /// Whether the field reads the source by reference, or `None` if it does not read
-    /// it at all, because its struct has an invalid attribute.
+    /// Whether the field stores a reference to the field of the source. If this is `None`, the
+    /// field is not read from the source at all, because an attribute of the struct is invalid.
     pub r#ref: Option<bool>,
+    /// The value without a source, or for `field: _`.
     pub default: Option<DefaultValue>,
-    /// Whether the target field carries `#[deprecated]`. The definition site is
-    /// the only place this can be observed: at the call site the macro would
-    /// have to write the field name to read it, which is exactly the lint.
+    /// Whether the field has the attribute `#[deprecated]`. A construction cannot find this out
+    /// itself, since it does not see the definition of the struct.
     pub deprecated: bool,
 }
 
@@ -73,7 +74,7 @@ impl ToTokens for FieldIr {
     }
 }
 
-/// What the companion macro of a struct knows about it.
+/// What a construction has to know about the struct.
 pub struct Schema {
     pub fields: Vec<FieldIr>,
 }
@@ -96,14 +97,15 @@ impl ToTokens for Schema {
     }
 }
 
-/// The companion macro path of a type that names a struct or type alias by
-/// path.
+/// Returns the path of the companion macro of `Type`, or `None` if `Type` is not the path of a
+/// struct or of a type alias, such as `()` or `<T as Trait>::Assoc`.
 pub fn nominal(Type: &Type) -> Option<Path> {
     match Type {
         Type::Path(TypePath {
             qself: None, path, ..
         }) => resolve(path).ok(),
-        // A `$ty:ty` that a `macro_rules!` passes on.
+        // A type that comes from a fragment of a `macro_rules!`, such as `$ty:ty`, is in a
+        // group without visible delimiters.
         Type::Group(group) => nominal(&group.elem),
         _ => None,
     }

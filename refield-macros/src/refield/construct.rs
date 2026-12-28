@@ -14,12 +14,14 @@ use super::common::{Errors, ToStringExt, is_name, parse, qs, reread};
 use super::entry::Entry;
 use super::schema::{DefaultValue, FieldIr, Schema};
 
-/// A `refield!(Requested as Schema { ... })` request.
+/// The input of `refield!`, such as `Alias as Schema { port: 80, ..raw }`.
 pub struct CallInput {
+    /// The type of the value that is constructed.
     pub Requested: TypePath,
-    /// The schema written after `as`, if any.
+    /// The path after `as`. It names the schema if `Requested` is an alias or an associated
+    /// type that has none.
     pub r#as: Option<Path>,
-    /// The body in its braces.
+    /// The body, together with its braces.
     pub body: TokenStream,
 }
 
@@ -49,21 +51,23 @@ impl Parse for CallInput {
     }
 }
 
+/// The body of a construction, which is what the user has written between the braces.
 pub struct ConstructBody {
     pub entries: Vec<Entry>,
-    /// The source, written either first as `source..` or last as `..source`.
+    /// The source, which is written first, as `source..`, or last, as `..source`.
     pub source: Option<Expr>,
-    /// Whether the source is read before the written fields: it was written
-    /// first, or no field was written at all. What `cfg` leaves of the entries
-    /// does not matter.
+    /// Whether the source is read before the written fields. This is the case if it is written
+    /// first, or if there are no written fields. Fields that are disabled by a `cfg` count as
+    /// well.
     pub front: bool,
 }
 
 impl ConstructBody {
-    /// Parse a source written first, `source..`, if the next entry is one.
+    /// Parses a source at the beginning of the body, `source..`. Returns `None` and leaves
+    /// `input` as it is if there is something else.
     ///
-    /// No entry can be mistaken for it: one starts with attributes, `for<`, or a
-    /// member, and none of these parses as a range with a start and no end.
+    /// This never takes a field for a source. A field starts with an attribute, with `for<`, or
+    /// with its name, and a range without an end does not look like any of these.
     fn source(input: ParseStream<'_>) -> Option<Expr> {
         let fork = input.fork();
         let Ok(Expr::Range(ExprRange {
@@ -121,8 +125,9 @@ impl Parse for ConstructBody {
 
         // Without written fields, there is nothing to evaluate before the source.
         let front = front || entries.is_empty();
-        // A value written last would have to be evaluated after the written
-        // fields, yet bound before the automatic fields read it.
+        // In `Target { a: 1, ..make_raw() }`, the source would have to be evaluated after `a`,
+        // as in any struct literal. But the automatic fields need the value in a variable, and
+        // the `let` for it comes before the literal, and so before `a`.
         if let Some(source) = source.as_ref().filter(|source| !front && !is_name(source)) {
             return Err(Error::new_spanned(
                 source,
@@ -137,20 +142,24 @@ impl Parse for ConstructBody {
     }
 }
 
-/// A `construct!` request, and the expression it expands to.
+/// The input of `construct!`: a construction, together with the schema of the struct.
 pub struct ConstructInput {
+    /// The name of the method that identifies the struct. See
+    /// [`DerivedStruct`](super::extract::DerivedStruct).
     check: Ident,
     schema: Schema,
+    /// The type of the value, as the user has written it.
     Requested: TokenStream,
+    /// The path of the struct literal.
     Constructor: TokenStream,
     pub body: ConstructBody,
 }
 
 impl ConstructInput {
-    /// Render the final construction expression.
+    /// Generates the construction, which is a block that ends with the struct literal.
     ///
-    /// The entries are the ones that `rustc` keeps, whatever attributes they have, so the
-    /// automatic fields are excluded by member alone.
+    /// An entry counts as a written field whatever attributes it has. If a `cfg` disables
+    /// entries, they have to be removed from `body` first. See [`PreparedConstruct`].
     pub fn expand(&self) -> TokenStream {
         let Self {
             check,
@@ -160,24 +169,29 @@ impl ConstructInput {
             body,
         } = self;
 
-        // Every method generated on the target struct takes a
-        // `PhantomData<Self>`. The identity check binds this one to the
-        // requested type, so the helper calls that share it infer the struct's
-        // generic arguments without a turbofish.
+        // The argument for all methods of the struct, a `PhantomData` of the struct. The call
+        // of `check` on the requested type determines its generic arguments. The methods that
+        // return defaults get the same variable, so the compiler knows the generic arguments
+        // there, even if the user has not written them.
         let marker = format_ident!("__refield_marker", span = Span::mixed_site());
         let base = format_ident!("__refield_base", span = Span::mixed_site());
 
-        // What the construction does with its source: it mentions a name in dead
-        // code, or binds a value in front of the literal. Each automatic field
-        // reads the name or the local, in parentheses, up to `close`.
+        // How the fields read the source:
+        //
+        // - A name, such as `raw`, is read directly, as `(raw).field`. `mention` is a statement
+        //   that mentions the name, in dead code.
+        // - A value, such as `make_raw()`, is bound to a variable by the statement `bind`, in
+        //   front of the literal. The fields then read the variable.
+        //
+        // `source` is what the fields read, in parentheses, and the span for the `.field`
+        // behind it.
         let (mention, bind, source) = match &body.source {
             None => (None, None, None),
             Some(source) => {
-                // A read that fails (the source lacks the field, holds another
-                // type, or is borrowed or moved) is an error in the source the
-                // user wrote, so every read spans that source, from its first token
-                // to its last. Only the location is borrowed: the tokens keep the
-                // macro's hygiene, so they still count as generated code.
+                // If a field cannot be read, for example because the source does not have it,
+                // the error has to point to the source that the user has written. So the code
+                // that reads a field starts with the location of the first token of the source,
+                // and ends with that of the last one.
                 let (open, close) = {
                     let mut spans = source.to_token_stream().into_iter().map(|tree| tree.span());
                     let first = spans.next().unwrap_or_else(Span::call_site);
@@ -193,17 +207,17 @@ impl ConstructInput {
                     group
                 };
                 if is_name(source) {
-                    // Read in place, so that fields can be moved out of it one by
-                    // one. The mention counts it as used even if no automatic field
-                    // reads it, and its own lints (a deprecated static, say) are
-                    // reported even if every read is under `#[allow(deprecated)]`.
+                    // Fields can be moved out of a name one by one, so it is not bound to a
+                    // variable. With `mention`, the name counts as used even if no field reads
+                    // it. The compiler also reports lints about the name there, such as a
+                    // deprecated static, because the `#[allow(deprecated)]` on a field may hide
+                    // them in the field.
                     let name = parens(source.to_token_stream());
                     (Some(quote! { let _ = #name; }), None, Some((name, close)))
                 } else {
-                    // Bound even when no automatic field reads it, so it is
-                    // evaluated exactly once, before every field, and whatever is
-                    // left of it is always dropped after the construction, at the
-                    // end of the expansion.
+                    // A value is also bound if no field reads it. So it is always evaluated
+                    // once, before every field, and the rest of it is dropped at the end of the
+                    // construction.
                     let local = format_ident!("__refield_source", span = open);
                     (
                         None,
@@ -214,8 +228,8 @@ impl ConstructInput {
             }
         };
 
-        // The fields that are written. An entry with `for<X>` stands for every field that
-        // fits, unless that has an entry of its own.
+        // The written fields. An entry with `for<X>` stands for every field that fits and has
+        // no entry of its own.
         let written = {
             let own = body
                 .entries
@@ -239,9 +253,9 @@ impl ConstructInput {
             }
         };
 
-        // The initializer of each field that is not written, in the schema's
-        // declaration order. A field that has neither a source nor a default has
-        // none and stays missing.
+        // The initializers of the automatic fields, which are the fields that are not written,
+        // in the order of the struct. If a field has neither a source nor a default, this
+        // contains `None`.
         let automatic = {
             let written = written
                 .iter()
@@ -252,10 +266,9 @@ impl ConstructInput {
                 .iter()
                 .filter(|field| !written.contains(&field.member.to_string()))
                 .map(|field| {
-                    // Whether the target is deprecated is known from the schema:
-                    // emitting `#[allow(deprecated)]` unconditionally would turn a
-                    // call inside a `#[forbid(deprecated)]` scope into an E0453
-                    // hard error.
+                    // Only a deprecated field gets an `allow`. It is an error (E0453) in code
+                    // with `#[forbid(deprecated)]`, which should be able to construct all other
+                    // structs.
                     let allow = field.deprecated.then(|| quote! { #[allow(deprecated)] });
                     let member = &field.member;
                     let value = match source.as_ref().zip(field.r#ref) {
@@ -270,12 +283,14 @@ impl ConstructInput {
                                 }
                                 qs! { *close => #r#ref #source.#member }
                             };
-                            // A source field of the wrong type is reported at the
-                            // source, which does not say which field it is about. As an
-                            // argument, the error also points at the function, so the
-                            // name of this one is placed at the target field's
-                            // definition. The parentheses keep the call itself at the
-                            // source, where a lifetime that is too short is reported.
+                            // If the field of the source has the wrong type, the error points
+                            // to the source, where the name of the field is missing. But for
+                            // the argument of a function, the compiler also shows where the
+                            // function comes from. The location of this function is the field
+                            // in the struct definition, so the user sees which field it is. The
+                            // parentheses around the function keep the location of the call at
+                            // the source, where the compiler reports a lifetime that is too
+                            // short.
                             let identity = qs! { member.span() => ::core::convert::identity };
                             qs! { *close => (#identity)(#read) }
                         }
@@ -288,10 +303,9 @@ impl ConstructInput {
                 .collect::<Vec<_>>()
         };
 
-        // Written fields stay untouched in the literal: attributes, spans,
-        // parentheses, expected types, and temporary lifetime extension are
-        // the ones of a native struct literal. Only `_`, which no literal
-        // accepts, is replaced by the default that the field declares.
+        // A written field is inserted as the user has written it, so it behaves like in any
+        // struct literal. Only `_` is replaced, by the default of the field, because it is not
+        // an expression.
         let written = written.iter().map(|field| {
             let Ok(placeholder) = reread::<Token![_]>(&field.expr) else {
                 return field.to_token_stream();
@@ -311,7 +325,7 @@ impl ConstructInput {
                             );
                             qs! { placeholder.span() => ::core::compile_error!(#message) }
                         }),
-                        // `rustc` reports the unknown field.
+                        // The struct has no such field, which the compiler reports.
                         None => qs! { placeholder.span() => () },
                     }
                 }),
@@ -319,8 +333,8 @@ impl ConstructInput {
             }
             .into_token_stream()
         });
-        // Fields are evaluated in literal order, so a source written first is
-        // read before the written fields and a name written last after them.
+        // The fields of a struct literal are evaluated in the order in which they are written.
+        // The automatic fields read the source, so their place decides when that happens.
         let fields = {
             let automatic = automatic.iter().flatten().cloned();
             if body.front {
@@ -330,29 +344,29 @@ impl ConstructInput {
             }
         };
 
-        // `..base` ties the literal's type to the requested type (with every
-        // generic argument) without wrapping the literal in a call, so the
-        // literal stays an extending tail expression. `base` is only assigned
-        // in dead code that never ends, so it is still unassigned in the
-        // literal, which does not read it because every field is listed. A
-        // `const fn` therefore needs no destructor for it. The identity method
-        // is only defined on the type the schema was derived for, so a
-        // mismatched `as Schema` is rejected even when both types have
-        // identical fields.
+        // `..base` checks that the schema belongs to the requested type. The literal has the
+        // same type as `base`, and `base` has the type that the method `check` of the requested
+        // type returns. Only the struct that the schema belongs to has this method, so another
+        // struct after `as` is an error, even if it has the same fields. If the literal were
+        // the argument of a function instead, its temporaries would be dropped too early.
         //
-        // Only when every automatic field has a value may the literal carry
-        // `..base`: a missing field must still be reported by `rustc` as E0063
-        // rather than read from the placeholder.
+        // `base` never has a value: it is only assigned in dead code, and the literal does not
+        // read it, because it contains every field. So a `const fn` does not have to drop it.
+        //
+        // If a field has no value, `..base` is left out. The compiler then reports the missing
+        // field (E0063), and not that `base` has no value.
         let update = automatic
             .iter()
             .all(Option::is_some)
             .then(|| quote! { ..#base });
-        // How long the temporaries in the tail of a block live depends on the edition of
-        // its braces. In these ones of a Rust 2021 crate, they live to the end of the
-        // caller's statement, as they do in a plain struct literal in every edition.
+        // The edition of the braces decides how long the temporaries in the last expression of
+        // a block live. These braces belong to this crate, which uses Rust 2021. So the
+        // temporaries live to the end of the statement of the user, like in a struct literal
+        // without a block in every edition.
         //
-        // The `..base` in the tail always triggers the lint. The statements evaluate the
-        // user's source, so they keep every lint that the caller enables.
+        // Clippy always reports `..base`, because the literal contains every field. The `allow`
+        // is on an inner block, since the statements in front of it contain the source, which
+        // is code of the user.
         qs! { Span::call_site() =>
             {
                 let #marker = ::core::marker::PhantomData;
@@ -374,7 +388,7 @@ impl ConstructInput {
         }
     }
 
-    /// The default that `field` declares.
+    /// Returns the code for the default of `field`, or `None` if the field has no default.
     fn default(&self, marker: &Ident, field: &FieldIr) -> Option<TokenStream> {
         let Requested = &self.Requested;
         Some(match field.default.as_ref()? {
@@ -396,8 +410,8 @@ impl Parse for ConstructInput {
     }
 }
 
-/// The indices of the entries that `rustc` left, and the request that `construct!`
-/// received.
+/// The input of `prepared!`: the indices of the entries that are left after the compiler has
+/// applied their attributes, and the input of `construct!`, with all entries.
 pub struct PreparedConstruct {
     pub left: Vec<Index>,
     pub construct: ConstructInput,

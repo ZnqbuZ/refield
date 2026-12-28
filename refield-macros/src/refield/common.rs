@@ -1,8 +1,8 @@
-//! What does not depend on what the macros of this crate do.
+//! Helpers that have nothing to do with what the macros of this crate generate.
 //!
-//! `optionize` has such a file as well. What is in both files is the same, so change it
-//! in both. It only depends on `NAME` from the parent module, which is the name of the
-//! attribute that configures the macros, and for [`carry`] on the macros `Prepare` and
+//! `optionize` has such a file as well. An item that is in both files has to be the same in
+//! both, so change it in both. From the parent module, this file only uses `NAME`, the name of
+//! the attribute that configures the macros. [`carry`] also uses the macros `Prepare` and
 //! `discard` of this crate.
 
 use darling::FromMeta;
@@ -28,10 +28,13 @@ use unicode_ident::is_xid_continue;
 
 use super::NAME;
 
-// Tokens written by this macro only borrow the location of `$span`, so
-// diagnostics still point at the user's code. They keep the macro's context:
-// they follow this crate's edition whatever the caller's is, and lints treat
-// them as generated code. Interpolated user tokens keep their own spans.
+// `quote!` for generated code. If the compiler reports an error in this code, it points to
+// `$span`.
+//
+// Only the location comes from `$span`. Otherwise, the compiler treats the tokens as written in
+// this crate: it parses them in the edition of this crate and not in that of the user's crate,
+// and lints can tell that the code is generated. Tokens that are inserted with `#` keep their
+// own spans.
 macro_rules! qs {
     ($span:expr => $($tt:tt)*) => {
         ::quote::quote_spanned! { ::proc_macro2::Span::mixed_site().located_at($span) => $($tt)* }
@@ -40,9 +43,12 @@ macro_rules! qs {
 
 pub(crate) use qs;
 
-/// Parses the fields of `Self` one after another. `Self` is what one macro of this crate
-/// passes to another, such as `(vis: Visibility), ident: Ident, [body: Body]`: a field in
-/// delimiters is everything in them.
+/// Implements the method `parse` of a struct that one macro of this crate passes to another, by
+/// parsing its fields one after another.
+///
+/// An example is `(vis: Visibility), ident: Ident, [body: Body]`. A field in parentheses,
+/// brackets, or braces is parsed from everything in there. If all fields are in braces, the
+/// struct is expected to be in braces as well.
 macro_rules! parse {
     ($input:ident => { $($rest:tt)* }) => {{
         let outer;
@@ -107,11 +113,11 @@ macro_rules! parse {
 
 pub(crate) use parse;
 
-/// Collects errors, so a single pass reports all of them.
+/// Collects errors, so that the user sees all of them at once.
 ///
-/// The counterpart of darling's `Accumulator` for syn's errors. Converted to
-/// darling's, they would lose the end of their span and all but the first
-/// message.
+/// darling has an `Accumulator` for this, but only for its own errors. If an error of syn is
+/// converted into one of those, it loses the end of its span and every message except the
+/// first.
 #[derive(Default)]
 pub struct Errors(Option<Error>);
 
@@ -124,7 +130,8 @@ impl Errors {
         }
     }
 
-    /// The value of `result`, or `None` once its error is collected.
+    /// Returns the value of `result`. If it is an error, adds that to the others and returns
+    /// `None`.
     pub fn handle<T>(&mut self, result: std::result::Result<T, impl Into<Error>>) -> Option<T> {
         result.map_err(|error| self.push(error)).ok()
     }
@@ -133,7 +140,7 @@ impl Errors {
         self.0.is_none()
     }
 
-    /// `value`, unless an error was collected.
+    /// Returns `value`, or all collected errors if there are any.
     pub fn finish_with<T>(self, value: T) -> Result<T> {
         match self.0 {
             Some(errors) => Err(errors),
@@ -142,16 +149,21 @@ impl Errors {
     }
 }
 
-/// Read an expression again with the grammar that is expected in its place.
+/// Parses `expr` again, as a `Parsed`.
+///
+/// darling provides the value of an option as an expression, even if it is meant to be
+/// something else, such as a type.
 pub fn reread<Parsed: Parse>(expr: &Expr) -> darling::Result<Parsed> {
     match expr {
-        // A fragment of a `macro_rules!` arrives in an invisible group.
+        // If the value comes from a fragment of a `macro_rules!`, such as `$ty:ty`, it is in a
+        // group without visible delimiters.
         Expr::Group(group) => reread(&group.expr),
         _ => Ok(parse2(expr.to_token_stream())?),
     }
 }
 
-/// Code that may need more than its item promises: `where T: Trait code`.
+/// Code that the user writes in an option, together with the bounds that this code needs, as in
+/// `where T: Display |value| value.to_string()`. The bounds are optional.
 #[derive(Debug)]
 pub struct Bounded<Code> {
     pub bounds: Vec<WherePredicate>,
@@ -162,7 +174,8 @@ impl<Code: Parse> Parse for Bounded<Code> {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         let mut bounds = Vec::new();
         if input.parse::<Option<Token![where]>>()?.is_some() {
-            // The code begins where no other bound does.
+            // There is no token between the bounds and the code. So read bounds for as long as
+            // the input can be parsed as one. What follows is the code.
             while input.fork().parse::<WherePredicate>().is_ok() {
                 bounds.push(input.parse()?);
                 if input.parse::<Option<Token![,]>>()?.is_none() {
@@ -171,13 +184,14 @@ impl<Code: Parse> Parse for Bounded<Code> {
             }
         }
         let code = input.parse()?;
-        // On a line of its own, the code ends in a comma like any last argument.
+        // The code may end in a comma, which is usual if it is on a line of its own.
         input.parse::<Option<Token![,]>>()?;
         Ok(Self { bounds, code })
     }
 }
 
-/// Written as `key = code`, or as `key(where T: Trait code)` with bounds.
+/// Accepts `key = code` and `key(code)`. Only the second form can have bounds, as in
+/// `key(where T: Trait code)`.
 impl<Code: Parse + From<Expr>> FromMeta for Bounded<Code> {
     fn from_meta(meta: &Meta) -> darling::Result<Self> {
         match meta {
@@ -192,10 +206,11 @@ impl<Code: Parse + From<Expr>> FromMeta for Bounded<Code> {
     }
 }
 
-/// Read the arguments of an attribute macro.
+/// Parses the arguments of an attribute macro.
 ///
-/// The ones next to an invalid argument still say what they say: what needs them would
-/// only fail as well.
+/// If an argument is invalid, its error is added to `errors`, and the other arguments still
+/// apply. If they were ignored as well, the generated code would not be what the user expects,
+/// and cause more errors that have nothing to do with the actual mistake.
 pub fn read<Args: FromMeta + Default>(args: TokenStream, errors: &mut Errors) -> Args {
     let mut metas = errors
         .handle(NestedMeta::parse_meta_list(args))
@@ -214,7 +229,8 @@ pub fn is_own(attr: &Attribute) -> bool {
         .is_some_and(|segment| segment.ident == NAME)
 }
 
-/// What the attributes among `attrs` that configure the macros of this crate say together.
+/// Parses the attributes among `attrs` that configure the macros of this crate, as if their
+/// arguments were written in a single attribute.
 pub fn merge<Args: FromMeta + Default>(attrs: &[Attribute]) -> Result<Args> {
     let mut errors = Errors::default();
     let metas = attrs
@@ -233,10 +249,11 @@ pub fn merge<Args: FromMeta + Default>(attrs: &[Attribute]) -> Result<Args> {
     errors.finish_with(args)
 }
 
-/// Keep only the attributes `keep` accepts, on the item and its members.
+/// Removes the attributes for which `keep` returns `false`, from `item` and from everything
+/// that is declared in it, such as fields and methods.
 ///
-/// Bodies are left alone: an item declared inside one keeps the attributes of
-/// its own derives.
+/// Attributes in the body of a method stay, because a struct that is defined there can have its
+/// own derives.
 pub fn retain(item: &mut Item, keep: impl FnMut(&Attribute) -> bool) {
     struct Retain<Keep>(Keep);
 
@@ -255,11 +272,12 @@ pub fn retain(item: &mut Item, keep: impl FnMut(&Attribute) -> bool) {
     visit_mut::visit_item_mut(&mut Retain(keep), item);
 }
 
-/// `item` with `attrs`, in which `$crate` is this crate if it has the hygiene of [`qs!`].
+/// Returns `item` with the attributes `attrs`. These can contain paths such as
+/// `$crate::Prepare`, if they are written with [`qs!`].
 ///
-/// Only a `macro_rules!` can write `$crate`, so there is one next to the item. It names
-/// the crate that wrote it, not the one that the item is in, which may not even know a
-/// path to this one.
+/// `$crate` is the crate that defines a macro, but only a `macro_rules!` can use it. So the
+/// result defines such a macro and calls it with `item`. A path such as `::refield` would not
+/// always work, because the crate of the user may only know this one through a reexport.
 pub fn attributed(attrs: &TokenStream, item: &TokenStream) -> TokenStream {
     qs! { Span::call_site() =>
         macro_rules! __refield_attributed {
@@ -269,11 +287,13 @@ pub fn attributed(attrs: &TokenStream, item: &TokenStream) -> TokenStream {
     }
 }
 
-/// A carrier: the input of a derive, inside which `rustc` applies the attributes
-/// that the user wrote before `Prepare` sees it.
+/// Returns a struct called `name` that contains the code `carried`, so that the compiler
+/// applies the attributes in the code. `Prepare` then receives the struct. See `Prepare` for
+/// more.
 ///
-/// The statement `carried` is never type checked: `discard` removes the carrier.
-/// `Prepare` receives its `name` as well.
+/// The code is a statement in the length of an array, since that can be any statement. The code
+/// does not have to compile, because `discard` deletes the struct before the compiler checks
+/// it.
 pub fn carry(name: &Ident, carried: &TokenStream) -> TokenStream {
     attributed(
         &qs! { Span::call_site() => #[derive($crate::Prepare)] #[$crate::discard] },
@@ -281,7 +301,7 @@ pub fn carry(name: &Ident, carried: &TokenStream) -> TokenStream {
     )
 }
 
-/// The name and the statement that [`carry`] put into a carrier.
+/// Returns the name and the statement that [`carry`] has put into a struct.
 pub fn carried(input: DeriveInput) -> Option<(Ident, Stmt)> {
     let Data::Struct(data) = input.data else {
         return None;
@@ -295,11 +315,8 @@ pub fn carried(input: DeriveInput) -> Option<(Ident, Stmt)> {
     Some((input.ident, block.block.stmts.into_iter().next()?))
 }
 
-/// Whether an item with `attrs` is marked `#[deprecated]`.
-///
-/// Only the path's last segment is compared, so renamed imports of `deprecated`
-/// from `core` cannot hide it; a procedural macro that injects the attribute
-/// downstream is still invisible here, which conservatively means no `allow`.
+/// Whether `attrs` contains `#[deprecated]`. Only the last segment of a path matters, like for
+/// [`is_own`].
 pub fn is_deprecated(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| {
         attr.path()
@@ -309,11 +326,16 @@ pub fn is_deprecated(attrs: &[Attribute]) -> bool {
     })
 }
 
-/// The lint levels among `attrs`, for what is generated from the item: like the
-/// built-in derives, a helper keeps what the user says about its field.
+/// Returns the attributes among `attrs` that set lint levels, such as `#[allow(...)]`, for use
+/// on the code that is generated for the item with these attributes. The built-in derives copy
+/// them as well.
 ///
-/// The item itself fulfills an `expect`, so that only allows the lint here, and
-/// under `forbid` the generated code could not allow the lints that it has to.
+/// Two of them are changed:
+///
+/// - `expect` becomes `allow`. The compiler warns if an expected lint does not occur. It occurs
+///   in the item, but not necessarily in the generated code.
+/// - `forbid` becomes `deny`. With `forbid`, each `allow` in the generated code would be an
+///   error.
 pub fn lints(attrs: &[Attribute]) -> impl Iterator<Item = TokenStream> + '_ {
     attrs.iter().filter_map(|attr| {
         let Meta::List(MetaList { path, tokens, .. }) = &attr.meta else {
@@ -328,11 +350,11 @@ pub fn lints(attrs: &[Attribute]) -> impl Iterator<Item = TokenStream> + '_ {
     })
 }
 
-/// Whether `expr` is a name, or a field of one.
+/// Whether `expr` is a name such as `raw`, or a field of one, such as `self.raw`.
 ///
-/// It can be repeated, because that runs nothing that the user wrote. Any
-/// operation, such as a call, `*`, or an index, may run code, and which one does
-/// cannot be told from the syntax.
+/// The generated code can contain such an expression several times, because this runs no code
+/// of the user. A call, `*`, or an index may run code, and the syntax does not tell whether it
+/// does.
 pub fn is_name(expr: &Expr) -> bool {
     match expr {
         Expr::Path(_) => true,
@@ -343,7 +365,7 @@ pub fn is_name(expr: &Expr) -> bool {
     }
 }
 
-/// Whether `expr` is a `const { ... }` block, in whatever parentheses or braces.
+/// Whether `expr` is a block `const { ... }`, possibly in parentheses or in braces.
 pub fn is_const(expr: &Expr) -> bool {
     match expr {
         Expr::Const(_) => true,
@@ -356,15 +378,13 @@ pub fn is_const(expr: &Expr) -> bool {
     }
 }
 
-/// Turn an expression into the body of a generated method.
+/// Returns `expr` as the body of a method.
 ///
-/// The statements of an unlabelled block are spliced into the method body
-/// instead of the block itself, which would otherwise nest one block inside
-/// another and trip `unused_braces`.
+/// If it is a block, this only returns the statements in it. With its braces, the method would
+/// contain a block in a block, about which `unused_braces` warns.
 ///
-/// Any other expression is printed as the statement that it becomes. One that starts
-/// with a block, such as `match value { ... } + 1`, would end there, so `syn` puts
-/// parentheses around that.
+/// Anything else is a statement without a semicolon. `match value { ... } + 1` would end after
+/// the `}` there. For such an expression, `syn` adds parentheses.
 pub fn block(expr: &Expr) -> TokenStream {
     match expr {
         Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
@@ -375,7 +395,8 @@ pub fn block(expr: &Expr) -> TokenStream {
     }
 }
 
-/// The name or the number that `text` is. A keyword becomes a raw identifier.
+/// Returns `text` as a token, which is an identifier or a number. A keyword becomes a raw
+/// identifier.
 fn token(text: &str, span: Span) -> Result<TokenTree> {
     let mut token = parse_str::<TokenTree>(text)
         .map_err(|_| Error::new(span, format!("`{text}` is neither a name nor a number")))?;
@@ -395,7 +416,9 @@ fn token(text: &str, span: Span) -> Result<TokenTree> {
     Ok(token)
 }
 
-/// What is left of `name` around `var`, wherever it is a whole word between `_`.
+/// Splits `name` at each `var` in it that is a whole word. The words of a name are separated by
+/// `_`: with `X` as `var`, `new_X` becomes `new_` and an empty string, but `MAX` stays as it
+/// is.
 pub fn split<'a>(name: &'a str, var: &str) -> Vec<&'a str> {
     let mut parts = Vec::new();
     let mut start = 0;
@@ -412,7 +435,8 @@ pub fn split<'a>(name: &'a str, var: &str) -> Vec<&'a str> {
     parts
 }
 
-/// Put `text` in place of `var` in every identifier in `tokens`, wherever [`split`] finds it.
+/// Replaces `var` by `text` in all identifiers in `tokens`. As in [`split`], `var` has to be a
+/// whole word: with `host` for `X`, `raw.old_X` becomes `raw.old_host`.
 pub fn replace(tokens: TokenStream, var: &str, text: &str) -> Result<TokenStream> {
     tokens
         .into_iter()
@@ -437,11 +461,11 @@ pub fn replace(tokens: TokenStream, var: &str, text: &str) -> Result<TokenStream
         .collect()
 }
 
-/// The member that the field at `index` is in a literal.
+/// Returns the name of `field`, or its `index` in a tuple struct, for use in a struct literal.
 pub fn member(field: &Field, index: usize) -> Member {
     match &field.ident {
-        // Always raw: a name that is no keyword in the edition of the struct
-        // may be one where the literal is, or the other way round.
+        // The identifier is always raw. The struct and the literal may be in crates with
+        // different editions, so the name can be a keyword in only one of them.
         Some(ident) => Member::Named(Ident::new_raw(&ident.unraw().to_string(), ident.span())),
         None => Member::Unnamed(Index {
             index: index as u32,
@@ -450,8 +474,10 @@ pub fn member(field: &Field, index: usize) -> Member {
     }
 }
 
-/// `to_string` for syntax that does not implement `Display`: what messages and
-/// generated names call it, without the `r#` of raw identifiers.
+/// Adds `to_string` to types of syn that do not implement `Display`.
+///
+/// The text is used in messages and in generated names, so the `r#` of a raw identifier is left
+/// out.
 pub trait ToStringExt {
     fn to_string(&self) -> String;
 }
@@ -470,8 +496,9 @@ pub fn is_self(path: &Path) -> bool {
     path.segments.len() == 1 && path.segments[0].ident == "Self"
 }
 
-/// The first segment before the final one that carries generic arguments, which
-/// makes `path` the name of an associated type.
+/// Returns the first segment of `path` that has generic arguments, but not the last segment. If
+/// there is one, the path is an associated type, such as `Model<u8>::Config`, because modules
+/// have no generic arguments.
 pub fn associated(path: &Path) -> Option<&PathSegment> {
     path.segments
         .iter()
@@ -479,8 +506,8 @@ pub fn associated(path: &Path) -> Option<&PathSegment> {
         .find(|segment| !segment.arguments.is_none())
 }
 
-/// `path` without the generic arguments of its final segment, such as the path of a
-/// macro with the name of the type.
+/// Returns `path` without the generic arguments at its end, such as `Model` for `Model<u8>`.
+/// This can be the path of a macro with the name of the type.
 pub fn bare(path: &Path) -> Path {
     let mut path = path.clone();
     if let Some(last) = path.segments.last_mut() {
@@ -489,11 +516,11 @@ pub fn bare(path: &Path) -> Path {
     path
 }
 
-/// Add the turbofish `::<>` that generic arguments need in expression
-/// position.
+/// Returns `Type` as it is written in an expression, with `::` in front of generic arguments,
+/// such as `Model::<u8>` for `Model<u8>`.
 ///
-/// Only segments after a qualified path's `as` boundary are touched: the
-/// `Type<T>` inside `<Type<T> as Trait>` is type syntax and must stay as is.
+/// In `<Model<u8> as Trait>::Assoc`, everything between the outer `<` and `>` stays as it is,
+/// because this part is written as a type in an expression, too.
 pub fn turbofish(mut Type: TypePath) -> TypePath {
     for segment in Type
         .path
@@ -512,7 +539,7 @@ pub fn turbofish(mut Type: TypePath) -> TypePath {
 
 static COUNTERS: Mutex<BTreeMap<u64, usize>> = Mutex::new(BTreeMap::new());
 
-/// A hash of syntax together with its position.
+/// Hashes tokens together with their position in the source.
 trait HashExt {
     fn hash(&self, hasher: &mut impl Hasher);
 }
@@ -556,14 +583,14 @@ impl HashExt for TokenStream {
     }
 }
 
-/// The end of a generated name that nothing else shares: no other item, and no other
-/// macro call.
+/// The last part of the name of a generated item, which makes this name unique.
 ///
-/// The hash covers every token together with its position. Items generated by
-/// one `macro_rules!` definition have the same call site and may read exactly
-/// the same, so only the positions of the tokens that the caller passed tell
-/// them apart. If the caller passed none, only the crate does. `seq` cannot
-/// replace either: it starts over in every crate.
+/// Two structs that are generated by the same `macro_rules!` can consist of the same tokens,
+/// and even `file`, `line`, and `column` can be the same. So `hash` covers the positions of all
+/// tokens, because the tokens that the user has passed to the `macro_rules!` are at different
+/// positions. If there are no such tokens, two structs in different crates still have different
+/// hashes, because the hash also covers the name of the crate. In the same crate, `seq` counts
+/// the items with the same hash.
 pub struct UniqueId {
     name: Ident,
     hash: u64,
@@ -574,8 +601,8 @@ pub struct UniqueId {
 }
 
 impl UniqueId {
-    /// What cargo says about the crate that is being compiled. By default, the
-    /// library and the binary of a package only differ in the last one.
+    /// The environment variables with which cargo describes the crate that is being compiled.
+    /// The library and the binary of a package usually only differ in the last one.
     const CRATE: [&str; 4] = [
         "CARGO_PKG_NAME",
         "CARGO_PKG_VERSION",

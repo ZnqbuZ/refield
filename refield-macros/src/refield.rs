@@ -25,7 +25,7 @@ use context::Context;
 use extract::{Companion, DerivedStruct};
 use schema::{Schema, nominal, resolve};
 
-/// The attribute that configures the macros.
+/// The name of the attribute that configures the macros, as in `#[refield(default)]`.
 const NAME: &str = "refield";
 
 pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
@@ -35,7 +35,8 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
             if !args.is_empty() {
                 item.attrs.push(parse_quote! { #[refield(#args)] });
             }
-            // The derive reports what is invalid, together with the fields.
+            // If the arguments are invalid, the derive reports that, together with the errors
+            // in the attributes of the fields.
             attributed(
                 &qs! { Span::call_site() => #[derive($crate::Refield)] },
                 &quote! { #item },
@@ -43,14 +44,13 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
         }
         Ok(Item::Type(alias)) => {
             let AliasArgs { r#as } = read(args, &mut errors);
-            // `as = Self` / `as = Type::<T>::Assoc` / `as = Target<u32>` are
-            // validated here, at the alias definition site. Only the bare path is
-            // kept: it names the companion macro, while a literal is written with
-            // the alias itself.
+            // `as = Self` is an error here already, and not only where the alias is
+            // constructed. The generic arguments in `as = Target<u32>` are not needed: the
+            // struct literal is written with the alias, and a macro has none.
             let Target = r#as
                 .and_then(|path| errors.handle(resolve(&path)))
                 .or_else(|| nominal(&alias.ty));
-            // An invalid argument may be the one that names the target.
+            // If there was an error in the arguments, the target may be missing because of it.
             if Target.is_none() && errors.is_empty() {
                 errors.push(Error::new_spanned(
                     &alias.ty,
@@ -58,10 +58,10 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
                     or specify `#[refieldable(as = Schema)]`",
                 ));
             }
-            // Ask the target's companion macro for its schema *at the alias
-            // definition site*, so every path in the schema resolves where the alias
-            // was written. The target then calls `companion!`, which
-            // generates an independent companion macro for the alias itself.
+            // Calls the companion macro of the target. This passes its schema to `companion!`,
+            // which generates the companion macro of the alias. The call stands next to the
+            // alias, so the path of the target only has to be valid there, and not where the
+            // alias is constructed.
             let companion = Target.map(|Target| {
                 let (vis, ident) = (&alias.vis, &alias.ident);
                 quote! {
@@ -129,9 +129,10 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
     );
     let (schema, helpers) =
         Schema::extract(&data.fields, &input.attrs, &check).unwrap_or_else(|error| {
-            // The type of the method that every field comes from contains the error.
-            // `rustc` reports an error where it is, and nothing that follows from the
-            // type of a value with one.
+            // Generates a method with the error in its return type, and lets every construction
+            // take the values of the fields from this method. The compiler reports the error in
+            // the method. It reports nothing more about the constructions, because it does not
+            // check a value whose type contains an error.
             let invalid = format_ident!("{check}_invalid", span = Span::mixed_site());
             let error = error.into_compile_error();
             (
@@ -168,25 +169,19 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
         body,
     } = parse2(input)?;
 
-    // Every deferred-context arm forwards the caller's full request (with
-    // generic arguments) plus the untouched body tokens.
+    // `construct!` calls methods of the type, as in `Model::<u8>::method()`, where generic
+    // arguments need the `::`.
     let Requested = turbofish(Requested);
 
     let (Target, Constructor) = match r#as {
-        // A qualified path (`<Ty as Trait>::Assoc`) is rejected in
-        // struct-expression position on stable Rust (E0658), and a `Ty::Assoc`
-        // head is ambiguous (E0223). The explicit schema names the same type,
-        // so it is used for the literal; `Requested` keeps the caller's path
-        // (and its generic arguments) for the schema identity check.
-        //
-        // The companion macro itself is named by the bare path; only the
-        // literal keeps the generic arguments.
+        // The struct literal is written with the schema, because `<T as Trait>::Assoc { ... }`
+        // is unstable (E0658) and `T::Assoc { ... }` is ambiguous (E0223). Whether both are the
+        // same type is checked with `Requested`.
         Some(path) => (resolve(&path)?, path),
-        // Without an explicit schema, `Self` and the associated types of
-        // `Self` are resolved by the enclosing `#[refieldable] impl` context,
-        // if any. The request is emitted as a call to an unqualified macro
-        // that is defined lexically inside such an `impl` block. Anywhere else,
-        // `rustc` reports the macro as missing, so its name is the diagnostic.
+        // `Self` does not say which struct it is. But `#[refieldable]` on an `impl` block
+        // defines a macro next to the block that knows, so the construction is passed on to
+        // this macro. If there is no such block, the compiler reports that it cannot find the
+        // macro. That is why the name of the macro says what is missing.
         None => {
             let segments = &Requested.path.segments;
             // What the macro is asked for: `@self`, or `@assoc` for the associated type in
@@ -231,9 +226,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
         }
     };
 
-    // The requested type keeps every generic argument and qualifier: the
-    // schema identity check runs on it. The literal is written with the explicit
-    // schema instead, if there is one: the requested type may not name a struct.
+    // The path of the struct literal, which is an expression as well.
     let Constructor = turbofish(TypePath {
         attrs: Vec::new(),
         qself: None,
@@ -261,13 +254,14 @@ pub fn construct(input: TokenStream) -> Result<TokenStream> {
         return Ok(construct.expand());
     };
 
-    // The attributes decide which entries there are, and only `rustc` can say what a
-    // `cfg` means. So the carrier holds the attributes of each entry on a field with its
-    // index. `prepare` tells `prepared!` which ones `rustc` leaves, and the attributes of
-    // these go on into the literal, untouched.
+    // Only the compiler knows which entries a `#[cfg(...)]` disables. So this outputs a carrier
+    // with a field for every entry, which has the attributes of the entry, and its index as the
+    // name. For the fields that are left, `Prepare` defines the macro `callback`, which calls
+    // `prepared!` with their indices and with `input`. The entries in `input` still have their
+    // attributes, since the struct literal needs them.
     //
-    // The value of an entry may construct the same struct again, so the callback is named
-    // after the request.
+    // The value of an entry can be a construction of the same struct, so the callback of each
+    // construction has a different name.
     let callback = format_ident!(
         "__refield_{}",
         UniqueId::new(&Ident::new("callback", attr.span()), &input),
@@ -292,7 +286,8 @@ pub fn construct(input: TokenStream) -> Result<TokenStream> {
     })
 }
 
-/// Expand a construction with the entries that `rustc` left of it.
+/// Generates a construction from the entries that are left after the compiler has applied their
+/// attributes.
 pub fn prepared(input: TokenStream) -> Result<TokenStream> {
     let PreparedConstruct {
         left,
@@ -310,13 +305,13 @@ pub fn companion(input: TokenStream) -> Result<TokenStream> {
     parse2::<Companion>(input).map(ToTokens::into_token_stream)
 }
 
-/// Expand what a carrier is for once `rustc` has processed the attributes in it: a
-/// construction with attributed entries, or a `#[refieldable] impl` block.
+/// Generates what the code in a carrier is there for, after the compiler has applied the
+/// attributes in it: the callback of a construction, or an `impl` block with `#[refieldable]`.
 pub fn prepare(input: TokenStream) -> Result<TokenStream> {
     match carried(parse2(input)?) {
-        // Nothing that the user wrote is a part of the callback, which only passes the
-        // request on: what is in a `macro_rules!` follows the edition of that instead of
-        // the user's, and many lints ignore it.
+        // The code of the user is an argument of the callback, and not a part of its
+        // definition. The compiler parses what is inside of a `macro_rules!` in the edition of
+        // the macro and not in that of the user, and many lints ignore it.
         Some((callback, Stmt::Expr(Expr::Struct(entries), _))) => {
             let left = entries.fields.iter().map(|entry| &entry.member);
             Ok(quote! {
@@ -328,10 +323,10 @@ pub fn prepare(input: TokenStream) -> Result<TokenStream> {
             })
         }
         Some((_, Stmt::Item(Item::Impl(mut item)))) => {
-            // Without the attributes that do not belong on it, the block and the
-            // constructions inside are as good as any. `rustc` would reject these
-            // attributes as well, but it suggests a missing `derive` instead of
-            // `#[refieldable(...)]`.
+            // `#[refield(...)]` has no meaning in an `impl` block, so it is reported and
+            // removed. The block and the constructions in it then compile, and cause no more
+            // errors. The compiler would reject the attribute as well, but it suggests a
+            // missing `derive` instead of `#[refieldable(...)]`.
             let mut errors = Errors::default();
             let mut reject = |attr: &Attribute, place| {
                 if is_own(attr) {
