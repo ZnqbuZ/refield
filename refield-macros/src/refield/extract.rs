@@ -12,7 +12,7 @@ use super::common::{
 use super::schema::{DefaultValue, FieldIr, Schema};
 
 impl FieldIr {
-    /// Extract what `field` says, with `base` for what it leaves to its struct,
+    /// Extract what `field` says, with `args` for what it leaves to its struct,
     /// and add the method of a custom default to `helpers`.
     ///
     /// The method is an inherent one of the target struct, so the default
@@ -20,7 +20,7 @@ impl FieldIr {
     fn new(
         field: &Field,
         index: usize,
-        base: &StructArgs,
+        args: &StructArgs,
         check: &Ident,
         helpers: &mut Vec<TokenStream>,
     ) -> Result<Self> {
@@ -79,7 +79,7 @@ impl FieldIr {
 
         Ok(Self {
             member,
-            r#ref: Some(r#ref.unwrap_or(base.r#ref)),
+            r#ref: Some(r#ref.unwrap_or(args.r#ref)),
             default,
             deprecated: is_deprecated(&field.attrs),
         })
@@ -96,16 +96,17 @@ impl Schema {
         attrs: &[Attribute],
         check: &Ident,
     ) -> Result<(Self, Vec<TokenStream>)> {
-        let mut irs = Vec::new();
-        let mut helpers = Vec::new();
         let mut errors = Errors::default();
-        let base = errors.handle(merge(attrs)).unwrap_or_default();
-
-        for (index, field) in fields.iter().enumerate() {
-            irs.extend(errors.handle(FieldIr::new(field, index, &base, check, &mut helpers)));
-        }
-
-        errors.finish_with((Self { fields: irs }, helpers))
+        let args = errors.handle(merge(attrs)).unwrap_or_default();
+        let mut helpers = Vec::new();
+        let fields = fields
+            .iter()
+            .enumerate()
+            .filter_map(|(index, field)| {
+                errors.handle(FieldIr::new(field, index, &args, check, &mut helpers))
+            })
+            .collect();
+        errors.finish_with((Self { fields }, helpers))
     }
 
     /// The schema of a struct with an invalid attribute. Nothing is known about
