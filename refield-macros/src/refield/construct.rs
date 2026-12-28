@@ -259,7 +259,7 @@ impl ConstructInput {
                     let allow = field.deprecated.then(|| quote! { #[allow(deprecated)] });
                     let member = &field.member;
                     let value = match source.as_ref().zip(field.r#ref) {
-                        None => self.default(field, &marker)?,
+                        None => self.default(&marker, field)?,
                         Some(((source, close), r#ref)) => {
                             let read = {
                                 let r#ref = r#ref.then(|| qs! { source.span() => & });
@@ -304,7 +304,7 @@ impl ConstructInput {
                         .iter()
                         .find(|field| field.member.to_string() == name)
                     {
-                        Some(field) => self.default(field, &marker).unwrap_or_else(|| {
+                        Some(field) => self.default(&marker, field).unwrap_or_else(|| {
                             let message = format!(
                                 "`{name}` declares no default for `_` to take; \
                                 add `#[refield(default)]` to the field, or write a value"
@@ -375,7 +375,7 @@ impl ConstructInput {
     }
 
     /// The default that `field` declares.
-    fn default(&self, field: &FieldIr, marker: &Ident) -> Option<TokenStream> {
+    fn default(&self, marker: &Ident, field: &FieldIr) -> Option<TokenStream> {
         let Requested = &self.Requested;
         Some(match field.default.as_ref()? {
             DefaultValue::Trait(span) => qs! { *span => ::core::default::Default::default() },
