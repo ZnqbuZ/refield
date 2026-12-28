@@ -39,7 +39,7 @@ impl ToTokens for DefaultValue {
 /// field's type, visibility, and span were used while the helper method was
 /// generated and are not retained.
 pub struct FieldIr {
-    pub target: Member,
+    pub member: Member,
     /// Whether the field reads the source by reference, or `None` if it does not read
     /// it at all, because its struct has an invalid attribute.
     pub r#ref: Option<bool>,
@@ -53,7 +53,7 @@ pub struct FieldIr {
 impl Parse for FieldIr {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         parse!(input => {
-            target: Member,
+            member: Member,
             (r#ref: Option<bool>),
             (default: Option<DefaultValue>),
             deprecated: bool,
@@ -64,12 +64,12 @@ impl Parse for FieldIr {
 impl ToTokens for FieldIr {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let Self {
-            target,
+            member,
             r#ref,
             default,
             deprecated,
         } = self;
-        tokens.extend(quote! { { #target, (#r#ref), (#default), #deprecated } });
+        tokens.extend(quote! { { #member, (#r#ref), (#default), #deprecated } });
     }
 }
 

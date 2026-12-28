@@ -5,7 +5,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::{Attribute, Error, FieldValue, Result, Token, parse2};
 
 use super::common::{ToStringExt, fill, split};
-use super::schema::Schema;
+use super::schema::{FieldIr, Schema};
 
 /// An entry of the body that writes a field, or with `for<X>` every field that fits.
 pub struct Entry {
@@ -42,8 +42,8 @@ impl Entry {
 
         let mut fits = false;
         let mut fields = Vec::new();
-        for target in &schema.fields {
-            let name = target.target.to_string();
+        for FieldIr { member, .. } in &schema.fields {
+            let name = member.to_string();
             let Some(capture) = name
                 .strip_prefix(prefix)
                 .and_then(|name| name.strip_suffix(suffix))

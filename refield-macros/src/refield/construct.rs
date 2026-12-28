@@ -250,20 +250,20 @@ impl ConstructInput {
             schema
                 .fields
                 .iter()
-                .filter(|field| !written.contains(&field.target.to_string()))
+                .filter(|field| !written.contains(&field.member.to_string()))
                 .map(|field| {
                     // Whether the target is deprecated is known from the schema:
                     // emitting `#[allow(deprecated)]` unconditionally would turn a
                     // call inside a `#[forbid(deprecated)]` scope into an E0453
                     // hard error.
                     let allow = field.deprecated.then(|| quote! { #[allow(deprecated)] });
-                    let target = &field.target;
+                    let member = &field.member;
                     let fill = match source.as_ref().zip(field.r#ref) {
                         None => self.default(field, &marker)?,
                         Some(((source, close), r#ref)) => {
                             let read = {
                                 let r#ref = r#ref.then(|| qs! { source.span() => & });
-                                let mut member = target.clone();
+                                let mut member = member.clone();
                                 match &mut member {
                                     Member::Named(ident) => ident.set_span(*close),
                                     Member::Unnamed(index) => index.span = *close,
@@ -276,13 +276,13 @@ impl ConstructInput {
                             // name of this one is placed at the target field's
                             // definition. The parentheses keep the call itself at the
                             // source, where a lifetime that is too short is reported.
-                            let identity = qs! { target.span() => ::core::convert::identity };
+                            let identity = qs! { member.span() => ::core::convert::identity };
                             qs! { *close => (#identity)(#read) }
                         }
                     };
-                    Some(qs! { target.span() =>
+                    Some(qs! { member.span() =>
                         #allow
-                        #target: #fill
+                        #member: #fill
                     })
                 })
                 .collect::<Vec<_>>()
@@ -302,9 +302,9 @@ impl ConstructInput {
                     match schema
                         .fields
                         .iter()
-                        .find(|field| field.target.to_string() == name)
+                        .find(|field| field.member.to_string() == name)
                     {
-                        Some(target) => self.default(target, &marker).unwrap_or_else(|| {
+                        Some(field) => self.default(field, &marker).unwrap_or_else(|| {
                             let message = format!(
                                 "`{name}` declares no default for `_` to take; \
                                 add `#[refield(default)]` to the field, or write a value"

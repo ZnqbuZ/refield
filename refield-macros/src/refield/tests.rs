@@ -142,7 +142,7 @@ fn rule(file: &syn::File, field: &str) -> String {
     let field = schema
         .fields
         .iter()
-        .find(|candidate| candidate.target.to_string() == field)
+        .find(|candidate| candidate.member.to_string() == field)
         .unwrap_or_else(|| panic!("no field `{field}` in the schema"));
     let read = match field.r#ref {
         Some(false) => "move",
@@ -510,7 +510,7 @@ fn schema_field_parses_back_into_the_shared_model() {
         }
     });
     let schema = schema(&file);
-    let targets = schema.fields.iter().map(|field| compact(&field.target));
+    let targets = schema.fields.iter().map(|field| compact(&field.member));
     // Raw identifiers are the same field in every edition.
     assert_eq!(targets.collect::<Vec<_>>(), ["r#value", "r#other"]);
     assert_eq!(rule(&file, "value"), "ref _default_value");

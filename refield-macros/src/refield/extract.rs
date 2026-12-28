@@ -30,7 +30,7 @@ impl FieldIr {
             ty: Type,
             ..
         } = field;
-        let target = member(field, index);
+        let member = member(field, index);
         let FieldArgs { r#ref, default } = merge(attrs)?;
 
         let default = default.map(|default| match &*default {
@@ -46,7 +46,7 @@ impl FieldIr {
                 // not reported against user code.
                 let helper = format_ident!(
                     "{check}_default_{}",
-                    target.to_string(),
+                    member.to_string(),
                     span = Span::mixed_site().located_at(default.span())
                 );
                 let body = block(value);
@@ -78,7 +78,7 @@ impl FieldIr {
         });
 
         Ok(Self {
-            target,
+            member,
             r#ref: Some(r#ref.unwrap_or(base.r#ref)),
             default,
             deprecated: is_deprecated(&field.attrs),
@@ -116,7 +116,7 @@ impl Schema {
                 .iter()
                 .enumerate()
                 .map(|(index, field)| FieldIr {
-                    target: member(field, index),
+                    member: member(field, index),
                     r#ref: None,
                     default: Some(DefaultValue::Helper(invalid.clone())),
                     deprecated: is_deprecated(&field.attrs),
