@@ -173,7 +173,7 @@ fn assert_error<T, E: std::fmt::Display>(result: std::result::Result<T, E>, expe
     );
 }
 
-/// What `__attributed!` in the output of `proc` expands to: the attributes, and the item
+/// What `__refield_attributed!` in the output of `proc` expands to: the attributes, and the item
 /// that they are put on.
 fn attributed(output: TokenStream) -> Option<(String, TokenStream)> {
     let file = parse2::<syn::File>(output).ok()?;
@@ -409,7 +409,7 @@ fn an_invalid_argument_leaves_the_others_alone() {
             quote! { unknown },
             &block,
             "`refieldable` takes no arguments on `impl` blocks",
-            "struct__Carrier([();{implTarget{}0}]);",
+            "struct__RefieldCarrier([();{implTarget{}0}]);",
         ),
         // Only the argument could name the target, which is no other error.
         (quote! { as = 5 }, &alias, "expected identifier", "Assoc;"),
@@ -532,7 +532,7 @@ fn type_aliases_are_expanded_without_the_carrier() {
     .expect("the alias expands directly")
     .to_string();
     assert!(
-        !output.contains("__Carrier"),
+        !output.contains("__RefieldCarrier"),
         "an alias has no associated items to cfg-strip: `{output}`"
     );
     assert!(output.contains("@ __refield_alias"), "`{output}`");
@@ -544,7 +544,7 @@ fn type_aliases_are_expanded_without_the_carrier() {
     )
     .expect("the impl block is wrapped")
     .to_string();
-    assert!(carrier.contains("__Carrier"), "`{carrier}`");
+    assert!(carrier.contains("__RefieldCarrier"), "`{carrier}`");
 }
 
 // -----------------------------------------------------------------------
@@ -581,7 +581,7 @@ fn construct_emits_exactly_one_marker_binding() {
 #[test]
 fn a_callback_has_nothing_that_the_user_wrote() {
     let carrier = quote! {
-        struct __cb([(); { __Entries { #[allow(lint)] 0: (), 2: () }; 0 }]);
+        struct __cb([(); { __RefieldEntries { #[allow(lint)] 0: (), 2: () }; 0 }]);
     };
     assert_eq!(
         compact(prepare(&carrier).expect("the carrier is prepared")),
@@ -834,7 +834,7 @@ fn an_attributed_construction_keeps_the_source_position() {
         "the callback receives the request as it was: `{output}`"
     );
     assert!(
-        output.contains("__Entries { # [cfg (all ())] 0 : () }"),
+        output.contains("__RefieldEntries { # [cfg (all ())] 0 : () }"),
         "`rustc` only sees the attributes: `{output}`"
     );
 
@@ -2016,7 +2016,7 @@ fn identity_check_is_sized_but_the_struct_need_not_be() {
 #[test]
 fn the_output_names_no_path_to_the_crate() {
     let output = compact(proc(quote! { ref }, &quote! { struct Sample { a: u8 } }).unwrap());
-    let expected = "macro_rules!__attributed{($($item:tt)*)=>{#[derive($crate::Refield)]$($item)*};}__attributed!{#[refield(ref)]structSample{a:u8}}";
+    let expected = "macro_rules!__refield_attributed{($($item:tt)*)=>{#[derive($crate::Refield)]$($item)*};}__refield_attributed!{#[refield(ref)]structSample{a:u8}}";
     assert_eq!(output, expected);
 
     let output = compact(derive(quote! { struct Sample { a: u8 } }).unwrap());

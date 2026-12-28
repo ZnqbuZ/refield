@@ -262,10 +262,10 @@ pub fn retain(item: &mut Item, keep: impl FnMut(&Attribute) -> bool) {
 /// path to this one.
 pub fn attributed(attrs: &TokenStream, item: &TokenStream) -> TokenStream {
     qs! { Span::call_site() =>
-        macro_rules! __attributed {
+        macro_rules! __refield_attributed {
             ($($item:tt)*) => { #attrs $($item)* };
         }
-        __attributed! { #item }
+        __refield_attributed! { #item }
     }
 }
 

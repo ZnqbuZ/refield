@@ -91,7 +91,7 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
                     "`refieldable` takes no arguments on `impl` blocks",
                 ));
             }
-            carry(&format_ident!("__Carrier"), &quote! { #item })
+            carry(&format_ident!("__RefieldCarrier"), &quote! { #item })
         }
         Ok(mut item) => {
             retain(&mut item, |attr| !is_own(attr));
@@ -293,7 +293,7 @@ pub fn construct(input: TokenStream) -> Result<TokenStream> {
             let index = Index::from(index);
             quote! { #(#attrs)* #index: () }
         });
-    let carrier = carry(&callback, &quote! { __Entries { #(#entries),* }; });
+    let carrier = carry(&callback, &quote! { __RefieldEntries { #(#entries),* }; });
     Ok(qs! { Span::call_site() =>
         {
             #carrier
