@@ -387,13 +387,13 @@
 //! assert_eq!(build(&raw), build_by_field(&raw));
 //! ```
 //!
-//! ### Definition-site scope
+//! ### What a default can use
 //!
-//! Every `default = expr` is compiled into an inherent helper method on the target struct instead
-//! of being pasted into the `refield!` call site. The expression therefore evaluates in the
-//! struct's **definition-site scope**: it can name the struct's generic parameters and lifetimes,
-//! private functions and constants of the defining module, and paths that are not imported where
-//! `refield!` is written. It cannot capture locals of the call site.
+//! The expression in `default = expr` is not copied to the place where the struct is constructed.
+//! The derive turns it into the body of a hidden method of the struct. So it can use everything
+//! that is in scope where the struct is defined: the generic parameters and lifetimes of the
+//! struct, and private functions and constants of the module. It cannot use local variables of the
+//! function that constructs the struct.
 //!
 //! ```rust
 //! use refield::refield;
@@ -401,7 +401,7 @@
 //! mod model {
 //!     use refield::Refield;
 //!
-//!     // Private to `model`, yet usable from the default below.
+//!     // This function is private, but the default below can use it.
 //!     fn default_port() -> u16 {
 //!         8080
 //!     }
@@ -411,7 +411,7 @@
 //!         pub host: String,
 //!         #[refield(default = default_port())]
 //!         pub port: u16,
-//!         // `T::default()` resolves against the struct's own type parameter.
+//!         // `T` is the generic parameter of the struct.
 //!         #[refield(default = T::default())]
 //!         pub fallback: T,
 //!     }
@@ -422,8 +422,8 @@
 //! assert_eq!(config.fallback, String::new());
 //! ```
 //!
-//! Because the helper is an ordinary method, it can have a `where` clause of its own, which does not
-//! constrain the struct. It cannot follow `=`, so such a default is written in parentheses, as a
+//! The method can have a `where` clause for bounds that the value needs and the struct does not
+//! have. A `where` clause cannot follow `=`, so such a default is written in parentheses, as a
 //! closure without parameters:
 //!
 //! ```rust
@@ -431,7 +431,7 @@
 //!
 //! #[derive(Refield, Debug, PartialEq)]
 //! struct Config<T> {
-//!     // `T` has no `Default` bound on the struct; only this helper requires it.
+//!     // The struct has no bound on `T`. Only this default needs one.
 //!     #[refield(default(where T: Default || T::default()))]
 //!     fallback: T,
 //! }
@@ -441,8 +441,8 @@
 //!
 //! ### `const` defaults
 //!
-//! A custom default can be used in a `const` context if it says that it is `const`, as a `const`
-//! block. Each speaks for itself, so the ones of other fields may run any code:
+//! A default can be used in a constant or in a `const fn` if it is written as a `const` block. This
+//! only concerns the field itself, so the defaults of other fields can still run any code:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -574,8 +574,8 @@
 //! assert_eq!(refield!(Target { &raws["key"].., b: 3 }), Target { a: 1, b: 3 });
 //! ```
 //!
-//! Because a name stands for itself in every field, two things happen once per field, just as they
-//! do in the fields you would write by hand:
+//! Each automatic field reads the name on its own, so two things happen once per field, just as
+//! they do in the fields you would write by hand:
 //!
 //! - Reading a field through a smart pointer dereferences it: with a custom `Deref`, `wrapper.a` and
 //!   `wrapper.b` each call `Deref::deref`. See [Custom `Deref` wrappers](#custom-deref-wrappers).
@@ -984,14 +984,14 @@
 //! }
 //! ```
 //!
-//! `refield!(Self { ... })` is routed through a context macro that only an
-//! [`#[refieldable]`](refieldable) `impl` block defines. A `#[derive(Refield)]` does **not**
-//! define one: redefining the same `macro_rules!` name in every module that derives would shadow
-//! the enclosing `impl` context, so `refield!(Self { ... })` would stop resolving as soon as a
-//! method body declared its own derived struct.
+//! `#[refieldable]` on an `impl` block defines a hidden macro next to the block, and
+//! `refield!(Self { ... })` calls this macro to find the struct. A `#[derive(Refield)]` does
+//! **not** define such a macro. If it did, a struct that is defined in the body of a method would
+//! hide the macro of the `impl` block around it, and `refield!(Self { ... })` would no longer work
+//! in this method.
 //!
-//! Outside an annotated `impl` block the context macro is therefore not in scope, and the error
-//! names what is missing, ``cannot find macro `__refield_self_requires_a_refieldable_impl` ``:
+//! Without an annotated `impl` block, this macro does not exist, and the name in the error says
+//! what is missing, ``cannot find macro `__refield_self_requires_a_refieldable_impl` ``:
 //!
 //! ```compile_fail
 //! use refield::{Refield, refield};
@@ -1002,9 +1002,8 @@
 //! }
 //! ```
 //!
-//! Inside an `impl` block that is **not** annotated with [`#[refieldable]`](refieldable), `Self`
-//! names the implementing type but there is still no context macro for it, so the invocation fails
-//! the same way:
+//! The same error occurs in an `impl` block that is **not** annotated with
+//! [`#[refieldable]`](refieldable), although Rust knows what `Self` is there:
 //!
 //! ```compile_fail
 //! use refield::{Refield, refield};
@@ -1017,17 +1016,18 @@
 //! }
 //! ```
 //!
-//! Annotate the `impl` block with [`#[refieldable]`](refieldable), or write the concrete type name,
-//! to resolve the schema.
+//! Annotate the `impl` block with [`#[refieldable]`](refieldable), or write the name of the struct
+//! instead of `Self`.
 //!
 //! ## Associated types
 //!
-//! An associated type does not name a companion macro by itself, but its schema can be named
-//! explicitly after `as`, or resolved from an annotated `impl` block. This covers every associated
-//! type that Rust itself can turn into a struct literal.
+//! An associated type such as `T::Config` does not say which struct it is, so `refield!` does not
+//! know which companion macro to call. Either write the struct after `as`, or annotate the `impl`
+//! block that defines the type. This covers every associated type that Rust itself can turn into a
+//! struct literal.
 //!
-//! Naming the schema after `as` works anywhere, including generic functions constrained by an
-//! associated type equality:
+//! Writing the struct after `as` works everywhere, also in a generic function with a bound that
+//! says what the associated type is:
 //!
 //! ```rust
 //! use refield::{Refield, refield};
@@ -1089,17 +1089,15 @@
 //! assert_eq!(config, ServiceConfig { port: 82, host: "localhost".into() });
 //! ```
 //!
-//! ### Lexical resolution and schema identity
+//! ### How the struct is found and checked
 //!
-//! `#[refieldable]` defines a hidden `macro_rules!` context inside an anonymous `const` wrapping
-//! the block. `refield!` expands at its own location and emits an **unqualified** call to that
-//! macro, so resolution is lexical: the nearest enclosing annotated `impl` wins, and the method
-//! body is never scanned or rewritten. This keeps `refield!` transparent to other macros
-//! (`stringify!` sees exactly what was written) and lets an inner annotated `impl` override an
-//! outer one.
+//! `refield!(Self { ... })` calls the hidden macro that `#[refieldable]` defines next to an `impl`
+//! block. If there are several such blocks around the construction, it is the macro of the
+//! innermost one. `#[refieldable]` does not change the methods in the block, so other macros, such
+//! as `stringify!`, still see exactly what you have written.
 //!
-//! The context only offers *candidate* schemas. Associated types are matched by name alone, not
-//! by the trait's spelling, so a renamed import works without any special handling:
+//! The macro finds an associated type by its name alone. The name of the trait does not matter, so
+//! the trait can be imported under another name:
 //!
 //! ```rust
 //! use refield::{Refield, refield, refieldable};
@@ -1127,12 +1125,12 @@
 //! assert_eq!(Concrete::build(Raw { port: 1 }), ServiceConfig { port: 2 });
 //! ```
 //!
-//! What the candidate cannot do is silently construct a *different* type. Every schema carries a
-//! unique identity method on the type it was derived for, and the constructed value must have the
-//! type that this method of the **requested** type returns. It is only called in code that never
-//! runs. If the block implements two traits with an associated type of the same name, naming one of
-//! them without `as` selects the same candidate, and the identity check then rejects it when the
-//! actual requested type is the other one:
+//! This may find the wrong struct, if another trait has an associated type with the same name. But
+//! it is always an error and never constructs the wrong struct, because `refield!` checks that the
+//! requested type is the struct that it has found. For this, the derive adds a hidden method with a
+//! unique name to each struct. `refield!` calls this method on the requested type, in code that
+//! never runs, and only the right struct has it. In this example, `Output` is found in the block,
+//! but it is the `Output` of the other trait that is requested:
 //!
 //! ```compile_fail
 //! use refield::{Refield, refield, refieldable};
@@ -1155,10 +1153,8 @@
 //!     type Output = FirstConfig;
 //!
 //!     fn build(raw: Raw) -> Self::Output {
-//!         // `TraitTwo::Output` is `SecondConfig`, not the block's `Output`.
-//!         // The candidate schema is `FirstConfig`, so the identity check on
-//!         // `<Self as TraitTwo>::Output` fails; write
-//!         // `<Self as TraitTwo>::Output as SecondConfig` instead.
+//!         // `TraitTwo::Output` is `SecondConfig`, but the `Output` of this block is
+//!         // `FirstConfig`. Write `<Self as TraitTwo>::Output as SecondConfig` instead.
 //!         refield!(<Self as TraitTwo>::Output { ..raw })
 //!     }
 //! }
@@ -1166,15 +1162,12 @@
 //! impl TraitTwo for Concrete { type Output = SecondConfig; }
 //! ```
 //!
-//! The same check rejects a mismatched explicit schema, so a candidate is either confirmed by the
-//! type system or turned into a compile error — never applied silently to the wrong type.
+//! In the same way, it is an error to write the wrong struct after `as`.
 //!
-//! The lexical context applies to the whole method body, including nested unannotated `impl`
-//! blocks. That is deliberate: an inherited candidate is *checked* rather than rejected outright,
-//! so an unannotated `impl Trait for Outer` nested in a `#[refieldable] impl Outer` still works
-//! while `Self` is `Outer`. When the nested block's `Self` names a different type,
-//! `refield!(Self { ... })` requests a schema identity from that type, and the identity method
-//! only exists on the type the schema was derived for:
+//! An `impl` block inside of a method can contain `refield!(Self { ... })` even if only the outer
+//! block is annotated. This works if both blocks are for the same type, such as an
+//! `impl Trait for Outer` inside of a `#[refieldable] impl Outer`. If the inner block is for
+//! another type, the check fails:
 //!
 //! ```compile_fail,E0599
 //! use refield::{Refield, refield, refieldable};
@@ -1190,10 +1183,8 @@
 //! #[refieldable]
 //! impl Outer {
 //!     fn build(raw: Raw) -> u8 {
-//!         // An unannotated nested `impl` inherits the enclosing context, so
-//!         // this `Self` resolves to the candidate schema of `Outer`. `Self`
-//!         // here is `Other`, which does not own `Outer`'s schema identity
-//!         // method `__refield_check_Outer_...`, so the request is rejected.
+//!         // This block is not annotated, so `refield!` finds `Outer`. But `Self` is `Other`,
+//!         // which does not have the method `__refield_check__Outer__...`.
 //!         #[allow(non_local_definitions)]
 //!         impl Other {
 //!             fn make(raw: Raw) -> Self {
@@ -1207,15 +1198,14 @@
 //! }
 //! ```
 //!
-//! Annotate the nested block with `#[refieldable]` when it needs its own schema; the nearest
-//! annotated `impl` then wins over the inherited candidate.
+//! Annotate the inner block with `#[refieldable]` as well, so that `refield!` finds its type.
 //!
-//! The block's `Self` type does not have to be a nominal struct; defining associated types is
-//! enough, so `impl Trait for ()` works the same way. Generic associated types use the usual
+//! An annotated block can also be for a type that is no struct, such as `impl Trait for ()`, if it
+//! defines associated types. The generic arguments of an associated type are written with a
 //! turbofish: `refield!(Self::Item::<u8> { ..raw })`.
 //!
-//! Finally, `#[refieldable(as = Schema)]` binds an alias to an associated type once, so callers do
-//! not repeat the schema:
+//! If the same associated type is constructed in many places, `#[refieldable(as = Schema)]` on an
+//! alias says once which struct it is:
 //!
 //! ```rust
 //! use refield::{Refield, refield, refieldable};
@@ -1385,13 +1375,13 @@
 //! assert_eq!(target, model::Target { port: 8080 });
 //! ```
 //!
-//! `#[refieldable] type` aliases capture the target's schema at the alias definition site, so they
-//! may be declared in nested modules, imported under another name, and chained: the target only
-//! needs to be reachable from the alias's own module, and the alias's companion macro constructs
-//! the alias itself, preserving its generic specialization.
+//! A type alias with `#[refieldable]` can be defined in a module, imported under another name, and
+//! be the target of another alias. The path of its target only has to be valid where the alias is
+//! defined, and not where it is constructed. The struct literal is written with the alias, so its
+//! generic arguments apply.
 //!
-//! The schema is tied to the type it was derived for. Naming a different type after `as` is
-//! rejected at compile time, even when both types have identical fields:
+//! The type after `as` must be the struct that is constructed. Another struct is an error, even if
+//! both have the same fields:
 //!
 //! ```compile_fail
 //! use refield::{Refield, refield};
@@ -1410,15 +1400,14 @@
 //!     value: u8,
 //! }
 //!
-//! // `OtherTarget`'s schema does not describe `WrongTarget`: the generated
-//! // schema identity check only exists on `OtherTarget`.
+//! // error: `WrongTarget` is not `OtherTarget`
 //! let target = refield!(WrongTarget as OtherTarget { ..Raw { value: 1 } });
 //! ```
 //!
-//! `refield!` cannot construct an associated type from an unnormalized generic parameter, because
-//! there is no nominal path to look up a companion macro for it and Rust rejects struct literals for
-//! associated types in expression position (even natively). Name the schema after `as`, or annotate
-//! the enclosing `impl` block — see [Associated types](#associated-types):
+//! `refield!` cannot construct an associated type of a generic parameter on its own, because it
+//! does not know which struct this is. Rust does not allow a struct literal with such a type
+//! either. Write the struct after `as`, or annotate the `impl` block around it. See
+//! [Associated types](#associated-types):
 //!
 //! ```compile_fail
 //! trait Trait { type Assoc; }
@@ -1487,20 +1476,18 @@
 /// - `#[refield(ref)]`: stores `&source.field` instead of moving the field. `ref = false` moves the
 ///   field although the struct says `ref`.
 /// - `#[refield(default)]` / `#[refield(default = expr)]`: initializes the field when there is no
-///   `..source`, or when it is written as `field: _`. If the value needs more than the struct
-///   promises, a `where` clause says so
-///   (`#[refield(default(where T: Default || T::default()))]`). Both the clause and the closure
-///   may end in a comma. A `const` block
-///   (`#[refield(default = const { 60 })]`) can be used in a `const` context.
+///   `..source`, or when it is written as `field: _`. With a `const` block, as in
+///   `default = const { 60 }`, it can also be used in a `const` context.
+/// - `#[refield(default(where T: Default || T::default()))]`: a default with bounds that the struct
+///   does not have. Both the `where` clause and the closure may end in a comma.
 ///
 /// Attributes only affect automatic extraction; explicitly written fields bypass them.
 ///
-/// ## Definition-site evaluation
+/// ## What a default can use
 ///
-/// `default = expr` expressions are not pasted into the call site. They become inherent helper methods
-/// on the target struct, so they evaluate in its **definition-site scope**: the struct's generic
-/// parameters and lifetimes are in scope, and so are private functions, constants, and imports of the
-/// defining module.
+/// A default becomes the body of a hidden method of the struct. So it can use everything that is in
+/// scope where the struct is defined, such as the generic parameters of the struct and the private
+/// functions of the module, and nothing that is only in scope where the struct is constructed.
 ///
 /// Applying the derive to anything other than a struct is an error.
 pub use refield_macros::Refield;
@@ -1538,8 +1525,8 @@ pub use refield_macros::Refield;
 /// refield!(<T as Trait>::Assoc as Schema { ..source })
 /// ```
 ///
-/// - `Target` is a nominal type path. Its companion macro is invoked at that path, so imports
-///   renamed with `use ... as Alias` work here.
+/// - `Target` is the path of a struct or of a type alias. The struct can be imported under another
+///   name with `use ... as Alias`.
 /// - `Alias as Schema` uses `Alias` for the constructed value and `Schema` (a path whose last
 ///   segment names a struct with a companion macro) for the field schema. This supports type
 ///   aliases that were not annotated with [`refieldable`].
@@ -1629,12 +1616,12 @@ pub use refield_macros::refield;
 /// }
 /// ```
 ///
-/// The alias captures the target's schema at its definition site, so it may be declared in nested
-/// modules, imported under another name, and chained. The companion macro constructs the alias
-/// itself, so the alias's generic specialization is preserved.
+/// The alias can be defined in a module, imported under another name, and be the target of another
+/// alias. The path of its target only has to be valid where the alias is defined. The struct
+/// literal is written with the alias, so its generic arguments apply.
 ///
-/// When the alias names an associated type there is no nominal struct path to forward to, so pass
-/// the schema explicitly with `as`:
+/// If the alias stands for an associated type, its definition does not say which struct this is, so
+/// write the struct after `as`:
 ///
 /// ```rust
 /// use refield::{Refield, refield, refieldable};
@@ -1661,11 +1648,9 @@ pub use refield_macros::refield;
 ///
 /// `as` is only valid on type aliases, and is the only argument there.
 ///
-/// On an `impl` block it provides a context for `refield!(Self { ... })` inside the block's items,
-/// resolving `Self` to the implementation's concrete type path. Associated types defined in the
-/// same block are resolved as well, so `refield!(Self::Assoc { ... })` and
-/// `refield!(<Self as Trait>::Assoc { ... })` reach the associated type's definition without an
-/// explicit `as`:
+/// In an annotated `impl` block, `refield!(Self { ... })` constructs the type of the block. The
+/// associated types that the block defines can be constructed as well, with
+/// `refield!(Self::Assoc { ... })` or `refield!(<Self as Trait>::Assoc { ... })`, without an `as`:
 ///
 /// ```rust
 /// use refield::{Refield, refield, refieldable};
@@ -1690,20 +1675,19 @@ pub use refield_macros::refield;
 /// }
 /// ```
 ///
-/// The block's self type must either be a nominal type path or the block must define associated
-/// types with nominal paths; that is what allows `impl Trait for ()` to work. The attribute
+/// The type of the block must be the path of a struct or of a type alias, or the block must define
+/// an associated type that is one. So `impl Trait for ()` can be annotated, too. The attribute
 /// takes no arguments here.
 ///
-/// ## How the `impl` context is resolved
+/// ## How the struct is found and checked
 ///
-/// The block is wrapped in an anonymous `const` that defines a hidden, lexically scoped context
-/// macro. Method bodies are left untouched: `refield!` expands where it is written and emits an
-/// unqualified call to that macro, so the nearest enclosing annotated `impl` provides the
-/// candidates and an inner annotated block overrides an outer one. No token scanning happens, so
-/// other macros (including `stringify!`) still observe the original spelling.
+/// The attribute defines a hidden macro next to the block, and `refield!` calls this macro to find
+/// the struct. If there are several annotated blocks around the construction, it is the macro of
+/// the innermost one. The methods in the block are not changed, so other macros, such as
+/// `stringify!`, still see exactly what you have written.
 ///
-/// Associated types are keyed by name only. The trait is not compared by spelling, so a renamed
-/// import resolves like any other:
+/// The macro finds an associated type by its name alone. The name of the trait does not matter, so
+/// the trait can be imported under another name:
 ///
 /// ```rust
 /// use refield::{Refield, refield, refieldable};
@@ -1730,11 +1714,9 @@ pub use refield_macros::refield;
 /// assert_eq!(Concrete::build(Raw { port: 1 }), ServiceConfig { port: 2 });
 /// ```
 ///
-/// The candidate is only a proposal. Every schema carries a unique identity method defined on the
-/// type it was derived for, and the constructed value must have the type that this method of the
-/// **requested** type returns. A request for an associated type from a different trait — or with the wrong
-/// explicit `as Schema` — therefore fails to compile instead of silently using the candidate's
-/// rules. Name the right schema with `as` to fix it:
+/// This may find the wrong struct, if another trait has an associated type with the same name. That
+/// is always an error, because `refield!` checks that the requested type is the struct that it has
+/// found. Write the struct after `as` then:
 /// `refield!(<Self as OtherTrait>::Output as OtherSchema { ... })`.
 pub use refield_macros::refieldable;
 

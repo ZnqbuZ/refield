@@ -93,7 +93,7 @@ is in scope under its original name.
 | Default on demand | `refield!(Config { ttl: _, ..raw })` | Takes the declared default where the source does not have the field. |
 | Type aliases | `#[refieldable] type Alias = Target;` | Adds a companion macro under the alias's name. |
 | `Self` in impls | `#[refieldable] impl Target { ... }` | Resolves `refield!(Self { ... })` to the impl's type. |
-| Associated types | `refield!(<T as Trait>::Assoc as Schema { ..raw })` | Names the schema explicitly; an annotated `impl` resolves `Self::Assoc` for you, and the schema identity check rejects the wrong type. |
+| Associated types | `refield!(<T as Trait>::Assoc as Schema { ..raw })` | Names the schema explicitly; an annotated `impl` finds it for `Self::Assoc`. The wrong struct is always an error. |
 | Sources that run code | `refield!(Target { &raws[i].., a: 1 })` | A name such as `raw` or `self.raw` is read field by field, so the other fields stay usable. Anything else, such as `make_raw()`, `&raws[i]`, or `&*wrapper`, is evaluated once, and written first if fields are written. |
 | Re-exports | `pub use refield;` | The macros work under any path, also in a crate that does not depend on `refield`. |
 
