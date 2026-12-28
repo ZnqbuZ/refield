@@ -9,7 +9,7 @@ use super::schema::nominal;
 /// next to the block, which only they see.
 pub struct Context {
     /// The struct that the block is for, if a path names it.
-    pub target: Option<Path>,
+    pub Target: Option<Path>,
     /// The associated types that the block defines, with the structs that they are.
     ///
     /// They are keyed by name only. Whether `<Self as Trait>::Assoc` really is the type
@@ -21,7 +21,7 @@ pub struct Context {
 impl Context {
     pub fn new(item: &ItemImpl) -> Self {
         Self {
-            target: nominal(&item.self_ty),
+            Target: nominal(&item.self_ty),
             assoc: item
                 .items
                 .iter()
@@ -36,23 +36,23 @@ impl Context {
 
 impl ToTokens for Context {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        let Self { target, assoc } = self;
+        let Self { Target, assoc } = self;
         // The request of a construction inside the block, now that its schema is known.
-        let call = |target, constructor: &dyn ToTokens| {
+        let call = |Target, Constructor: &dyn ToTokens| {
             quote! {
-                #target! {
+                #Target! {
                     @__refield_call
-                    ($($requested)+),
-                    (#constructor),
+                    ($($Requested)+),
+                    (#Constructor),
                     { $($body)* }
                 }
             }
         };
-        let target = match target {
-            Some(target) => {
-                let call = call(target, &quote! { $self_ident });
+        let this = match Target {
+            Some(Target) => {
+                let call = call(Target, &quote! { $Constructor });
                 quote! {
-                    (@self $self_ident:ident, ($($requested:tt)+), { $($body:tt)* }) => {
+                    (@self $Constructor:ident, ($($Requested:tt)+), { $($body:tt)* }) => {
                         #call
                     };
                 }
@@ -65,17 +65,17 @@ impl ToTokens for Context {
                 };
             },
         };
-        let assoc = assoc.iter().map(|(key, target)| {
-            let call = call(target, target);
+        let assoc = assoc.iter().map(|(key, Target)| {
+            let call = call(Target, Target);
             quote! {
-                (@assoc #key, ($($requested:tt)+), { $($body:tt)* }) => {
+                (@assoc #key, ($($Requested:tt)+), { $($body:tt)* }) => {
                     #call
                 };
             }
         });
         tokens.extend(quote! {
             macro_rules! __refield_self_requires_a_refieldable_impl {
-                #target
+                #this
                 #(#assoc)*
                 (@assoc $($rest:tt)*) => {
                     ::core::compile_error!(

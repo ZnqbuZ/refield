@@ -5738,21 +5738,21 @@ mod body_fragments {
 
     // `block` and `expr` fragments arrive inside an invisible group.
     macro_rules! as_block {
-        ($target:ident $body:block) => {
-            refield!($target $body)
+        ($Target:ident $body:block) => {
+            refield!($Target $body)
         };
     }
     use as_block;
 
     macro_rules! as_expr {
-        ($target:ident $body:expr) => {
-            refield!($target $body)
+        ($Target:ident $body:expr) => {
+            refield!($Target $body)
         };
     }
 
     macro_rules! as_token {
-        ($target:ident $body:tt) => {
-            refield!($target $body)
+        ($Target:ident $body:tt) => {
+            refield!($Target $body)
         };
     }
 
@@ -5785,12 +5785,12 @@ mod type_fragments {
     }
 
     macro_rules! annotate {
-        ($ty:ty) => {
+        ($Type:ty) => {
             #[refieldable]
-            type Alias = $ty;
+            type Alias = $Type;
 
             #[refieldable]
-            impl $ty {
+            impl $Type {
                 fn new(raw: Raw) -> Self {
                     refield!(Self { ..raw })
                 }
@@ -5798,15 +5798,15 @@ mod type_fragments {
 
             #[refieldable]
             impl Build for Raw {
-                type Output = $ty;
+                type Output = $Type;
 
                 fn build(self) -> Self::Output {
                     refield!(Self::Output { ..self })
                 }
             }
 
-            fn construct(raw: Raw) -> $ty {
-                refield!($ty { ..raw })
+            fn construct(raw: Raw) -> $Type {
+                refield!($Type { ..raw })
             }
         };
     }
@@ -5961,9 +5961,9 @@ mod fields_written_at_once {
     }
 
     macro_rules! renamed {
-        ($target:ident, $raw:expr, $prefix:ident) => {{
+        ($Target:ident, $raw:expr, $prefix:ident) => {{
             let raw = $raw;
-            refield!($target { raw.., for<X> new_X: raw.old_X.into(), for<X> cache_X: _ })
+            refield!($Target { raw.., for<X> new_X: raw.old_X.into(), for<X> cache_X: _ })
         }};
     }
 

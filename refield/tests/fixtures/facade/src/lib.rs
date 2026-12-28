@@ -24,10 +24,10 @@ pub mod structs {
 /// type for one of them, and nothing for the other.
 #[macro_export]
 macro_rules! generate {
-    ($argument:ty) => {
+    ($Argument:ty) => {
         #[derive($crate::Refield, Debug, PartialEq, Eq)]
         pub struct WithArgument {
-            pub value: $argument,
+            pub value: $Argument,
         }
 
         #[derive($crate::Refield, Debug, PartialEq, Eq)]

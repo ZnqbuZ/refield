@@ -61,47 +61,47 @@ macro_rules! parse {
         $stream.parse::<syn::Token![,]>()?;
         parse!(@body $stream ($($names)*) $($rest)+)
     }};
-    (@body $stream:ident ($($names:ident)*) ($name:ident : $($ty:tt)+) $($rest:tt)*) => {{
+    (@body $stream:ident ($($names:ident)*) ($name:ident : $($Type:tt)+) $($rest:tt)*) => {{
         let content;
         syn::parenthesized!(content in $stream);
-        let $name = parse!(@val content, $($ty)+);
+        let $name = parse!(@val content, $($Type)+);
         parse!(@body $stream ($($names)* $name) $($rest)*)
     }};
-    (@body $stream:ident ($($names:ident)*) [$name:ident : $($ty:tt)+] $($rest:tt)*) => {{
+    (@body $stream:ident ($($names:ident)*) [$name:ident : $($Type:tt)+] $($rest:tt)*) => {{
         let content;
         syn::bracketed!(content in $stream);
-        let $name = parse!(@val content, $($ty)+);
+        let $name = parse!(@val content, $($Type)+);
         parse!(@body $stream ($($names)* $name) $($rest)*)
     }};
-    (@body $stream:ident ($($names:ident)*) {$name:ident : $($ty:tt)+} $($rest:tt)*) => {{
+    (@body $stream:ident ($($names:ident)*) {$name:ident : $($Type:tt)+} $($rest:tt)*) => {{
         let content;
         syn::braced!(content in $stream);
-        let $name = parse!(@val content, $($ty)+);
+        let $name = parse!(@val content, $($Type)+);
         parse!(@body $stream ($($names)* $name) $($rest)*)
     }};
-    (@body $stream:ident ($($names:ident)*) $name:ident : $ty:ident $(<$inner:ident>)? $($rest:tt)*) => {{
-        let $name = parse!(@val $stream, $ty $(<$inner>)?);
+    (@body $stream:ident ($($names:ident)*) $name:ident : $Type:ident $(<$Inner:ident>)? $($rest:tt)*) => {{
+        let $name = parse!(@val $stream, $Type $(<$Inner>)?);
         parse!(@body $stream ($($names)* $name) $($rest)*)
     }};
 
     (@val $stream:ident, bool) => {
         $stream.parse::<syn::LitBool>()?.value
     };
-    (@val $stream:ident, Option<$ty:ident>) => {
+    (@val $stream:ident, Option<$Type:ident>) => {
         if $stream.is_empty() {
             None
         } else {
-            Some(parse!(@val $stream, $ty))
+            Some(parse!(@val $stream, $Type))
         }
     };
-    (@val $stream:ident, Vec<$ty:ident>) => {
+    (@val $stream:ident, Vec<$Type:ident>) => {
         $stream
-            .parse_terminated($ty::parse, syn::Token![,])?
+            .parse_terminated($Type::parse, syn::Token![,])?
             .into_iter()
             .collect::<Vec<_>>()
     };
-    (@val $stream:ident, $ty:ident) => {
-        $stream.parse::<$ty>()?
+    (@val $stream:ident, $Type:ident) => {
+        $stream.parse::<$Type>()?
     };
 }
 
@@ -494,18 +494,18 @@ pub fn bare(path: &Path) -> Path {
 ///
 /// Only segments after a qualified path's `as` boundary are touched: the
 /// `Type<T>` inside `<Type<T> as Trait>` is type syntax and must stay as is.
-pub fn turbofish(mut ty: TypePath) -> TypePath {
-    for segment in ty
+pub fn turbofish(mut Type: TypePath) -> TypePath {
+    for segment in Type
         .path
         .segments
         .iter_mut()
-        .skip(ty.qself.as_ref().map_or(0, |qself| qself.position))
+        .skip(Type.qself.as_ref().map_or(0, |qself| qself.position))
     {
         if let PathArguments::AngleBracketed(arguments) = &mut segment.arguments {
             arguments.colon2_token.get_or_insert_with(Default::default);
         }
     }
-    ty
+    Type
 }
 
 // region id

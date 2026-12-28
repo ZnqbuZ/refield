@@ -1320,9 +1320,9 @@
 //!     }
 //!
 //!     macro_rules! config {
-//!         ($name:ident) => {
+//!         ($Name:ident) => {
 //!             #[derive($crate::library::reexport::Refield, Debug, PartialEq)]
-//!             pub struct $name {
+//!             pub struct $Name {
 //!                 pub port: u16,
 //!             }
 //!         };

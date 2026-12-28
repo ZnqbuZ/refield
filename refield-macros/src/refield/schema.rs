@@ -98,8 +98,8 @@ impl ToTokens for Schema {
 
 /// The companion macro path of a type that names a struct or type alias by
 /// path.
-pub fn nominal(ty: &Type) -> Option<Path> {
-    match ty {
+pub fn nominal(Type: &Type) -> Option<Path> {
+    match Type {
         Type::Path(TypePath {
             qself: None, path, ..
         }) => Some(bare(concrete(path).ok()?)),

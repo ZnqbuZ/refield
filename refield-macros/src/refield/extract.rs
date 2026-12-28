@@ -24,7 +24,12 @@ impl FieldIr {
         check: &Ident,
         helpers: &mut Vec<TokenStream>,
     ) -> Result<Self> {
-        let Field { attrs, vis, ty, .. } = field;
+        let Field {
+            attrs,
+            vis,
+            ty: Type,
+            ..
+        } = field;
         let target = member(field, index);
         let FieldArgs { r#ref, default } = merge(attrs)?;
 
@@ -60,10 +65,10 @@ impl FieldIr {
                     #[inline(always)]
                     #(#lints)*
                     #[allow(private_interfaces, private_bounds)]
-                    #vis #konst fn #helper(_: ::core::marker::PhantomData<Self>) -> #ty
+                    #vis #konst fn #helper(_: ::core::marker::PhantomData<Self>) -> #Type
                     where
                         #(#bounds,)*
-                        (#ty): ::core::marker::Sized,
+                        (#Type): ::core::marker::Sized,
                     {
                         #body
                     }
@@ -173,25 +178,25 @@ impl ToTokens for Companion {
         let arms = {
             // Every constructing arm hands `construct!` the same schema. They only
             // differ in the requested type and the path of the literal.
-            let construct = |requested: &dyn ToTokens, constructor: &dyn ToTokens| {
+            let construct = |Requested: &dyn ToTokens, Constructor: &dyn ToTokens| {
                 qs! { span =>
                     $crate::construct! {
                         #check,
                         [ #schema ],
-                        (#requested),
-                        (#constructor),
+                        (#Requested),
+                        (#Constructor),
                         { $($body)* }
                     }
                 }
             };
             let call = construct(
-                &qs! { span => $($requested)+ },
-                &qs! { span => $($constructor)+ },
+                &qs! { span => $($Requested)+ },
+                &qs! { span => $($Constructor)+ },
             );
             let direct = construct(ident, ident);
 
             qs! { span =>
-                (@__refield_call ($($requested:tt)+), ($($constructor:tt)+), { $($body:tt)* }) => {
+                (@__refield_call ($($Requested:tt)+), ($($Constructor:tt)+), { $($body:tt)* }) => {
                     #call
                 };
                 (@__refield_alias ($($vis:tt)*), $ident:tt) => {
@@ -247,7 +252,7 @@ impl ToTokens for DerivedStruct {
         let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
         // As in the output of the built-in derives, naming a deprecated struct
         // here is no use of it.
-        let target = {
+        let Target = {
             let mut ident = ident.clone();
             ident.set_span(Span::call_site().located_at(ident.span()));
             ident
@@ -259,7 +264,7 @@ impl ToTokens for DerivedStruct {
         tokens.extend(quote! {
             #[automatically_derived]
             #(#lints)*
-            impl #impl_generics #target #type_generics #where_clause {
+            impl #impl_generics #Target #type_generics #where_clause {
                 #[doc(hidden)]
                 #[inline(always)]
                 #[allow(private_interfaces, private_bounds)]

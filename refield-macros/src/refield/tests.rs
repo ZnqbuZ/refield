@@ -1079,9 +1079,9 @@ fn companion_and_check_identifiers_are_unique_across_derives() {
 #[test]
 fn identifiers_distinguish_structs_generated_by_one_macro_rules_definition() {
     let generate = |argument: &str| {
-        let ty = parse_fixture(argument);
+        let Type = parse_fixture(argument);
         let file = derive_file(quote! {
-            struct Generated { value: #ty }
+            struct Generated { value: #Type }
         });
         [
             check_method(derived_impl(&file)).sig.ident.to_string(),

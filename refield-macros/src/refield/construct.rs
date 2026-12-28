@@ -16,7 +16,7 @@ use super::schema::{DefaultValue, FieldIr, Schema};
 
 /// A `refield!(Requested as Schema { ... })` request.
 pub struct CallInput {
-    pub requested: TypePath,
+    pub Requested: TypePath,
     /// The schema written after `as`, if any.
     pub r#as: Option<Path>,
     /// The body in its braces.
@@ -25,7 +25,7 @@ pub struct CallInput {
 
 impl Parse for CallInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let requested = input.parse()?;
+        let Requested = input.parse()?;
         let r#as = if input.peek(Token![as]) {
             input.parse::<Token![as]>()?;
             Some(input.parse()?)
@@ -42,7 +42,7 @@ impl Parse for CallInput {
             return Err(input.error("unexpected tokens after struct initialization body"));
         }
         Ok(Self {
-            requested,
+            Requested,
             r#as,
             body: quote_spanned! { span => { #body } },
         })
@@ -141,8 +141,8 @@ impl Parse for ConstructBody {
 pub struct ConstructInput {
     check: Ident,
     schema: Schema,
-    requested: TokenStream,
-    constructor: TokenStream,
+    Requested: TokenStream,
+    Constructor: TokenStream,
     pub body: ConstructBody,
 }
 
@@ -155,8 +155,8 @@ impl ConstructInput {
         let Self {
             check,
             schema,
-            requested,
-            constructor,
+            Requested,
+            Constructor,
             body,
         } = self;
 
@@ -359,13 +359,13 @@ impl ConstructInput {
                 let #base;
                 if false {
                     #touch
-                    #base = #requested::#check(#marker);
+                    #base = #Requested::#check(#marker);
                     loop {}
                 }
                 #bind
                 #[allow(clippy::needless_update)]
                 {
-                    #constructor {
+                    #Constructor {
                         #(#fields,)*
                         #update
                     }
@@ -376,10 +376,10 @@ impl ConstructInput {
 
     /// The default that `field` declares.
     fn default(&self, field: &FieldIr, marker: &Ident) -> Option<TokenStream> {
-        let requested = &self.requested;
+        let Requested = &self.Requested;
         Some(match field.default.as_ref()? {
             DefaultValue::Trait(span) => qs! { *span => ::core::default::Default::default() },
-            DefaultValue::Helper(helper) => qs! { helper.span() => #requested::#helper(#marker) },
+            DefaultValue::Helper(helper) => qs! { helper.span() => #Requested::#helper(#marker) },
         })
     }
 }
@@ -389,8 +389,8 @@ impl Parse for ConstructInput {
         parse!(input =>
             check: Ident,
             [schema: Schema],
-            (requested: TokenStream),
-            (constructor: TokenStream),
+            (Requested: TokenStream),
+            (Constructor: TokenStream),
             {body: ConstructBody},
         )
     }

@@ -125,10 +125,10 @@ pub mod foreign {
     }
 
     macro_rules! build {
-        ($target:ident) => {
+        ($Target:ident) => {
             [
-                refield!($target { ..raw() }),
-                refield!($target {
+                refield!($Target { ..raw() }),
+                refield!($Target {
                     raw()..,
                     #[cfg(any())]
                     value: missing_name,

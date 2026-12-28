@@ -1,3 +1,7 @@
+// A variable, a parameter, or a field that stands for a type is written like a type parameter,
+// with a capital letter: `(#Type): ::core::marker::Sized`.
+#![allow(non_snake_case)]
+
 use proc_macro::TokenStream;
 
 mod refield;

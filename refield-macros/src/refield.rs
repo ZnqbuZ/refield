@@ -47,11 +47,11 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
             // validated here, at the alias definition site. Only the bare path is
             // kept: it names the companion macro, while a literal is written with
             // the alias itself.
-            let target = r#as
+            let Target = r#as
                 .and_then(|path| errors.handle(concrete(&path).map(bare)))
                 .or_else(|| nominal(&alias.ty));
             // An invalid argument may be the one that names the target.
-            if target.is_none() && errors.is_empty() {
+            if Target.is_none() && errors.is_empty() {
                 errors.push(Error::new_spanned(
                     &alias.ty,
                     "`refieldable` type aliases must alias a struct or type alias path, \
@@ -62,10 +62,10 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
             // definition site*, so every path in the schema resolves where the alias
             // was written. The target then calls `companion!`, which
             // generates an independent companion macro for the alias itself.
-            let companion = target.map(|target| {
+            let companion = Target.map(|Target| {
                 let (vis, ident) = (&alias.vis, &alias.ident);
                 quote! {
-                    #target! {
+                    #Target! {
                         @__refield_alias
                         (#vis),
                         #ident
@@ -163,20 +163,20 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
 
 pub fn call(input: TokenStream) -> Result<TokenStream> {
     let CallInput {
-        requested,
+        Requested,
         r#as,
         body,
     } = parse2(input)?;
 
     // Every deferred-context arm forwards the caller's full request (with
     // generic arguments) plus the untouched body tokens.
-    let requested = turbofish(requested);
+    let Requested = turbofish(Requested);
 
-    let (target, constructor) = match r#as {
+    let (Target, Constructor) = match r#as {
         // A qualified path (`<Ty as Trait>::Assoc`) is rejected in
         // struct-expression position on stable Rust (E0658), and a `Ty::Assoc`
         // head is ambiguous (E0223). The explicit schema names the same type,
-        // so it is used for the literal; `requested` keeps the caller's path
+        // so it is used for the literal; `Requested` keeps the caller's path
         // (and its generic arguments) for the schema identity check.
         //
         // The companion macro itself is named by the bare path; only the
@@ -188,7 +188,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
         // that is defined lexically inside such an `impl` block. Anywhere else,
         // `rustc` reports the macro as missing, so its name is the diagnostic.
         None => {
-            let segments = &requested.path.segments;
+            let segments = &Requested.path.segments;
             // `Self::Assoc`, `Self::Assoc::<Args>`, and `<Self as Trait>::Assoc`
             // name the same candidate and share one forwarding: the trait is
             // not matched by name here. The candidate schema of the enclosing
@@ -196,65 +196,65 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
             // check on the *requested* type, so a renamed trait import resolves
             // exactly like the written one, while `<Self as OtherTrait>::Assoc`
             // is rejected unless its schema is named explicitly.
-            if let Some(assoc) = match &requested.qself {
+            if let Some(Assoc) = match &Requested.qself {
                 None => (segments.len() == 2
                     && segments[0].ident == "Self"
                     && segments[0].arguments.is_none())
                 .then(|| &segments[1]),
                 Some(qself) => match &*qself.ty {
-                    Type::Path(ty) => (ty.qself.is_none()
-                        && ty.path.is_ident("Self")
+                    Type::Path(Type) => (Type.qself.is_none()
+                        && Type.path.is_ident("Self")
                         && qself.position >= 1
                         && segments.len() == qself.position + 1)
                         .then(|| &segments[qself.position]),
                     _ => None,
                 },
             } {
-                let key = assoc.ident.unraw();
+                let key = Assoc.ident.unraw();
                 return Ok(qs! { key.span() =>
                     __refield_self_requires_a_refieldable_impl! {
                         @assoc
                         #key,
-                        (#requested),
+                        (#Requested),
                         #body
                     }
                 });
             }
-            if requested.qself.is_some() || associated(&requested.path).is_some() {
+            if Requested.qself.is_some() || associated(&Requested.path).is_some() {
                 return Err(Error::new_spanned(
-                    requested,
+                    Requested,
                     "associated types require an explicit schema `refield!(<Type as Trait>::Assoc as Schema { ... })` or an enclosing `#[refieldable] impl` block",
                 ));
             }
-            if is_self(&requested.path) {
+            if is_self(&Requested.path) {
                 let ident = &segments[0].ident;
                 return Ok(qs! { ident.span() =>
                     __refield_self_requires_a_refieldable_impl! {
                         @self
                         #ident,
-                        (#requested),
+                        (#Requested),
                         #body
                     }
                 });
             }
-            (bare(&requested.path), requested.path.clone())
+            (bare(&Requested.path), Requested.path.clone())
         }
     };
 
     // The requested type keeps every generic argument and qualifier: the
     // schema identity check runs on it. The literal is written with the explicit
     // schema instead, if there is one: the requested type may not name a struct.
-    let constructor = turbofish(TypePath {
+    let Constructor = turbofish(TypePath {
         attrs: Vec::new(),
         qself: None,
-        path: constructor,
+        path: Constructor,
     });
 
     Ok(quote! {
-        #target! {
+        #Target! {
             @__refield_call
-            (#requested),
-            (#constructor),
+            (#Requested),
+            (#Constructor),
             #body
         }
     })
@@ -357,7 +357,7 @@ pub fn prepare(input: TokenStream) -> Result<TokenStream> {
             retain(&mut block, |attr| reject(attr, "inside an `impl` block"));
 
             let context = Context::new(&item);
-            if context.target.is_none() && context.assoc.is_empty() {
+            if context.Target.is_none() && context.assoc.is_empty() {
                 errors.push(Error::new_spanned(
                     &item.self_ty,
                     "`refieldable` `impl` blocks require a nominal target `Self` type \
