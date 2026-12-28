@@ -376,10 +376,10 @@ pub fn block(expr: &Expr) -> TokenStream {
 }
 
 /// The name or the number that `text` is. A keyword becomes a raw identifier.
-fn word(text: &str, span: Span) -> Result<TokenTree> {
-    let mut word = parse_str::<TokenTree>(text)
+fn token(text: &str, span: Span) -> Result<TokenTree> {
+    let mut token = parse_str::<TokenTree>(text)
         .map_err(|_| Error::new(span, format!("`{text}` is neither a name nor a number")))?;
-    if let TokenTree::Ident(ident) = &mut word {
+    if let TokenTree::Ident(ident) = &mut token {
         let is_raw = match text {
             // These cannot be raw, so `rustc` judges whether they fit in.
             "self" | "Self" | "super" | "crate" | "_" => false,
@@ -391,8 +391,8 @@ fn word(text: &str, span: Span) -> Result<TokenTree> {
             *ident = Ident::new_raw(text, span);
         }
     }
-    word.set_span(span);
-    Ok(word)
+    token.set_span(span);
+    Ok(token)
 }
 
 /// What is left of `name` around `var`, wherever it is a whole word between `_`.
@@ -413,22 +413,22 @@ pub fn split<'a>(name: &'a str, var: &str) -> Vec<&'a str> {
 }
 
 /// Put `text` in place of `var` in every identifier in `tokens`, wherever [`split`] finds it.
-pub fn fill(tokens: TokenStream, var: &str, text: &str) -> Result<TokenStream> {
+pub fn replace(tokens: TokenStream, var: &str, text: &str) -> Result<TokenStream> {
     tokens
         .into_iter()
         .map(|tree| {
             Ok(match tree {
                 TokenTree::Group(group) => {
-                    let mut filled =
-                        Group::new(group.delimiter(), fill(group.stream(), var, text)?);
-                    filled.set_span(group.span());
-                    TokenTree::Group(filled)
+                    let mut replaced =
+                        Group::new(group.delimiter(), replace(group.stream(), var, text)?);
+                    replaced.set_span(group.span());
+                    TokenTree::Group(replaced)
                 }
                 TokenTree::Ident(ident) => {
                     let name = ident.unraw().to_string();
                     match &split(&name, var)[..] {
                         [_] => TokenTree::Ident(ident),
-                        parts => word(&parts.join(text), ident.span())?,
+                        parts => token(&parts.join(text), ident.span())?,
                     }
                 }
                 tree => tree,

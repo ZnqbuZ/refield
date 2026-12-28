@@ -4,7 +4,7 @@ use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::{Attribute, Error, FieldValue, Result, Token, parse2};
 
-use super::common::{ToStringExt, fill, split};
+use super::common::{ToStringExt, replace, split};
 use super::schema::{FieldIr, Schema};
 
 /// An entry of the body that writes a field, or with `for<X>` every field that fits.
@@ -19,7 +19,7 @@ impl Entry {
     /// `schema` that fits, except for the ones that `is_written` by an entry of their own.
     ///
     /// Such an entry means what it would mean written out for every field. Only
-    /// identifiers are filled in, each on its own, so all tokens keep their spans.
+    /// identifiers are replaced, each on its own, so all tokens keep their spans.
     pub fn fields(
         &self,
         schema: &Schema,
@@ -53,7 +53,7 @@ impl Entry {
             };
             fits = true;
             if !is_written(&name) {
-                fields.push(parse2(fill(field.to_token_stream(), &var, capture)?)?);
+                fields.push(parse2(replace(field.to_token_stream(), &var, capture)?)?);
             }
         }
         if !fits {
