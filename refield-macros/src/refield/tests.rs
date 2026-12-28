@@ -3,6 +3,7 @@ use common::ToStringExt;
 use entry::Entry;
 use proc_macro2::{Delimiter, TokenTree};
 use quote::{ToTokens, quote};
+use std::str::FromStr;
 use syn::visit_mut::VisitMut;
 
 /// The output of an entry point, or the errors that it reports in there.
@@ -852,10 +853,6 @@ fn an_attributed_construction_keeps_the_source_position() {
 }
 
 // -----------------------------------------------------------------------
-// Definition-site helper methods
-// -----------------------------------------------------------------------
-
-// -----------------------------------------------------------------------
 // Helper visibility
 // -----------------------------------------------------------------------
 
@@ -873,13 +870,7 @@ fn helper_visibility_matches_the_field_visibility() {
     });
     let item_impl = derived_impl(&file);
 
-    let vis_of = |name: &str| {
-        helper_method(item_impl, name)
-            .vis
-            .to_token_stream()
-            .to_string()
-            .replace(' ', "")
-    };
+    let vis_of = |name: &str| compact(&helper_method(item_impl, name).vis);
     assert_eq!(
         vis_of("__refield_default_a"),
         "",
@@ -908,13 +899,7 @@ fn helper_visibility_covers_restricted_forms() {
         }
     });
     let item_impl = derived_impl(&file);
-    let vis_of = |name: &str| {
-        helper_method(item_impl, name)
-            .vis
-            .to_token_stream()
-            .to_string()
-            .replace(' ', "")
-    };
+    let vis_of = |name: &str| compact(&helper_method(item_impl, name).vis);
     assert_eq!(vis_of("__refield_default_a"), "pub(super)");
     assert_eq!(vis_of("__refield_default_b"), "pub(incrate::nested)");
 }
@@ -972,9 +957,10 @@ fn lint_levels_reach_what_is_generated_from_the_item() {
     });
     let item_impl = derived_impl(&file);
     let levels = |attrs: &[syn::Attribute]| {
-        let levels = attrs.iter().map(|attr| attr.meta.to_token_stream());
-        let levels = levels.map(|meta| meta.to_string().replace(' ', ""));
-        levels.collect::<Vec<_>>()
+        attrs
+            .iter()
+            .map(|attr| compact(&attr.meta))
+            .collect::<Vec<_>>()
     };
     assert_eq!(
         levels(&item_impl.attrs),
@@ -1400,7 +1386,7 @@ type Position = (usize, usize);
 /// error's start span and whose closing group carries its end span, so the
 /// first and last tokens recover both halves of the range.
 fn token_span(tokens: &TokenStream) -> (Position, Position) {
-    let all: Vec<_> = tokens.clone().into_iter().collect();
+    let all = tokens.clone().into_iter().collect::<Vec<_>>();
     let first = all.first().expect("a compile_error stream is never empty");
     let last = all.last().expect("a compile_error stream is never empty");
     let start = first.span().start();
@@ -1423,7 +1409,13 @@ fn error_messages(error: &syn::Error) -> Vec<String> {
         .collect()
 }
 
-use std::str::FromStr;
+fn error_spans(error: &syn::Error) -> Vec<(Position, Position)> {
+    error
+        .clone()
+        .into_iter()
+        .map(|error| token_span(&error.to_compile_error()))
+        .collect()
+}
 
 #[test]
 fn diagnostic_spans_point_at_the_offending_tokens() {
@@ -1637,13 +1629,8 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
         ]
     );
 
-    let spans: Vec<_> = error
-        .clone()
-        .into_iter()
-        .map(|error| token_span(&error.to_compile_error()))
-        .collect();
     assert_eq!(
-        spans,
+        error_spans(&error),
         [((1, 10), (1, 24)), ((3, 14), (3, 27)), ((5, 19), (5, 22)),],
         "each diagnostic keeps the span of its own tokens"
     );
@@ -1663,12 +1650,10 @@ fn multiple_field_errors_accumulate_without_duplicates() {
             "Unknown field: `untyped`. Available values: `default`, `ref`",
         ]
     );
-    let spans: Vec<_> = error
-        .clone()
-        .into_iter()
-        .map(|error| token_span(&error.to_compile_error()))
-        .collect();
-    assert_eq!(spans, [((2, 19), (2, 28)), ((4, 14), (4, 21))]);
+    assert_eq!(
+        error_spans(&error),
+        [((2, 19), (2, 28)), ((4, 14), (4, 21))]
+    );
 }
 
 #[test]
@@ -1685,12 +1670,7 @@ fn impl_attributes_report_every_offending_site() {
             "`refield` attributes are not supported inside an `impl` block",
         ]
     );
-    let spans: Vec<_> = error
-        .clone()
-        .into_iter()
-        .map(|error| token_span(&error.to_compile_error()))
-        .collect();
-    assert_eq!(spans, [((1, 0), (1, 15)), ((3, 4), (3, 19))]);
+    assert_eq!(error_spans(&error), [((1, 0), (1, 15)), ((3, 4), (3, 19))]);
 }
 
 #[test]
@@ -1767,11 +1747,7 @@ fn unparsable_attributes_do_not_consume_following_attributes() {
             "Duplicate field `ref`",
         ]
     );
-    let spans = error
-        .into_iter()
-        .map(|error| token_span(&error.to_compile_error()))
-        .collect::<Vec<_>>();
-    assert_eq!(spans, [((1, 0), (1, 0)), ((2, 10), (2, 13))]);
+    assert_eq!(error_spans(&error), [((1, 0), (1, 0)), ((2, 10), (2, 13))]);
 
     let error = derive(parse_fixture(
         "struct Sample {\n    #[refield(default = 1 +)]\n    #[refield(ref)]\n    value: u8,\n}\n",
@@ -1957,10 +1933,10 @@ fn helpers_leave_unprefixed_names_to_the_user() {
     let generated = derived_impl(&file);
     // The schema identity comes first in every name, so the user can define
     // methods that are called like the rest of it.
-    let names: Vec<String> = impl_methods(generated)
+    let names = impl_methods(generated)
         .iter()
         .map(|method| method.sig.ident.to_string())
-        .collect();
+        .collect::<Vec<_>>();
     assert!(
         !names.iter().any(|name| name == "__refield_default_a"),
         "the generated helper must not use the user-facing name: `{names:?}`"
@@ -1990,13 +1966,9 @@ fn identity_check_is_sized_but_the_struct_need_not_be() {
         .as_ref()
         .expect("the identity check requires `Self: Sized`");
     assert!(
-        where_clause
-            .to_token_stream()
-            .to_string()
-            .replace(' ', "")
-            .contains("Self:::core::marker::Sized"),
-        "got `{where_clause}`",
-        where_clause = where_clause.to_token_stream()
+        compact(where_clause).contains("Self:::core::marker::Sized"),
+        "got `{}`",
+        where_clause.to_token_stream()
     );
 
     let helper = helper_method(item_impl, "__refield_default_tail");
@@ -2097,7 +2069,7 @@ fn an_entry_with_for_writes_the_fields_that_fit() {
 }
 
 #[test]
-fn whole_words_of_identifiers_are_filled_in() {
+fn whole_words_of_identifiers_are_replaced() {
     for (value, name, expected) in [
         ("raw.old_X", "a", "raw.old_a"),
         ("raw.X_X.X_v2", "a_b", "raw.a_b_a_b.a_b_v2"),
