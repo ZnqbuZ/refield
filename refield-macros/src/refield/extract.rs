@@ -81,7 +81,7 @@ impl FieldIr {
             member,
             r#ref: Some(r#ref.unwrap_or(args.r#ref)),
             default,
-            deprecated: is_deprecated(&field.attrs),
+            deprecated: is_deprecated(attrs),
         })
     }
 }
