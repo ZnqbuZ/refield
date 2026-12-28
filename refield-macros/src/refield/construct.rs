@@ -170,7 +170,7 @@ impl ConstructInput {
         // What the construction does with its source: it mentions a name in dead
         // code, or binds a value in front of the literal. Each automatic field
         // reads the name or the local, in parentheses, up to `close`.
-        let (touch, bind, source) = match &body.source {
+        let (mention, bind, source) = match &body.source {
             None => (None, None, None),
             Some(source) => {
                 // A read that fails (the source lacks the field, holds another
@@ -242,7 +242,7 @@ impl ConstructInput {
         // The initializer of each field that is not written, in the schema's
         // declaration order. A field that has neither a source nor a default has
         // none and stays missing.
-        let fills = {
+        let automatic = {
             let written = written
                 .iter()
                 .map(|field| field.member.to_string())
@@ -258,7 +258,7 @@ impl ConstructInput {
                     // hard error.
                     let allow = field.deprecated.then(|| quote! { #[allow(deprecated)] });
                     let member = &field.member;
-                    let fill = match source.as_ref().zip(field.r#ref) {
+                    let value = match source.as_ref().zip(field.r#ref) {
                         None => self.default(field, &marker)?,
                         Some(((source, close), r#ref)) => {
                             let read = {
@@ -282,7 +282,7 @@ impl ConstructInput {
                     };
                     Some(qs! { member.span() =>
                         #allow
-                        #member: #fill
+                        #member: #value
                     })
                 })
                 .collect::<Vec<_>>()
@@ -322,11 +322,11 @@ impl ConstructInput {
         // Fields are evaluated in literal order, so a source written first is
         // read before the written fields and a name written last after them.
         let fields = {
-            let fills = fills.iter().flatten().cloned();
+            let automatic = automatic.iter().flatten().cloned();
             if body.front {
-                fills.chain(written).collect::<Vec<_>>()
+                automatic.chain(written).collect::<Vec<_>>()
             } else {
-                written.chain(fills).collect::<Vec<_>>()
+                written.chain(automatic).collect::<Vec<_>>()
             }
         };
 
@@ -343,7 +343,7 @@ impl ConstructInput {
         // Only when every automatic field has a value may the literal carry
         // `..base`: a missing field must still be reported by `rustc` as E0063
         // rather than read from the placeholder.
-        let update = fills
+        let update = automatic
             .iter()
             .all(Option::is_some)
             .then(|| quote! { ..#base });
@@ -358,7 +358,7 @@ impl ConstructInput {
                 let #marker = ::core::marker::PhantomData;
                 let #base;
                 if false {
-                    #touch
+                    #mention
                     #base = #Requested::#check(#marker);
                     loop {}
                 }
