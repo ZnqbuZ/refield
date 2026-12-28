@@ -1,6 +1,6 @@
-//! Errors in reading the source are reported at the source the user wrote,
-//! with the target field if the types differ, and lints in user-written code
-//! are not silenced by the expansion. Each `--cfg` switches on one faulty case.
+//! If a field cannot be read from the source, the error points to the source that the user has
+//! written. If the types are different, it also shows the field in the struct. The generated
+//! code hides no lints in the code of the user. Each `--cfg` enables a case with one error.
 #![allow(dead_code)]
 use refield::{Refield, refield};
 
@@ -37,15 +37,15 @@ struct Legacy {
     a: u8,
 }
 
-// The deprecated target field is filled under `#[allow(deprecated)]`; the
-// deprecated static the user wrote is still reported.
+// The generated code allows the use of the deprecated field `a`. The use of the deprecated
+// static `OLD`, which the user has written, is still reported.
 #[cfg(deprecated_name)]
 #[deny(deprecated)]
 fn legacy() -> Legacy {
     refield!(Legacy { ..OLD })
 }
 
-// A default keeps the lints of the code the user wrote.
+// The lints in a default are reported.
 #[cfg(unused_in_default)]
 #[deny(unused_variables)]
 mod default {
@@ -56,7 +56,7 @@ mod default {
     }
 }
 
-// The helpers' generated names are not reported as user code.
+// The names of the generated methods cause no warnings.
 #[deny(non_snake_case, dead_code, unused_variables)]
 mod clean {
     #[derive(refield::Refield)]
@@ -98,14 +98,14 @@ struct Eternal {
     text: &'static str,
 }
 
-// A lifetime that is too short is reported where the source is written, without
-// pointing at the target field's definition.
+// A lifetime that is too short. The error points to the source, and not to the field in the
+// struct.
 #[cfg(lifetime)]
 fn outlive<'a>(raw: Borrowed<'a>) -> Eternal {
     refield!(Eternal { ..raw })
 }
 
-// An element that cannot be copied has to be borrowed.
+// A field cannot be moved out of an element. The error suggests to borrow the element.
 #[cfg(element)]
 fn first(raws: &[Raw]) -> Target {
     refield!(Target { ..raws[0] })
@@ -118,7 +118,7 @@ struct Pair {
     b: u8,
 }
 
-// The same static, read after a written field.
+// The same as `deprecated_name`, if a field is written before the source.
 #[cfg(deprecated_last)]
 #[deny(deprecated)]
 fn pair() -> Pair {
@@ -139,7 +139,7 @@ struct Taking {
     a: String,
 }
 
-// A source with a destructor cannot give up a field that is not `Copy`.
+// A field cannot be moved out of a source that implements `Drop`.
 #[cfg(destructor)]
 fn take(closing: Closing) -> Taking {
     refield!(Taking { ..closing })

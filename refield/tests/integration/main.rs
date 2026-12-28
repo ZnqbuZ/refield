@@ -50,7 +50,8 @@ struct ServiceRaw {
     host: String,
 }
 
-/// One per thread, so tests that run at the same time do not see each other's.
+/// A list of events for each thread, so that tests that run at the same time do not mix their
+/// events.
 type EventLog = std::thread::LocalKey<Events>;
 type Events = std::cell::RefCell<Vec<&'static str>>;
 

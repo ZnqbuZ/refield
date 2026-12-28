@@ -27,8 +27,8 @@ pub mod nested {
     use alloc::string::String;
     use refield::{Refield, refieldable};
 
-    // Intentionally shares the name `RootModel` in a submodule to verify that
-    // `#[macro_export]` companion macros never collide at the crate root.
+    // This struct has the same name as the one above. Both companion macros are exported, which
+    // puts them into the root of the crate, so they need different names there.
     #[derive(Refield, Debug, Clone, PartialEq, Eq)]
     pub struct RootModel {
         pub a: i32,
@@ -81,9 +81,8 @@ pub type SpecializedModel<T> = nested::GenericModel<T, String>;
 #[refieldable]
 pub type ChainedAlias = SpecializedModel<i64>;
 
-// Cross-crate definition-site helpers: the function below is private to this
-// crate, so the generated helper method must resolve it here rather than at the
-// `refield!` call site in the integration test crate.
+// This function is private, but the default below uses it. A construction in another crate must
+// be able to use this default.
 fn default_retries() -> u8 {
     3
 }
@@ -97,12 +96,12 @@ pub struct CrossCrateModel<T: Default> {
     pub payload: T,
 }
 
-// A cross-crate alias to a tuple struct: the companion macro must preserve
-// the target's tuple shape when constructing through the alias.
+// An alias of a tuple struct. A construction in another crate can use its name.
 #[refieldable]
 pub type TupleModelAlias = nested::TupleModel;
 
-/// A `#![no_std]` construction crossing the prepared-carrier path.
+/// The source for `build_prepared`, which has a field with an attribute. Here, this is done in
+/// a crate with `#![no_std]`.
 pub struct PreparedRaw {
     pub value: u8,
     pub other: u8,
@@ -122,8 +121,8 @@ pub fn build_prepared(raw: PreparedRaw) -> PreparedModel {
     })
 }
 
-/// `#[non_exhaustive]` forbids struct literals outside this crate, with or
-/// without `refield!` (see the compile-fail doctests in `refield/src/lib.rs`).
+/// Because of `#[non_exhaustive]`, only this crate can construct this struct, also with
+/// `refield!`. The edition case `target_diagnostics` checks the error in another crate.
 #[derive(Refield, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct NonExhaustiveModel {

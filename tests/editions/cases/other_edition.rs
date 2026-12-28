@@ -1,5 +1,5 @@
-//! The edition of the crate that defines a struct changes nothing where it is
-//! constructed: neither how long temporaries live, nor which names are read.
+//! A struct from a crate of another edition behaves like one from the same crate: temporaries
+//! live as long, and the same fields are read.
 
 use refield::refield;
 
@@ -37,7 +37,7 @@ macro_rules! check {
             assert_eq!(view, View { text, r#gen: 7, n: 2 });
         }
 
-        // Consumed in the same statement.
+        // The value is used in the same statement.
         let consume = |view: View<'_>| view.text.len();
         assert_eq!(consume(refield!(View { raw().., text: &String::from("x"), n: _ })), 1);
         assert_eq!(

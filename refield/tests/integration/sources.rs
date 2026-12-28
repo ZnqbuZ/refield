@@ -3,7 +3,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Partial moves, borrow-then-move, non-Clone types, and const evaluation
+// Moves and borrows of single fields, and constructions in `const`
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)]
@@ -30,11 +30,11 @@ fn partial_move_before_and_borrow_during_spread_without_clone() {
         extra: NonClone("dropped".into()),
     };
 
-    // Move `raw.id` out BEFORE `refield!`.
+    // The field `id` is moved out before the construction.
     let moved_id = raw.id;
 
-    // Inside `refield!`, consume `moved_id` AND borrow `&raw.name` and `&raw.payload`,
-    // while `..raw` automatically moves `raw.name` and `raw.payload` afterward!
+    // A written field can use what has been moved out, and borrow fields that `..raw` moves
+    // afterwards.
     let parsed = refield!(ParsedMove {
         id_len: moved_id.0.len() + raw.name.0.len() + raw.payload.0.len(),
         ..raw
@@ -89,7 +89,7 @@ fn attributes_keep_a_place_source_usable_after_a_partial_move() {
 }
 
 // ---------------------------------------------------------------------------
-// Boxed sources, shorthand fields, fully-overridden rest
+// Sources in a box, fields without a value, and a source that is not read
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -116,8 +116,8 @@ fn boxed_rest_supports_partial_move_and_spread() {
         unused: NonClone("dropped".into()),
     });
 
-    // The remaining fields are moved out of the box one by one, as in
-    // `boxed_raw.b`, after the explicitly overridden field has been evaluated.
+    // Each automatic field is moved out of the box, as in `boxed_raw.b`, after the written
+    // field has been evaluated.
     let target = refield!(BoxTarget {
         a: boxed_raw.a + 10,
         ..(boxed_raw)
@@ -152,7 +152,7 @@ fn shorthand_field_initialization_mixes_with_spread() {
         c: 3,
     };
 
-    // `a` is shorthand field init; `b` and `c` come from `..raw`.
+    // `a` means `a: a`, as in every struct literal.
     let target = refield!(ShorthandTarget { a, ..raw });
     assert_eq!(
         target,
@@ -163,7 +163,7 @@ fn shorthand_field_initialization_mixes_with_spread() {
         }
     );
 
-    // Shorthand also works through the companion macro.
+    // The same with the companion macro.
     let a = 41;
     let raw = ShorthandRaw {
         a: 2,
@@ -208,7 +208,7 @@ struct NoRestTarget {
 
 #[test]
 fn defaults_fill_fields_when_rest_is_omitted() {
-    // `b` and `c` are absent from the body and there is no `..source` to read them from.
+    // There is no source, so `b` and `c` get their defaults.
     let target = refield!(NoRestTarget { a: 1 });
     assert_eq!(
         target,
@@ -230,7 +230,7 @@ fn fully_overridden_place_rest_stays_warning_free() {
         untouched: 4,
     };
 
-    // No field reads the place, which still counts as used.
+    // No field is read from `raw`, but the compiler does not report it as unused.
     let target = refield!(FullyOverriddenTarget {
         a: 10,
         b: 20,
@@ -249,11 +249,12 @@ fn fully_overridden_place_rest_stays_warning_free() {
 }
 
 // ---------------------------------------------------------------------------
-// Custom `Deref` wrappers: `..&wrapper as &Raw`
+// Sources that implement `Deref`
 // ---------------------------------------------------------------------------
 
-// `Deref` alternates between two distinct `DerefRaw` values: reading one
-// field per deref would produce the mixed `(1, 20)`.
+// `Deref` returns `first_raw` on the first call, and `second_raw` afterwards. If each field
+// called it, the result would be a mix of both: `a` from the first and `b` from the second,
+// which is `(1, 20)`.
 struct InnerWrapper {
     first_raw: DerefRaw,
     second_raw: DerefRaw,
@@ -317,9 +318,8 @@ fn custom_deref_wrapper_reads_every_field_from_one_deref() {
         outer_calls: Cell::new(0),
     };
 
-    // `as &DerefRaw` pins the final reference, so `Deref` runs once per layer
-    // instead of once per field. Without it the expansion would read `a` from
-    // the first raw and `b` from the second.
+    // A cast is a value, so it is evaluated once, and both `Deref` implementations run once.
+    // All fields are then read from the same `DerefRaw`.
     let target = refield!(DerefTarget {
         ..&outer as &DerefRaw
     });
@@ -327,11 +327,11 @@ fn custom_deref_wrapper_reads_every_field_from_one_deref() {
     assert_eq!(outer.outer_calls.get(), 1);
     assert_eq!(outer.inner.inner_calls.get(), 1);
 
-    // The wrapper is still alive and owns its non-`Copy` field.
+    // The wrapper is only borrowed, so it still contains the field `unused`.
     assert_eq!(outer.inner.first_raw.unused, "first");
     assert_eq!(outer.inner.second_raw.unused, "second");
 
-    // Written dereferences run once as well.
+    // `&**outer` is a value as well.
     let outer = OuterWrapper {
         inner: make_inner_wrapper(),
         outer_calls: Cell::new(0),
@@ -341,8 +341,8 @@ fn custom_deref_wrapper_reads_every_field_from_one_deref() {
     assert_eq!(outer.outer_calls.get(), 1);
     assert_eq!(outer.inner.inner_calls.get(), 1);
 
-    // By its name, the wrapper is dereferenced by each field that is read, as
-    // in `outer.a` and `outer.b`, so the alternating `Deref` is observable.
+    // `outer` is a name, so every field calls `Deref`, as in `outer.a` and `outer.b`. Here,
+    // this gives a mix of both.
     let outer = OuterWrapper {
         inner: make_inner_wrapper(),
         outer_calls: Cell::new(0),
@@ -352,7 +352,7 @@ fn custom_deref_wrapper_reads_every_field_from_one_deref() {
 }
 
 // ---------------------------------------------------------------------------
-// Shared-reference sources, cast sources, and place drop timing
+// References and casts as sources, and what is left in a source
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)]
@@ -380,14 +380,13 @@ fn shared_reference_source_copies_copy_fields_by_dot_projection() {
     };
     let reference: &SharedRefRaw = &raw;
 
-    // `(reference).a` etc. are places through a shared reference: `i32` is
-    // copied, and neither `reference` nor `raw.owned` is moved.
+    // The fields are copied from behind the reference, and `raw.owned` is not moved.
     let target = refield!(SharedRefTarget { ..reference });
     assert_eq!(target, SharedRefTarget { a: 1, b: 2, c: 3 });
     assert_eq!(raw.owned, "kept");
     assert_eq!(reference.a, 1);
 
-    // The same holds when the reference is itself a value expression.
+    // The same with a reference that is a value.
     let target = refield!(SharedRefTarget {
         ..&raw as &SharedRefRaw
     });
@@ -400,8 +399,7 @@ struct CastRestTarget;
 
 #[test]
 fn cast_expression_in_rest_position_is_a_value_source() {
-    // `..1u8 as u16` is a legal Rust cast; the macro must treat it as a value
-    // expression rather than interpreting `as` as a schema declaration.
+    // In `..1u8 as u16`, `as` belongs to the expression, and `u16` is not a schema.
     let target = refield!(CastRestTarget { ..1u8 as u16 });
     assert_eq!(target, CastRestTarget);
 }
@@ -430,9 +428,8 @@ fn local_place_source_keeps_remaining_fields_until_the_local_drops() {
         },
     };
 
-    // `..raw` is a place expression: the macro reads `raw.a` directly instead
-    // of moving `raw` into an internal temporary, so `spare` stays in `raw`
-    // and drops when the local goes out of scope — after `"after macro"`.
+    // Only `a` is moved out of `raw`. The field `spare` stays there, and is dropped together
+    // with `raw`.
     let target = refield!(SingleFieldTarget { ..raw });
     record(log, "after macro");
     drop(raw);
@@ -445,8 +442,8 @@ fn local_place_source_keeps_remaining_fields_until_the_local_drops() {
 // Names and values as sources in detail
 // ---------------------------------------------------------------------------
 
-/// Naming the source runs nothing, so it is read in place, like the fields that
-/// would be written by hand. Every operation in it runs once.
+/// A source that is a name is read by every field, like in fields that are written by hand. A
+/// source that is an operation runs once.
 mod names_and_operations {
     use super::{EventLog, Events, record};
     use refield::{Refield, refield};
@@ -455,7 +452,8 @@ mod names_and_operations {
     use std::ops::{Deref, Index};
     use std::rc::Rc;
 
-    // Not `Copy`, so nothing below can be reading a copy of a whole `Raw`.
+    // This struct is not `Copy`. If the generated code copied or moved it as a whole, the tests
+    // would not compile.
     struct Raw {
         a: u8,
         b: u8,
@@ -525,7 +523,7 @@ mod names_and_operations {
     #[test]
     fn a_path_is_a_name_in_every_position() {
         use config::RAW;
-        // Neither static has to be borrowed.
+        // Statics, by their name and by their path.
         assert_eq!(refield!(Target { ..RAW }), Target { a: 1, b: 2 });
         assert_eq!(refield!(Target { ..config::RAW }), Target { a: 1, b: 2 });
         let target = refield!(Target { config::RAW.., b: 0 });
@@ -548,7 +546,7 @@ mod names_and_operations {
         });
         assert_eq!(target, Target { a: 0, b: 6 });
         assert_eq!(from_defaults::<Target>(), Target { a: 0, b: 4 });
-        // A constant can be moved out of.
+        // A field that is not `Copy` can be moved out of a constant.
         assert_eq!(refield!(Named { ..Target::RAW }).name, "");
         assert_eq!(
             refield!(Named {
@@ -574,7 +572,8 @@ mod names_and_operations {
             (target.a, &*target.name, &*boxed.rest),
             (0, "front", "rest")
         );
-        // A field that was moved before does not matter if it is not read.
+        // `rest` has been moved out of the box before. The construction does not read it, so
+        // this is no error.
         let boxed = Box::new(Box::new(named("back")));
         let rest = boxed.rest;
         let target = refield!(Named { a: 0, ..boxed });
@@ -607,7 +606,7 @@ mod names_and_operations {
         assert_eq!((target.a, &*target.name), (0, "front"));
     }
 
-    /// Counts how often it is looked up or dereferenced.
+    /// Counts the calls of `Index` and `Deref`.
     struct Counted<T>(T, Cell<usize>);
 
     impl<T> Counted<T> {
@@ -656,7 +655,8 @@ mod names_and_operations {
                 let three = refield!(Three { $source.., c: 3 });
                 assert_eq!((three.a, three.b, three.c), (1, 2, 3));
                 assert_eq!($counted.1.take(), 1);
-                // It runs even if nothing is read from it, before any field.
+                // The operation has already run when `a` is evaluated, even if no field is read
+                // from its result.
                 let target = refield!(Target { $source.., a: $counted.1.get() as u8, b: 4 });
                 assert_eq!(target, Target { a: 1, b: 4 });
                 assert_eq!($counted.1.take(), 1);
@@ -716,7 +716,7 @@ mod names_and_operations {
         assert_eq!(DROPS.take(), ["drop"; 2]);
         assert_eq!(refield!(Target { ..self::DROPPED }), pair);
         assert_eq!(DROPS.take(), ["drop"; 2]);
-        // In a block, it is a value.
+        // `{ DROPPED }` is a value, so there is only one.
         assert_eq!(refield!(Target { ..{ DROPPED } }), pair);
         assert_eq!(DROPS.take(), ["drop"]);
         let target = refield!(Target { { DROPPED }.., b: 0 });
@@ -730,7 +730,7 @@ mod names_and_operations {
         assert_eq!(refield!(Target { ..&raws[1] }), Target { a: 3, b: 4 });
         let target = refield!(Target { &raws[1].., b: raws.pop().unwrap().b + 1 });
         assert_eq!(target, Target { a: 3, b: 5 });
-        // Copied before the written field changes it.
+        // The field `a` is copied before `b` changes it.
         let mut pairs = [Pair { a: 1, b: 2 }];
         let target = refield!(Target { pairs[0].., b: { pairs[0].a = 9; pairs[0].a } });
         assert_eq!(target, Target { a: 1, b: 9 });
@@ -739,14 +739,15 @@ mod names_and_operations {
         let by_name = HashMap::from([(String::from("key"), raw(7, 8))]);
         let target = refield!(Target { &by_name["key"].., a: 0 });
         assert_eq!(target, Target { a: 0, b: 8 });
-        // An element can also be a pointer to the source.
+        // The element of an array can be a reference to the source, or a box.
         let boxed = [Box::new(raw(1, 2))];
         let borrowed = [&*boxed[0]];
         assert_eq!(refield!(Target { ..borrowed[0] }), Target { a: 1, b: 2 });
         assert_eq!(refield!(Target { ..&boxed[0] }), Target { a: 1, b: 2 });
     }
 
-    /// The elements may be at an odd address, so no reference can point to one.
+    /// The fields of a packed struct can be at any address, so it is an error to create a
+    /// reference to them.
     #[repr(C, packed)]
     struct Packet {
         tag: u8,
@@ -803,7 +804,7 @@ mod names_and_operations {
         static mut SHARED: [Pair; 2] = [Pair { a: 1, b: 2 }, Pair { a: 3, b: 4 }];
         static mut ALONE: Pair = Pair { a: 1, b: 2 };
         let index = 1;
-        // SAFETY: nothing else in the program names these statics.
+        // SAFETY: only this code uses the two statics.
         let (element, name) = unsafe {
             (
                 refield!(Target { SHARED[index].., b: 0 }),

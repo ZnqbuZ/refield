@@ -1,6 +1,5 @@
-//! A value source that borrows a temporary, written first. The source is bound
-//! by a `let`, so the borrowed temporary is extended to the end of the
-//! expansion in every edition.
+//! A source that is written first and borrows a temporary. It is bound by a `let`, so the
+//! temporary lives to the end of the construction in every edition.
 #![allow(dead_code)]
 use refield::{Refield, refield};
 

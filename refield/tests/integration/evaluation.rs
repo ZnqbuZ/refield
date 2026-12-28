@@ -45,11 +45,12 @@ fn evaluation_and_drop_order_for_place_and_value_rest_expressions() {
         }
     };
 
-    // A value source written first, `make_raw()..`:
-    // 1. `make_raw()` is evaluated ONCE, before anything else.
-    // 2. The remaining field `c` is moved out of it, then the explicit fields
-    //    (`a`, then `b` in written order) are evaluated.
-    // 3. Unused `_guard` is dropped at the end of the `refield!` expression.
+    // A value that is written first:
+    //
+    // 1. `make_raw()` is evaluated once, before everything else.
+    // 2. The field `c`, which is not written, is moved out of it.
+    // 3. `a` and `b` are evaluated, in the order in which they are written. 4. `_guard`, which
+    //    is left in the source, is dropped at the end of the construction.
     let target = refield!(OrderTarget {
         make_raw()..,
         a: {
@@ -75,8 +76,7 @@ fn evaluation_and_drop_order_for_place_and_value_rest_expressions() {
         ]
     );
 
-    // `make_raw()..` when ALL fields are explicitly overridden (`reads_from_rest == 0`):
-    // `make_raw()` must still be evaluated once, before the explicit fields.
+    // Every field is written. The source is still evaluated once, before the fields.
     log.borrow_mut().clear();
     let target_all = refield!(OrderTarget {
         make_raw()..,
@@ -107,8 +107,7 @@ fn evaluation_and_drop_order_for_place_and_value_rest_expressions() {
     );
 }
 
-// Attribute expressions resolve at the definition site, so the log has to be
-// reachable from module scope to be named by `#[refield(...)]`.
+// A default cannot use local variables of a test, so the list has to be a static.
 thread_local!(static LOG: Events = const { Events::new(Vec::new()) });
 
 struct EventGuard(&'static EventLog);
@@ -152,9 +151,8 @@ struct DeferredTarget {
 fn value_rest_is_dropped_after_defaults_run() {
     LOG.take();
 
-    // Every field is written, so nothing is read from `make_raw(&LOG)..`. The
-    // source is still evaluated first and stays alive until all of them have run,
-    // so it is dropped only at the end of the expansion.
+    // No field is read from the source. It is evaluated first all the same, and dropped after
+    // all fields have been evaluated, also after the default of `c`.
     let target = refield!(DeferredTarget {
         make_raw(&LOG)..,
         a: {
@@ -195,7 +193,7 @@ fn value_rest_with_attributes_keeps_evaluation_and_drop_order() {
 }
 
 // ---------------------------------------------------------------------------
-// The written source position decides when the source is read
+// The source is read where it is written
 // ---------------------------------------------------------------------------
 
 mod source_position {
@@ -210,7 +208,7 @@ mod source_position {
         spare: NonClone,
     }
 
-    /// Records when a field behind it is read.
+    /// Notes "auto" each time that a field of the source is read.
     struct Recorded(Raw);
 
     impl Deref for Recorded {
@@ -274,8 +272,8 @@ mod source_position {
             written: NonClone("from raw".into()),
             spare: NonClone("spare".into()),
         };
-        // `raw.auto` is read first; the written field still moves `raw.written`,
-        // and `raw.spare` stays in `raw`.
+        // `raw.auto` is moved out first. The written field can still move `raw.written`, and
+        // `raw.spare` stays in `raw`.
         let target = refield!(Target { raw.., written: raw.written });
         assert_eq!(
             target,
@@ -297,7 +295,7 @@ mod source_position {
             written: NonClone("w".into()),
             spare: NonClone("s".into()),
         };
-        // The borrow of `raw` ends before `..raw` reads `raw.auto`.
+        // The written field borrows `raw` only until `..raw` reads `raw.auto`.
         let target = refield!(Target {
             written: describe(&raw),
             ..raw
@@ -329,8 +327,8 @@ mod source_position {
 
     #[test]
     fn written_temporaries_are_extended_like_in_a_native_literal() {
-        // Held by `let` across statements: every source position extends the
-        // written fields' temporaries to the enclosing block.
+        // The value is bound by a `let`. The temporaries in the written fields live as long as
+        // the variable, wherever the source is written.
         let place = borrowed_raw();
         let front_place = refield!(Borrowed { place.., text: &String::from("a"), last: "x" });
         let place = borrowed_raw();
@@ -346,7 +344,7 @@ mod source_position {
             ("a", "b", "c")
         );
 
-        // Consumed in the same statement: the temporaries live to its end.
+        // The value is used in the same statement, so the temporaries live to its end.
         let place = borrowed_raw();
         assert_eq!(
             refield!(Borrowed { place.., text: &String::from("d"), last: "x" }).text,
@@ -376,8 +374,8 @@ mod source_position {
             borrowed_raw()
         }
 
-        // The source is evaluated once, before the fields, so even the last
-        // written field keeps its temporary lifetime extension.
+        // Every field is written, and the last one borrows a temporary. It lives as long as the
+        // variable.
         let target = refield!(Borrowed {
             counted()..,
             auto: 4,
@@ -455,11 +453,10 @@ mod source_position {
 }
 
 // ---------------------------------------------------------------------------
-// Temporary wrapper from a factory: `..&make_wrapper() as &Raw`
+// A temporary that implements `Deref`
 // ---------------------------------------------------------------------------
 
-// The wrapper records its own dereferences so the event sequence proves that
-// both `Deref` layers run once, inside `refield!`, before any field.
+// Notes each call of `Deref`. The test checks that each `Deref` runs once, before every field.
 struct DerefLogWrapper {
     raw: DerefRaw,
 }
@@ -487,8 +484,8 @@ impl Deref for OuterLogWrapper {
     }
 }
 
-// Neither a `Deref` implementation nor a default can capture a test local.
-// Module-level logs carry the event sequence instead.
+// An implementation of `Deref` and a default cannot use local variables of a test, so these
+// lists are statics.
 thread_local!(static DEREF_LOG: Events = const { Events::new(Vec::new()) });
 thread_local!(static PANIC_LOG: Events = const { Events::new(Vec::new()) });
 
@@ -519,9 +516,8 @@ struct FactoryTarget {
 fn temporary_wrapper_from_factory_is_pinned_for_the_whole_call() {
     DEREF_LOG.take();
     let target = refield!(FactoryTarget {
-        // The cast pins the final `&DerefRaw` and Rust extends the temporary's
-        // lifetime to the end of the expansion, so the wrapper stays alive
-        // while the automatic fields are read and the explicit fields run.
+        // The temporary lives to the end of the construction, so the automatic fields can be
+        // read from it, and it is dropped after the written field has been evaluated.
         &make_outer_wrapper() as &DerefRaw..,
         a: {
             record(&DEREF_LOG, "explicit a");
@@ -563,10 +559,8 @@ struct PanicTarget {
     b: DropLogger,
 }
 
-// Taking `raw` by value keeps the whole struct in this frame, so unwinding
-// drops its remaining fields here. Capturing it directly in the closure would
-// let edition-2024 disjoint capture move `a` and `b` separately and leave
-// `spare` to the caller.
+// This is a function because a closure would not take all of `raw`. Since Rust 2021, a closure
+// only captures the fields that it uses, so `spare` would be dropped outside of the closure.
 fn build_panicking(raw: PanicRaw) {
     let _ = refield!(PanicTarget { raw.., b: _ });
 }
@@ -592,14 +586,13 @@ fn a_panicking_default_keeps_remaining_fields_in_declaration_order() {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_panicking(raw)));
     assert!(result.is_err());
 
-    // `a` was already moved out for the target and drops first. The fields still
-    // inside `raw` were never moved out, so they drop in `PanicRaw`'s declaration
-    // order.
+    // `a` has been moved out of `raw`, and is dropped first. `spare` and `b` are still in
+    // `raw`, and are dropped in the order of the struct.
     assert_eq!(recorded_events(&PANIC_LOG), ["a", "spare", "b"]);
 }
 
 // ---------------------------------------------------------------------------
-// Cleanup when a written field or the source fails
+// What is dropped if a written field or the source panics or returns early
 // ---------------------------------------------------------------------------
 
 mod failure_cleanup {
@@ -677,8 +670,8 @@ mod failure_cleanup {
         Err(())
     }
 
-    // Taking the source by value keeps it whole in this frame: a closure
-    // capturing it directly would only capture the fields it reads.
+    // This is a function because a closure would only capture the fields of the source that it
+    // uses, and not the whole source.
     fn back_place_with_a_panicking_field(place: Raw) -> Target {
         refield!(Target {
             x: written("written x", "drop x"),
@@ -712,8 +705,9 @@ mod failure_cleanup {
     #[test]
     fn a_failing_written_field_drops_what_was_evaluated_in_reverse() {
         take_log();
-        // A value written first: the automatic fields were already moved out,
-        // so they drop after the written field, then the source remainder.
+        // The source is a value that is written first. Its fields `a` and `b` have already been
+        // moved out of it, so they are dropped after `x`, in reverse order. `spare` is still in
+        // the source.
         let result = std::panic::catch_unwind(
             || refield!(Target { raw().., x: written("written x", "drop x"), y: boom() }),
         );
@@ -745,8 +739,8 @@ mod failure_cleanup {
             ]
         );
 
-        // A place written last: nothing was moved out of it yet, so the whole
-        // source drops in declaration order after the written field.
+        // The source is a name that is written last. Nothing has been moved out of it, so all
+        // of its fields are dropped after `x`, in the order of the struct.
         let result = std::panic::catch_unwind(|| back_place_with_a_panicking_field(raw()));
         assert!(result.is_err());
         assert_eq!(
@@ -773,8 +767,8 @@ mod failure_cleanup {
     }
 }
 
-/// Dropping a future in the middle of a construction cleans up what a native
-/// literal would.
+/// If a future is dropped while a construction in it waits, the same values are dropped as with
+/// a struct literal, in the same order.
 mod cancellation {
     use super::{DropLogger, Events};
     use refield::{Refield, refield};
@@ -813,7 +807,7 @@ mod cancellation {
         c: DropLogger,
     }
 
-    /// Poll the future once, drop it, and return what was dropped.
+    /// Polls `future` once, drops it, and returns what was dropped.
     fn cancelled(future: impl Future<Output = Target>) -> Vec<&'static str> {
         LOG.take();
         {
@@ -847,7 +841,8 @@ mod cancellation {
         });
         assert_eq!(place, native);
 
-        // Read first: what was moved out of the source belongs to the literal.
+        // The source is written first. This is like a struct literal in which `c` is the first
+        // field.
         let native = cancelled(async {
             let raw = raw();
             Target {
@@ -871,8 +866,8 @@ mod cancellation {
 }
 
 // ---------------------------------------------------------------------------
-// Borrowed value sources and attributed written fields keep their
-//     temporaries (Rust 2024 callers are covered by `tests/editions`)
+// How long temporaries live in the source and in fields with attributes
+//     (`tests/editions` checks the same in Rust 2024)
 // ---------------------------------------------------------------------------
 
 mod borrowed_sources_and_prepared_temporaries {
@@ -900,9 +895,8 @@ mod borrowed_sources_and_prepared_temporaries {
 
     #[test]
     fn a_value_source_may_borrow_a_temporary() {
-        // The source is bound once, so the temporary it borrows lives as long
-        // as that binding, whether the borrow is bare, in a block, or produced
-        // by a macro.
+        // The temporary lives to the end of the construction, whether the source is `&raw()`, a
+        // block with it, or a macro that expands to it.
         let bare = refield!(View { &raw().., text: "bare" });
         let block = refield!(View { { &raw() }.., text: "block" });
         let from_macro = refield!(View { borrowed_raw!().., text: "macro" });
@@ -911,9 +905,8 @@ mod borrowed_sources_and_prepared_temporaries {
 
     #[test]
     fn attributed_written_fields_keep_their_temporaries() {
-        // An attribute routes the construction through the `Prepare` carrier;
-        // the source block and the written fields' temporaries still live as
-        // they do without it.
+        // With an attribute on a field, the temporaries in the source and in the fields live as
+        // long as without it.
         let target = refield!(View { { &raw() }.., #[cfg(all())] id: 7 });
         assert_eq!((target.id, target.text), (7, "raw"));
 

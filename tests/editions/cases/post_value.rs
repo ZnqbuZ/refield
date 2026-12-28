@@ -1,4 +1,5 @@
-//! A value written last is accepted only without written fields.
+//! A value such as `raw()` can only be written last, as `..raw()`, if there are no written
+//! fields.
 #![allow(dead_code)]
 use refield::{Refield, refield};
 
@@ -23,7 +24,8 @@ fn main() {
     assert_eq!(refield!(Pair { ..Raw { a: 3, b: 4 } }), Pair { a: 3, b: 4 });
     #[cfg(fields)]
     let _ = refield!(Pair { a: 1, ..raw() });
-    // Which operation it is does not matter, even if `boxed` alone is accepted.
+    // `*boxed` is a value like any other operation, while `boxed` is a name, which can be
+    // written last.
     let boxed = Box::new(raw());
     assert_eq!(refield!(Pair { a: 1, ..boxed }), Pair { a: 1, b: 2 });
     #[cfg(dereference)]

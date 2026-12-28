@@ -45,7 +45,7 @@ fn cfg_can_leave_a_struct_without_fields() {
 }
 
 // ---------------------------------------------------------------------------
-// Field-less targets still evaluate their value source once
+// Structs without fields
 // ---------------------------------------------------------------------------
 
 mod field_less_targets {
@@ -74,8 +74,7 @@ mod field_less_targets {
 
     #[test]
     fn a_unit_struct_still_evaluates_its_value_source() {
-        // A field-less literal has no initializer to carry the source, so the
-        // binding moves after the literal; the source still runs exactly once.
+        // No field reads the source, but it is evaluated once.
         EVALUATIONS.store(0, std::sync::atomic::Ordering::SeqCst);
         let _unit: Unit = refield!(Unit { ..make() });
         assert_eq!(EVALUATIONS.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -90,7 +89,7 @@ mod field_less_targets {
 }
 
 // ---------------------------------------------------------------------------
-// Conventional Rust targets keep their literal shape
+// Tuple structs, and generic parameters with a default
 // ---------------------------------------------------------------------------
 
 mod literal_shapes {
@@ -120,22 +119,22 @@ mod literal_shapes {
 
     #[test]
     fn default_generic_parameters_are_not_captured_eagerly() {
-        // The field decides `X`; a projection-based design would have used the
-        // declared default `String` here instead.
+        // The written field determines the generic argument, and not the default of the
+        // parameter, which is `String`.
         let target: Defaulted<u32> = refield!(Defaulted { DefaultedRaw { val: 1 }.., val: 42u32 });
         assert_eq!(target.val, 42);
     }
 }
 
 // ---------------------------------------------------------------------------
-// `?Sized` structs derive cleanly
+// Structs with a `?Sized` parameter
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct UnsizedHolder<T: ?Sized> {
     head: u8,
-    // The helper returns the `T: ?Sized` itself by value. It requires `T` to be
-    // `Sized`, so the attribute only says what the default needs.
+    // The generated method returns a `T`, which has to be `Sized` for this. The method requires
+    // that itself, so the user only writes the bound `Default`.
     #[refield(default(where T: Default || T::default()))]
     tail: T,
 }
@@ -176,7 +175,7 @@ fn unsized_type_parameters_derive_and_construct() {
 }
 
 // ---------------------------------------------------------------------------
-// `Drop` targets and sources, const generics, bounds, and projections
+// Structs and sources with `Drop`, `const` parameters, bounds, and associated types
 // ---------------------------------------------------------------------------
 
 mod drop_and_const_generic_targets {
@@ -231,7 +230,8 @@ mod drop_and_const_generic_targets {
             ("front place", "back place", "front value", "raw")
         );
         assert_eq!(bare_value.tags, ["tag"]);
-        // No intermediate `Guarded` is built, so nothing has been dropped yet.
+        // Nothing has been dropped yet, so the generated code has not created another
+        // `Guarded`.
         assert!(DROPS.with_borrow(Vec::is_empty));
         drop((front_place, back_place, front_value, bare_value));
         assert_eq!(DROPS.take().len(), 4);
@@ -333,8 +333,8 @@ mod drop_and_const_generic_targets {
 
     #[test]
     fn copy_fields_are_read_from_a_drop_source() {
-        // Moving a non-`Copy` field out of such a source is E0509, exactly as
-        // natively; see the compile-fail doctests in `refield/src/lib.rs`.
+        // Only fields that are `Copy` can be read from a source that implements `Drop`. The
+        // edition case `source_diagnostics` checks the error for other fields.
         let raw = DropRaw { n: 1, label: "raw" };
         let front = refield!(Copied { raw.., n: 2 });
         let back = refield!(Copied { n: 3, ..raw });

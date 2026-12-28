@@ -59,7 +59,7 @@ fn a_construction_says_where_its_source_differs() {
         }
     );
 
-    // A written value takes precedence over the default.
+    // A written value is used instead of the default.
     let raw2 = RawConfig {
         origin: None,
         ttl: 60,
@@ -80,7 +80,7 @@ fn a_construction_says_where_its_source_differs() {
     assert_eq!(parsed2.cache_tag, "custom-tag");
     assert_eq!(parsed2.hits, 99);
 
-    // Omitted fields take their defaults when there is no `..source`.
+    // Without a source, the fields that are not written get their defaults.
     let parsed3 = refield!(ParsedConfig {
         origin: "no-raw.test.".into(),
         zones: vec!["@ IN A 127.0.0.1".into()],
@@ -92,13 +92,11 @@ fn a_construction_says_where_its_source_differs() {
 }
 
 // ---------------------------------------------------------------------------
-// Definition-site helpers: generics, private functions, `const`, bounds
+// What a default can use: generic parameters, private functions, `const`, bounds
 // ---------------------------------------------------------------------------
 
-// A `default = expr` helper is defined inside `impl<T> GenericDefaultTarget<T>`,
-// so `T::default()` resolves against the struct's own type parameter. The
-// struct's `T: Default` bound is not needed when every path that names `T`
-// carries its own bound; here the struct bound covers `T::default()`.
+// The default is the value of a method in `impl<T: Default> GenericDefaultTarget<T>`, so it can
+// use `T` and the bounds of the struct.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct GenericDefaultTarget<T: Default> {
     a: i32,
@@ -143,9 +141,8 @@ fn generic_default_expressions_resolve_struct_type_parameters() {
     );
 }
 
-// Custom defaults become inherent methods on the target struct, so private items
-// stay reachable even when the `refield!` call is written outside the module that
-// defines them.
+// A default can use private items of the module that defines the struct, even if the
+// construction is in another module.
 mod private_helpers {
     use refield::Refield;
 
@@ -178,8 +175,8 @@ fn private_helper_functions_resolve_at_the_definition_site() {
     );
 }
 
-// `T` has no bound on the struct itself: the default says what it needs of it, and
-// only the generated helper method requires that.
+// The struct has no bound on `T`. The default has one, which only applies where the default is
+// used.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct BoundedTarget<T> {
     #[refield(default(where T: Default || T::default()))]
@@ -204,7 +201,7 @@ fn string_literal_default_works_as_string_literal_value() {
     assert_eq!(target, StringLiteralDefaultTarget { host: "localhost" });
 }
 
-// A default that says that it is `const` can be used in a `const` item.
+// A default in a `const` block can be used in a constant.
 const fn const_double(value: u16) -> u16 {
     value * 2
 }
@@ -238,7 +235,8 @@ fn const_helpers_evaluate_in_const_contexts() {
     );
 }
 
-// Each default speaks for itself: here, one of the two could not be `const`.
+// Only the default of `port` is `const`. The struct can still be constructed in a constant if
+// `retries` is written.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct HalfConstTarget {
     #[refield(default = const { const_double(40) })]
@@ -259,8 +257,7 @@ fn a_default_is_const_whatever_the_other_one_is() {
     );
 }
 
-// A `const` block is evaluated at compile time, with the parameters of the struct
-// and what the default says that it needs.
+// A default in a `const` block can use the generic parameters and the bounds of the default.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct AssociatedConstTarget<T> {
     #[refield(default(where T: Initial || const { T::INITIAL }))]
@@ -282,8 +279,7 @@ fn a_const_default_can_use_a_type_parameter() {
     assert_eq!(ASSOCIATED_CONST, AssociatedConstTarget { value: 7 });
 }
 
-// Helpers are inherited through type aliases: `Alias::__refield_default_...`
-// resolves to the inherent method on the aliased struct.
+// The defaults are methods of the struct, so they also exist for an alias of the struct.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct AliasHelperTarget {
     #[refield(default = "alias".len())]
@@ -300,11 +296,11 @@ fn helpers_resolve_through_type_aliases() {
 }
 
 // ---------------------------------------------------------------------------
-// Cross-crate definition-site helpers and generic inference
+// Defaults of structs from other crates
 // ---------------------------------------------------------------------------
 
-// `default_retries` is private to `refield-test-models`; the derived helper
-// method must still resolve it from this crate.
+// The default of `retries` calls the function `default_retries`, which is private in the other
+// crate.
 struct CrossCrateRaw<T> {
     host: String,
     retries: u8,
@@ -313,8 +309,7 @@ struct CrossCrateRaw<T> {
 
 #[test]
 fn cross_crate_private_helpers_and_generic_defaults_resolve_at_definition_site() {
-    // When fields are omitted without rest, defaults evaluate at the definition site:
-    // Turbofish spelling.
+    // With the generic argument, and without a source.
     let model = refield!(models::CrossCrateModel::<Vec<u8>> {
         host: "cache.example".into(),
     });
@@ -325,9 +320,8 @@ fn cross_crate_private_helpers_and_generic_defaults_resolve_at_definition_site()
     );
     assert_eq!(model.payload, Vec::<u8>::new());
 
-    // No turbofish: the shared `PhantomData<Self>` passed to every helper and
-    // to the schema identity check infers `T` from the annotation, even though
-    // the helpers themselves live in another crate.
+    // Without the generic argument. The compiler knows it from the type of `model`, also for
+    // the methods that return the defaults.
     let raw = CrossCrateRaw {
         host: "noturbofish.example".into(),
         retries: 9,
@@ -338,7 +332,7 @@ fn cross_crate_private_helpers_and_generic_defaults_resolve_at_definition_site()
     assert_eq!(model.retries, 9);
     assert_eq!(model.payload, vec![1, 2]);
 
-    // The companion macro spelling reaches the same definition-site helpers.
+    // The same with the companion macro.
     use models::CrossCrateModel;
     let model: CrossCrateModel<Vec<u8>> = CrossCrateModel! {
         host: "companion.example".into(),
@@ -353,8 +347,7 @@ fn cross_crate_tuple_struct_alias_and_local_counterpart_preserve_shape() {
     #[allow(dead_code)]
     struct TupleRaw(i32, String);
 
-    // Cross-crate alias to a tuple struct: the alias macro forwards the
-    // target's tuple shape and field rules.
+    // An alias of a tuple struct in another crate.
     let model = refield!(models::TupleModelAlias {
         TupleRaw(1, "cross-crate".into())..,
         0: 5,
@@ -368,7 +361,7 @@ fn cross_crate_tuple_struct_alias_and_local_counterpart_preserve_shape() {
     };
     assert_eq!(model, models::nested::TupleModel(6, "companion".into()));
 
-    // Local tuple alias.
+    // An alias of a tuple struct in this crate.
     let model = refield!(LocalTupleAlias {
         TupleRaw(1, "local".into())..,
         0: 7,
@@ -389,7 +382,7 @@ struct LocalTupleAliasTarget(i32, String);
 type LocalTupleAlias = LocalTupleAliasTarget;
 
 // ---------------------------------------------------------------------------
-// A `default` is only evaluated for an omitted field
+// A default is only evaluated if it is used
 // ---------------------------------------------------------------------------
 
 thread_local!(static LAZY_LOG: Events = const { Events::new(Vec::new()) });
@@ -406,7 +399,7 @@ struct LazyRaw {
 
 #[test]
 fn a_default_is_only_evaluated_when_it_is_needed() {
-    // With `..source`: the field is read.
+    // With a source, the field is read from it.
     LAZY_LOG.take();
     let target = refield!(LazyTarget {
         ..LazyRaw { value: 5 }
@@ -414,13 +407,13 @@ fn a_default_is_only_evaluated_when_it_is_needed() {
     assert_eq!(target, LazyTarget { value: 5 });
     assert!(LAZY_LOG.take().is_empty());
 
-    // Without `..source`: the default runs.
+    // Without a source, the default is evaluated.
     LAZY_LOG.take();
     let target = LazyTarget! {};
     assert_eq!(target, LazyTarget { value: 30 });
     assert_eq!(LAZY_LOG.take(), ["default called"]);
 
-    // Explicit field: the default does not run either.
+    // A written field is used instead of the default.
     LAZY_LOG.take();
     let target = refield!(LazyTarget {
         LazyRaw { value: 5 }..,
@@ -435,10 +428,11 @@ fn a_default_is_only_evaluated_when_it_is_needed() {
 }
 
 // ---------------------------------------------------------------------------
-// Block defaults
+// A block as a default
 // ---------------------------------------------------------------------------
 
-// A block default is spliced in directly, so there are no braces to flag.
+// A block is the body of the generated method. If it were inside of another pair of braces,
+// there would be a warning.
 #[deny(unused_braces)]
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct BlockDefaultTarget {
@@ -454,7 +448,7 @@ fn a_block_default_needs_no_second_pair_of_braces() {
     );
 }
 
-/// `field: _` takes the declared default instead of reading the source.
+/// `field: _` stands for the default of the field, even if there is a source.
 mod written_placeholders {
     use refield::{Refield, refield};
     use std::cell::RefCell;
@@ -468,7 +462,7 @@ mod written_placeholders {
         retries: u8,
     }
 
-    // Has no `ttl`, which `..raw` would ask for.
+    // This source has no field `ttl`, so `ttl` has to be written.
     struct Raw {
         host: String,
         retries: u8,
@@ -554,13 +548,14 @@ mod written_placeholders {
     }
 }
 
-/// Expressions in attributes that look like something simpler.
+/// Defaults that need special care, because they look like a simple block.
 mod attribute_expressions {
     use refield::{Refield, refield};
 
     #[derive(Refield)]
     struct Target {
-        // Not the statements of the helper: `break` needs the label.
+        // The generated method must contain the block together with its label, since `break`
+        // needs it.
         #[refield(default = 'found: {
             if cfg!(all()) {
                 break 'found 7;

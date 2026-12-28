@@ -3,13 +3,11 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Deferred context resolution: macro transparency and trait disambiguation
+// `refield!(Self { ... })` in the arguments of other macros, and traits with the same names
 // ---------------------------------------------------------------------------
 
-// `refield!` expands at its own location: the surrounding macro sees the
-// original tokens, and the request reaches the `impl` context only once the
-// compiler expands it. `stringify!` must therefore observe exactly what the
-// user wrote — no injected `as Target` and no context-macro call.
+// `#[refieldable]` does not change the methods in an `impl` block. So another macro, such as
+// `stringify!`, receives a `refield!` in its arguments exactly as the user has written it.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct TransparentConfig {
     port: u16,
@@ -22,7 +20,7 @@ struct TransparentRaw {
     host: String,
 }
 
-// A user macro that simply forwards its input back out.
+// Expands to its arguments.
 macro_rules! identity_call {
     ($e:expr) => {
         $e
@@ -47,8 +45,7 @@ impl TransparentConfig {
     }
 }
 
-// `Self::Assoc` resolves through the block's own associated type, even when
-// the invocation is wrapped by another macro.
+// The associated type of the block is also found if another macro contains the construction.
 #[refieldable]
 impl ServiceTrait for TransparentServiceConfig {
     type Config = TransparentServiceConfig;
@@ -77,7 +74,7 @@ fn refield_call_is_transparent_inside_refieldable_impl() {
     assert!(!rendered.contains(" as "));
     assert_eq!(wrapped, "identity_call!(refield!(Self { ..raw }))");
 
-    // The wrapped `Self::Config` invocation resolves through this block.
+    // This method contains the construction in another macro.
     let config = <TransparentServiceConfig as ServiceTrait>::build(ServiceRaw {
         port: 10,
         host: "forwarded".into(),
@@ -91,8 +88,7 @@ fn refield_call_is_transparent_inside_refieldable_impl() {
     );
 }
 
-// Two traits can define associated types with the same name. Resolution is
-// keyed on the actual qualified trait, not just the associated type's name.
+// Two traits that have an associated type with the same name.
 trait TraitOne {
     type Output;
     fn build_one(raw: ServiceRaw) -> Self::Output;
@@ -117,13 +113,13 @@ impl TraitOne for MultiTraitService {
     type Output = ServiceConfig;
 
     fn build_one(raw: ServiceRaw) -> Self::Output {
-        // `TraitTwo::Output` has a different schema; it is named explicitly.
+        // `TraitTwo::Output` is another struct than the `Output` of this block, so its schema
+        // has to be written.
         let _other = refield!(<Self as TraitTwo>::Output as OtherServiceConfig {
             port: raw.port,
             host: raw.host.clone(),
         });
-        // Without a schema the associated type is resolved through this
-        // block's `impl TraitOne`, not by the associated type's name alone.
+        // The `Output` of this block needs no schema.
         refield!(<Self as TraitOne>::Output {
             port: raw.port + 1,
             ..raw
@@ -138,7 +134,7 @@ impl TraitTwo for MultiTraitService {
 
 #[test]
 fn qualified_associated_types_are_disambiguated_by_trait() {
-    // Both traits really do have an `Output` with a different schema.
+    // The type `Output` of `TraitTwo` is really another struct.
     let other: <MultiTraitService as TraitTwo>::Output = refield!(<MultiTraitService as TraitTwo>::Output as OtherServiceConfig {
         port: 7,
         host: "other".into(),
@@ -164,9 +160,8 @@ fn qualified_associated_types_are_disambiguated_by_trait() {
     );
 }
 
-// `#[cfg_attr]` on an associated type is expanded by `rustc` before
-// `Prepare` inspects the block, so the attribute never reaches the
-// `#[refieldable]` expansion.
+// The compiler applies the `#[cfg_attr(...)]` on an associated type before `#[refieldable]`
+// reads the block.
 trait AttrAssoc {
     type Config;
     fn build(raw: ServiceRaw) -> Self::Config;
@@ -200,13 +195,11 @@ fn cfg_attr_on_associated_type_survives_prepare() {
 }
 
 // ---------------------------------------------------------------------------
-// `#[refieldable] impl`: `cfg_attr(..., cfg(...))`, renamed imports,
-//     const contexts, closures, and nested `impl` blocks
+// More about `impl` blocks with `#[refieldable]`
 // ---------------------------------------------------------------------------
 
-// An active `cfg_attr` that expands to `#[cfg(any())]` is stripped by rustc
-// before `Prepare` sees the block, so the deliberately nonexistent type never
-// reaches schema resolution.
+// A `cfg_attr` can contain the `cfg` that disables a definition. The compiler removes the
+// definition before `#[refieldable]` reads the block, so the type in it does not have to exist.
 trait CfgAttrAssoc {
     type Config;
     fn build(raw: ServiceRaw) -> Self::Config;
@@ -244,8 +237,8 @@ fn cfg_attr_cfg_any_associated_type_is_stripped_before_prepare() {
     );
 }
 
-// Renamed and absolute `refield!` spellings inside an annotated `impl` both go
-// through the real proc-macro entry and then the same lexical context.
+// In an `impl` block with `#[refieldable]`, `refield!` can also be written with a path, or be
+// imported under another name.
 struct ImportModeRaw {
     a: i32,
     b: i32,
@@ -280,9 +273,8 @@ fn renamed_and_absolute_macro_paths_resolve_inside_annotated_impl() {
     assert_eq!(target, ImportModeTarget { a: 3, b: 9 });
 }
 
-// The whole construction can run in an associated constant and an inline `const` block. A non-capturing
-// closure coerced to `fn(Raw) -> Self` proves the expansion really is a plain
-// expression with no captured state.
+// `refield!(Self { ... })` in an associated constant, in a `const` block, and in a closure. The
+// closure is used as a function pointer, so it must not capture anything.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct ConstImplTarget {
     a: i32,
@@ -327,9 +319,9 @@ fn associated_const_inline_const_and_fn_pointer_work_inside_annotated_impl() {
     );
 }
 
-// Nested `impl` blocks: a lexically nearer annotated block provides its own
-// context, while an unannotated block that happens to use `Self = Outer`
-// inherits the enclosing candidate and still passes the schema identity check.
+// An `impl` block in a method of another `impl` block. If it has `#[refieldable]`, `Self` is
+// the type of the inner block. If it does not, `refield!` uses the schema of the outer block,
+// which is right if both blocks are for the same type.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct NestedOuterTarget {
     a: i32,
@@ -351,7 +343,7 @@ struct NestedInnerRaw {
 #[refieldable]
 impl NestedOuterTarget {
     fn build(raw: NestedOuterRaw) -> (Self, NestedInnerTarget) {
-        // Case 1: the inner annotated block overrides the outer context.
+        // The inner block has `#[refieldable]`, so `Self` is `NestedInnerTarget`.
         #[allow(non_local_definitions)]
         #[refieldable]
         impl NestedInnerTarget {
@@ -360,8 +352,8 @@ impl NestedOuterTarget {
             }
         }
 
-        // Case 2: an unannotated `impl` whose `Self` is the same type as the
-        // enclosing candidate; `Self` resolves through the inherited schema.
+        // The inner block has no `#[refieldable]`, but it is for the same type as the outer
+        // one.
         #[allow(non_local_definitions)]
         impl NestedOuterTarget {
             fn build_inherited(raw: NestedOuterRaw) -> Self {
@@ -386,8 +378,7 @@ struct NestedTraitOuter {
 #[refieldable]
 impl NestedTraitOuter {
     fn build(raw: NestedOuterRaw) -> Self {
-        // An unannotated trait impl for the same `Self` type inherits the
-        // outer candidate; the requested type owns the schema identity method.
+        // The same with a trait. The inner block is for the type of the outer one.
         #[allow(non_local_definitions)]
         impl NestedHelperTrait for NestedTraitOuter {
             fn build_outer(raw: NestedOuterRaw) -> Self {
@@ -411,11 +402,12 @@ fn nested_impl_blocks_override_or_inherit_the_enclosing_context() {
 }
 
 // ---------------------------------------------------------------------------
-// A derive inside an annotated `impl` leaves the context of the block alone
+// A derive in an `impl` block with `#[refieldable]`
 // ---------------------------------------------------------------------------
 
-// `refield!(Self { ... })` finds the macro that `#[refieldable] impl` defines by
-// its name, so a derive in a method must not define one that shadows it.
+// `refield!(Self { ... })` calls a macro that `#[refieldable]` defines next to the block. The
+// derive in a method must not define a macro with the same name, since `refield!` would call
+// that one.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct LocalDeriveOuter {
     a: i32,
@@ -489,8 +481,7 @@ fn local_derives_do_not_shadow_the_impl_context() {
     assert_eq!(config, LocalDeriveConfig { a: 4, b: 5 });
 }
 
-// The names of the generated helpers start with the schema identity, so methods
-// of the user can end like them.
+// The user can define a method with a name that looks like a generated one.
 #[derive(Refield, Debug, PartialEq, Eq)]
 struct UserHelperNames {
     #[refield(default = 1)]

@@ -26,7 +26,7 @@ fn raw() -> Raw {
     }
 }
 
-/// Borrows what it can, and takes the rest.
+/// The struct has `ref`, and two of its fields have `ref = false`.
 #[derive(Refield)]
 #[refield(ref)]
 struct Partly<'a> {
@@ -83,13 +83,13 @@ fn a_view_borrows_from_the_source() {
     assert!(std::ptr::eq(borrowed.tags, raw.tags.as_slice()));
     assert_eq!((borrowed.port, borrowed.key), (80, "secret"));
 
-    // Other fields may be moved while the view borrows from the rest.
+    // The view borrows only some fields, so another one can be moved out.
     let cert = raw.tls.cert;
     let borrowed = refield!(View { key: "", ..raw });
     assert_eq!((borrowed.host, &*cert), ("host", "cert"));
 }
 
-// `Drop` forbids moving fields out, but not borrowing them.
+// No field can be moved out of a struct that implements `Drop`, but fields can be borrowed.
 struct Guarded {
     name: String,
 }

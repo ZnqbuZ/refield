@@ -1,5 +1,5 @@
-//! `for<X>` writes a field for every name that fits. An error in one of them is
-//! reported at the tokens that were written once, with the name of the field.
+//! An entry with `for<X>` writes every field with a name that fits. An error in one of these
+//! fields points to the entry, and contains the name of the field.
 #![allow(dead_code)]
 use refield::{Refield, refield};
 

@@ -3,7 +3,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// `#[refieldable] type` aliases in nested modules, renames, and chains
+// Type aliases with `#[refieldable]` in modules, renamed, and in chains
 // ---------------------------------------------------------------------------
 
 mod alias_scope {
@@ -21,7 +21,7 @@ mod alias_scope {
             pub host: String,
         }
 
-        // The alias lives in a nested module, not at the root of the crate.
+        // The alias is defined in a module and not in the root of the crate.
         #[refieldable]
         pub type NestedAlias = NestedConfig;
     }
@@ -30,8 +30,8 @@ mod alias_scope {
         use super::schema::NestedAlias;
         use refield::refieldable;
 
-        // The target is itself an annotated alias imported into this module;
-        // its schema is captured at *this* definition site.
+        // The alias of an alias. The name `NestedAlias` only has to be valid in this module,
+        // and not where `ChainedAlias` is constructed.
         #[refieldable]
         pub type ChainedAlias = NestedAlias;
     }
@@ -45,11 +45,10 @@ mod alias_scope {
 fn nested_module_aliases_work_through_renames_and_chains() {
     use alias_scope::alias_reexport::ReexportedAlias;
     use alias_scope::chain::ChainedAlias;
-    // The direct companion spelling expands to a struct literal that names the
-    // alias defined in `schema`, and `macro_rules!` resolves that path at the
-    // invocation site (the same rule as a renamed struct companion macro), so
-    // the original name has to be in scope as well. `refield!` carries the
-    // caller's spelling and therefore works through `Renamed` alone.
+    // `Renamed! { ... }` expands to a struct literal with the name `NestedAlias`, which is the
+    // name in the definition. A `macro_rules!` finds this name where it is called, so
+    // `NestedAlias` has to be imported as well. `refield!(Renamed { ... })` does not need this
+    // import, because the struct literal has the name that the user writes.
     use alias_scope::schema::NestedAlias;
     use alias_scope::schema::NestedAlias as Renamed;
 
@@ -58,7 +57,7 @@ fn nested_module_aliases_work_through_renames_and_chains() {
         host: "nested".into(),
     };
 
-    // Renamed import through `refield!`.
+    // The renamed alias with `refield!`.
     let config = refield!(Renamed { ..raw() });
     assert_eq!(
         config,
@@ -68,28 +67,28 @@ fn nested_module_aliases_work_through_renames_and_chains() {
         }
     );
 
-    // Direct companion spelling through the renamed macro.
+    // The renamed companion macro.
     let config = Renamed! { raw().., port: 9090 };
     assert_eq!(config.port, 9090);
     assert_eq!(config.host, "nested");
 
-    // The original name still works through `refield!` as well.
+    // The original name with `refield!`.
     let config = refield!(NestedAlias { ..raw() });
     assert_eq!(config.port, 8080);
 
-    // Alias chains across modules, both by short name and fully qualified.
+    // The alias of an alias, by its name and by its path.
     let config = refield!(ChainedAlias { ..raw() });
     assert_eq!(config.port, 8080);
     let config = refield!(alias_scope::chain::ChainedAlias { raw().., port: 1 });
     assert_eq!(config.port, 1);
 
-    // A re-exported alias keeps working under the re-exported name.
+    // An alias that is reexported under another name.
     let config = refield!(ReexportedAlias { ..raw() });
     assert_eq!(config.host, "nested");
 }
 
 // ---------------------------------------------------------------------------
-// Generic specialization through a renamed alias without the target
+// A renamed alias with a generic argument
 // ---------------------------------------------------------------------------
 
 mod specialized_alias {
@@ -106,8 +105,8 @@ mod specialized_alias {
 
 #[test]
 fn renamed_alias_preserves_generic_specialization_without_target_import() {
-    // `GenTarget` is deliberately NOT imported: `RenamedU32Alias` alone has to
-    // supply the `u32` specialization, which also types the literal `7`.
+    // `GenTarget` is not imported. The alias alone says that the generic argument is `u32`,
+    // which is also the type of the literal `7`.
     use specialized_alias::U32Alias as RenamedU32Alias;
 
     #[allow(dead_code)]
@@ -120,8 +119,7 @@ fn renamed_alias_preserves_generic_specialization_without_target_import() {
     assert_eq!(value, 7);
     assert_eq!(target, specialized_alias::GenTarget::<u32> { v: 7 });
 
-    // The direct companion spelling is specialized the same way. Importing
-    // the alias under its own name also imports its companion macro.
+    // The same with the companion macro, which is imported together with the alias.
     use specialized_alias::U32Alias;
     let target = U32Alias! { v: 9 };
     let value: u32 = target.v;
@@ -129,7 +127,7 @@ fn renamed_alias_preserves_generic_specialization_without_target_import() {
 }
 
 // ---------------------------------------------------------------------------
-// `#[refieldable] type` aliases: conditional attributes and visibility
+// Type aliases with `#[cfg_attr(...)]` and with a restricted visibility
 // ---------------------------------------------------------------------------
 
 pub(crate) trait AliasAttrAssoc {
@@ -142,11 +140,11 @@ impl AliasAttrAssoc for AliasAttrService {
     type Config = ServiceConfig;
 }
 
-// `cfg_attr` can conditionally apply `#[refieldable(as = ServiceConfig)]`.
+// `#[refieldable]` can be in a `cfg_attr`.
 #[cfg_attr(all(), refieldable(as = ServiceConfig))]
 pub(crate) type CfgAttrAlias = <AliasAttrService as AliasAttrAssoc>::Config;
 
-// Restricted visibility is inherited by the alias companion macro.
+// The companion macro has the same visibility as the alias.
 #[refieldable]
 pub(crate) type RestrictedVisibilityAlias = ServiceConfig;
 

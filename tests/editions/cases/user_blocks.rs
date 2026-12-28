@@ -1,6 +1,6 @@
-//! What a user writes follows the edition of the user's crate, whatever macros it goes
-//! through: a temporary at the end of a block or in an `if let` is dropped when it would
-//! be in a native literal. That differs between Rust 2021 and Rust 2024.
+//! The edition of the user's crate decides when a temporary at the end of a block or in an
+//! `if let` is dropped. The macros must not change this, so everything is dropped as in a
+//! struct literal. Rust 2021 and Rust 2024 differ here.
 use refield::{Refield, refield, refieldable};
 use std::cell::RefCell;
 
@@ -27,7 +27,7 @@ impl Drop for Noted {
     }
 }
 
-/// What is noted while `$construction` is evaluated.
+/// Returns the events that are noted while `$construction` is evaluated.
 macro_rules! log {
     ($construction:expr) => {{
         let _ = $construction;
@@ -35,7 +35,8 @@ macro_rules! log {
     }};
 }
 
-/// Puts the same value everywhere that one can be written.
+/// Checks that `$value` behaves in the same way in every place where a user can write it, and
+/// returns the events.
 macro_rules! check {
     ($($value:tt)*) => {{
         #[derive(Refield)]
@@ -63,7 +64,7 @@ macro_rules! check {
         assert_eq!(log!(refield!(Target { #[cfg(all())] a: $($value)*, b: note("next") })), native);
         assert_eq!(log!(refield!(Target { #[cfg(all())] for<X> X: $($value)*, b: note("next") })), native);
         assert_eq!(log!(Target::new()), native);
-        // A default is the body of a function.
+        // A default is the body of a method, so it behaves like the body of a function.
         assert_eq!(log!(refield!(Target { a: _, b: 1 })), log!(function()));
         native
     }};

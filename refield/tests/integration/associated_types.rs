@@ -1,13 +1,14 @@
 //! Associated types, with the struct after `as` or in an `impl` block with `#[refieldable]`.
 
-// `#[cfg(all())]` is deliberately used to mark an always-true candidate branch.
+// The tests use `#[cfg(all())]` for a condition that is always true, about which Clippy
+// complains.
 #![allow(clippy::non_minimal_cfg)]
 
 use super::*;
 
 struct Service;
 
-// (a) Fully qualified associated type with an explicit schema.
+// An associated type with the schema after `as`.
 #[test]
 fn qualified_associated_type_with_explicit_schema_works() {
     let raw = ServiceRaw {
@@ -26,7 +27,7 @@ fn qualified_associated_type_with_explicit_schema_works() {
         }
     );
 
-    // A plain struct path also works through its companion macro.
+    // The struct that the associated type stands for can also be named directly.
     let raw = ServiceRaw {
         port: 9090,
         host: "companion".into(),
@@ -35,8 +36,8 @@ fn qualified_associated_type_with_explicit_schema_works() {
     assert_eq!(config.port, 9090);
 }
 
-// Generic functions can only construct `<T as Trait>::Assoc` when the schema is
-// named explicitly; the type equality constraint makes the result coerce back.
+// In a generic function, the schema has to be written after `as`. The bound says that
+// `T::Config` is `ServiceConfig`, so the result has the right type.
 fn build_generic<T: ServiceTrait<Config = ServiceConfig>>(raw: ServiceRaw) -> T::Config {
     refield!(<T as ServiceTrait>::Config as ServiceConfig {
         port: raw.port + 2,
@@ -59,8 +60,8 @@ fn generic_function_builds_associated_type_with_schema() {
     );
 }
 
-// (b) `#[refieldable] impl` resolves `Self::Assoc` and
-// `<Self as Trait>::Assoc` from `ImplItem::Type`.
+// In an `impl` block with `#[refieldable]`, `Self::Config` and `<Self as Trait>::Config` need
+// no schema, because the block defines the type.
 #[refieldable]
 impl ServiceTrait for Service {
     type Config = ServiceConfig;
@@ -81,8 +82,8 @@ impl ServiceTrait for Service {
     }
 }
 
-// `Self` does not need to be a nominal struct: associated type definitions are
-// enough to make the block rewriteable.
+// The type of the block does not have to be a struct with a schema, since the constructions
+// only use the associated type.
 #[refieldable]
 impl ServiceTrait for () {
     type Config = ServiceConfig;
@@ -126,7 +127,7 @@ fn refieldable_impl_rewrites_associated_type_constructors() {
     );
 }
 
-// (c) `#[refieldable(as = Schema)]` binds an alias to an associated type.
+// An alias of an associated type, with the schema as an argument.
 #[refieldable(as = ServiceConfig)]
 type ServiceConfigAlias = <Service as ServiceTrait>::Config;
 
@@ -159,7 +160,7 @@ fn alias_with_as_schema_constructs_associated_type() {
     );
 }
 
-// The same machinery works for generic associated types in an impl block.
+// A generic associated type in an `impl` block with `#[refieldable]`.
 trait GenericAssoc {
     type Item<T>;
     fn build(raw: PairRaw<'_>) -> Self::Item<u8>;
@@ -191,14 +192,12 @@ fn refieldable_impl_handles_generic_associated_types() {
 }
 
 // ---------------------------------------------------------------------------
-// `#[cfg]`-gated associated type definitions inside `#[refieldable] impl`
+// Associated types with a `#[cfg(...)]`
 // ---------------------------------------------------------------------------
 
-// Multiple `type Config = ...;` definitions may coexist in one `impl` block as
-// long as their `#[cfg]` predicates are mutually exclusive. The rewrite keeps
-// every candidate and lets cfg-stripping pick the active one; a `#[cfg(any())]`
-// definition is skipped up front so its (deliberately nonexistent) type never
-// reaches the companion-macro lookup.
+// An `impl` block can define an associated type more than once if a `cfg` disables all
+// definitions but one. The compiler removes the others before `#[refieldable]` reads the block,
+// so the types in them do not have to exist.
 trait CfgAssoc {
     #[allow(dead_code)]
     type Config;
@@ -238,10 +237,7 @@ fn refieldable_impl_resolves_cfg_gated_associated_type() {
     );
 }
 
-// A second, always-true candidate spelled with a non-trivial predicate
-// (`#[cfg(not(any()))]`) is kept alongside the active one. Both the companion
-// form and the qualified `refield!` form must still resolve to the active
-// branch.
+// The same with `#[cfg(not(any()))]`, which is also always true.
 struct CfgServiceMulti;
 
 #[refieldable]
@@ -272,10 +268,7 @@ fn refieldable_impl_resolves_multibranch_cfg_associated_type() {
     );
 }
 
-// Two candidates whose predicates are not statically decidable stay in the
-// list, so the rewrite emits one `#[cfg]`-guarded branch per candidate and
-// lets cfg-stripping select exactly one. The inactive branch's macro is never
-// expanded, so its (deliberately nonexistent) target type is harmless.
+// The same with two conditions that exclude each other, as for two operating systems.
 struct CfgServiceTwoLive;
 
 #[refieldable]
@@ -290,7 +283,7 @@ impl CfgAssoc for CfgServiceTwoLive {
             port: raw.port + 1,
             ..raw
         });
-        // The path-qualified spelling shares the resolution.
+        // The same definition is found for `<Self as Trait>::Config`.
         refield::refield!(<Self as CfgAssoc>::Config { ..base })
     }
 }
@@ -311,13 +304,11 @@ fn refieldable_impl_expands_two_live_cfg_candidates() {
 }
 
 // ---------------------------------------------------------------------------
-// Renamed trait imports in `<Self as Trait>::Assoc`
+// A trait that is imported under another name
 // ---------------------------------------------------------------------------
 
-// The context macro keys associated types by name only; the schema identity
-// check on the requested type is what proves that `<Self as Trait>::Assoc` is
-// the type this block defines. A renamed import therefore resolves the same
-// way as the spelling written in the `impl` header.
+// `<Self as Trait>::Config` is found by the name `Config` alone, and `refield!` then checks
+// that the types are the same. So it does not matter under which name the trait is imported.
 use ServiceTrait as AliasedTrait;
 
 struct RenamedTraitService;
@@ -327,9 +318,7 @@ impl ServiceTrait for RenamedTraitService {
     type Config = ServiceConfig;
 
     fn build(raw: ServiceRaw) -> Self::Config {
-        // The header above names `ServiceTrait`; the body reaches the same
-        // trait through the renamed import. Matching on the trait's spelling
-        // would miss this, while the requested type is identical either way.
+        // `AliasedTrait` is the trait of this block, `ServiceTrait`.
         let base = refield!(<Self as AliasedTrait>::Config {
             port: raw.port + 30,
             ..raw

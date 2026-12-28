@@ -3,7 +3,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Conditional compilation (`#[cfg]`, `#[cfg_attr]`), deprecated, hygiene
+// `#[cfg]`, `#[cfg_attr]`, `#[deprecated]`, and the names of variables
 // ---------------------------------------------------------------------------
 
 mod reexport {
@@ -40,7 +40,8 @@ struct DeprecatedTarget {
     current: i32,
 }
 
-// Only a use of the struct is one, not its definition.
+// A deprecated struct causes a warning where it is used. The derive also names the struct, but
+// this must not cause a warning at the definition.
 #[deny(deprecated)]
 mod deprecated_struct {
     #[derive(refield::Refield, Debug, PartialEq, Eq)]
@@ -84,7 +85,7 @@ fn cfg_deprecated_raw_idents_and_hygiene_work() {
         }
     );
 
-    // Automatic transfer of a `#[deprecated]` field does not trigger `deprecated` lint under `#[deny(deprecated)]`.
+    // The deprecated field `old` is not written, so the user does not use it.
     #[allow(dead_code)]
     struct DepRaw {
         old: i32,
@@ -98,7 +99,7 @@ fn cfg_deprecated_raw_idents_and_hygiene_work() {
 }
 
 // ---------------------------------------------------------------------------
-// Attributes of a struct as arguments of `#[refieldable]`
+// Arguments of `#[refieldable]` on a struct
 // ---------------------------------------------------------------------------
 
 #[refieldable(ref)]
@@ -140,7 +141,7 @@ fn attributes_on_the_struct_add_to_the_arguments_of_the_attribute_macro() {
 }
 
 // ---------------------------------------------------------------------------
-// `cfg` on explicit fields selects the automatic field instead
+// Written fields with a `#[cfg(...)]`
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -157,8 +158,7 @@ struct CfgFieldRaw {
 
 #[test]
 fn cfg_disabled_explicit_fields_let_the_automatic_field_apply() {
-    // The explicit `value` is stripped, so the automatic extraction fills it
-    // from `raw`; `other` keeps its explicit value.
+    // The `cfg` disables the written field `value`, so it is read from the source.
     let target = refield!(CfgFieldTarget {
         CfgFieldRaw { value: 7, other: 0 }..,
         #[cfg(any())]
@@ -167,7 +167,7 @@ fn cfg_disabled_explicit_fields_let_the_automatic_field_apply() {
     });
     assert_eq!(target, CfgFieldTarget { value: 7, other: 5 });
 
-    // The enabled branch wins and suppresses the automatic field.
+    // The `cfg` does not disable `value`, so the source is not read.
     let target = refield!(CfgFieldTarget {
         CfgFieldRaw { value: 7, other: 1 }..,
         #[cfg(all())]
@@ -178,8 +178,7 @@ fn cfg_disabled_explicit_fields_let_the_automatic_field_apply() {
 
 #[test]
 fn mutually_exclusive_explicit_candidates_keep_one_initializer() {
-    // Both candidates are `cfg`-gated on the same predicate; exactly one
-    // survives stripping and the automatic field must not appear at all.
+    // The field is written twice, and the `cfg` attributes leave one of them.
     let target = refield!(CfgFieldTarget {
         CfgFieldRaw { value: 7, other: 2 }..,
         #[cfg(all())]
@@ -241,8 +240,7 @@ fn cfg_explicit_field_with_a_value_source_stays_single_evaluation() {
     assert_eq!(target, CfgFieldTarget { value: 7, other: 5 });
     assert_eq!(*log.borrow(), vec!["rest", "explicit other"]);
 
-    // With both explicit entries active the value source is still evaluated
-    // exactly once, before the explicit fields.
+    // Both fields are written now. The source is still evaluated once, before the fields.
     log.borrow_mut().clear();
     let target = refield!(CfgFieldTarget {
         make_raw()..,
@@ -270,11 +268,10 @@ fn cfg_explicit_field_with_a_value_source_stays_single_evaluation() {
 }
 
 // ---------------------------------------------------------------------------
-// Explicit field attributes are processed by the compiler first
+// Attributes on written fields
 //
-// A written field carrying any attribute routes the construction through a
-// carrier struct, so `rustc` itself strips disabled fields and expands
-// `cfg_attr` before the macro decides which automatic fields to emit.
+// If a written field has an attribute, the compiler first applies the attributes of all fields.
+// Only then does the macro read which fields are written. See `Prepare` in `refield-macros`.
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -303,8 +300,7 @@ fn prepared_raw() -> PreparedRaw {
 fn disabled_explicit_fields_never_leak_their_expressions() {
     let target = refield!(PreparedTarget {
         prepared_raw()..,
-        // The disabled field names both an undefined macro and an unresolved
-        // name; neither may reach the final expansion.
+        // Both fields are disabled, so it does not matter that their values are invalid.
         #[cfg(any())]
         value: undefined_macro!(missing_name),
         #[cfg(any())]
@@ -361,7 +357,7 @@ fn attributed_constructions_of_one_struct_can_be_nested() {
 
 #[test]
 fn nested_cfg_attr_and_multiple_cfg_predicates_follow_rustc() {
-    // A nested `cfg_attr` is expanded recursively by the compiler.
+    // A `cfg_attr` inside of another one.
     let target = refield!(PreparedTarget {
         prepared_raw()..,
         #[cfg_attr(all(), cfg_attr(all(), cfg(any())))]
@@ -381,7 +377,7 @@ fn nested_cfg_attr_and_multiple_cfg_predicates_follow_rustc() {
         }
     );
 
-    // A true `cfg_attr` that expands to a true `cfg` keeps the field.
+    // A `cfg_attr` that contains a `cfg`, both of which are true.
     let target = refield!(PreparedTarget {
         prepared_raw()..,
         #[cfg_attr(all(), cfg(all()))]
@@ -419,8 +415,7 @@ fn mutually_exclusive_cfg_attr_candidates_keep_one_initializer() {
 #[test]
 #[deny(unused_variables)]
 fn non_cfg_attributes_reach_the_kept_initializer() {
-    // `cfg_attr` expands to a lint attribute, which must still apply to the
-    // kept field's expression after the carrier is discarded.
+    // The `cfg_attr` contains an `allow`, which applies to the value of the field.
     let target = refield!(PreparedTarget {
         prepared_raw()..,
         #[cfg_attr(all(), allow(unused_variables))]
@@ -440,9 +435,8 @@ fn non_cfg_attributes_reach_the_kept_initializer() {
     );
 }
 
-// The same attribute handling applies when the construction does not come
-// through `refield!`: direct companion calls, annotated aliases, and the
-// `Self`/associated-type spellings of an `#[refieldable] impl`.
+// Attributes on written fields in all other ways to construct a struct: the companion macro, an
+// alias, and `Self` and an associated type in an `impl` block with `#[refieldable]`.
 
 #[refieldable]
 type PreparedAlias = PreparedTarget;
@@ -543,8 +537,8 @@ mod prepared_flow {
     use super::{PreparedRaw, PreparedTarget};
     use refield::refield;
 
-    // The control flow below runs inside the field expression, so the helper
-    // reuses the caller's local variables, `?`, `return`, and labels.
+    // The value of a field with an attribute can still use local variables, `?`, `return`, and
+    // labels of the function around it.
     pub fn try_build(raw: PreparedRaw, fail: bool) -> Result<PreparedTarget, &'static str> {
         let base: u8 = if fail { Err("failed")? } else { 10 };
         Ok(refield!(PreparedTarget {
@@ -575,8 +569,7 @@ mod prepared_flow {
 
     #[allow(unreachable_code)]
     pub fn break_with_label(raw: PreparedRaw) -> PreparedTarget {
-        // A labeled block: the written field expression breaks out of it and
-        // the `..source` is never reached.
+        // `break` leaves the block from inside of the field, so `..source` is not read.
         'outer: {
             refield!(PreparedTarget {
                 #[cfg(all())]
@@ -590,7 +583,7 @@ mod prepared_flow {
         }
     }
 
-    // `const` helpers and the carrier both work in a `const fn`.
+    // A construction with attributes and a default in a `const fn`.
     pub const fn build_const(raw: PreparedRaw) -> PreparedTarget {
         refield!(PreparedTarget {
             #[cfg(all())]
@@ -675,8 +668,8 @@ struct PreparedInner {
 
 #[test]
 fn a_kept_expression_may_contain_other_macros() {
-    // The kept expression is not expanded by `refield!` itself; nested macros
-    // expand at the original position, where `inner` is in scope.
+    // The value of the field contains macros. They are expanded where the user has written
+    // them, so they can use the variable `inner`.
     let inner = PreparedInner { value: 4 };
     let target = refield!(PreparedTarget {
         prepared_raw()..,
@@ -695,11 +688,8 @@ fn a_kept_expression_may_contain_other_macros() {
 
 #[test]
 fn a_kept_expression_may_define_and_call_dollar_macros() {
-    // A `macro_rules!` written inside a kept expression uses `$` tokens that
-    // belong to the user's macro, not to the prepared callback that rebuilds
-    // the construction. Both an attributed field expression and a value
-    // source block are covered here, so the escaping applies to the whole
-    // final expression.
+    // The value of a field and the source can define a `macro_rules!`. The `$` in it must not
+    // be taken for one of a generated macro.
     let target = refield!(PreparedTarget {
         {
             macro_rules! count {

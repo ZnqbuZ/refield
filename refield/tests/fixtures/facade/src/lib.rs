@@ -1,11 +1,11 @@
-//! A re-export facade for `refield`, which has another name in this crate.
+//! A library that reexports the macros of `refield`, which it depends on under another name.
 //!
-//! Downstream fixtures depend on this crate only, so the `refield` crate is
-//! not a direct dependency of theirs and nothing there can name it.
+//! A crate that only depends on this library uses `refield` without a path to it. This is what
+//! the other fixtures check.
 
 pub use renamed::*;
 
-/// Structs that a crate without a dependency on `refield` constructs.
+/// Structs for a crate that does not depend on `refield`.
 pub mod structs {
     use renamed::{Refield, refieldable};
 
@@ -20,8 +20,8 @@ pub mod structs {
     pub type Alias = Target;
 }
 
-/// Generates structs that read the same in every crate. The caller passes a
-/// type for one of them, and nothing for the other.
+/// Generates two structs. If two crates call this macro, the tokens of the structs are the same
+/// in both. Only `WithArgument` contains a token of the code that calls the macro.
 #[macro_export]
 macro_rules! generate {
     ($Argument:ty) => {
@@ -39,7 +39,7 @@ macro_rules! generate {
 
 #[doc(hidden)]
 pub mod support {
-    /// The default of a struct in the consumer fixture.
+    /// Returns the default of a field in the fixture `facade-consumer`.
     pub fn fallback() -> u8 {
         4
     }

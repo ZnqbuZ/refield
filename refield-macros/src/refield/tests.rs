@@ -6,7 +6,8 @@ use quote::{ToTokens, quote};
 use std::str::FromStr;
 use syn::visit_mut::VisitMut;
 
-/// The output of an entry point, or the errors that it reports in there.
+/// Returns the output of an entry point, or the errors in it as an `Err`. An entry point can
+/// report an error as a `compile_error!` between the code that it generates.
 fn reported(output: Result<TokenStream>) -> Result<TokenStream> {
     struct Reports(Errors);
 
@@ -44,8 +45,8 @@ fn error_message<T, E: std::fmt::Display>(result: std::result::Result<T, E>) -> 
     }
 }
 
-/// Expand a derive and parse the generated items back with `syn`, so the
-/// tests can inspect the inherent impl block and the companion macro.
+/// Returns the output of the derive as a file, so that a test can look at the `impl` block and
+/// at the companion macro.
 fn derive_file(input: TokenStream) -> syn::File {
     parse2(derive(input).expect("derive should expand"))
         .expect("generated output should parse as items")
@@ -72,12 +73,11 @@ fn impl_methods(item_impl: &syn::ItemImpl) -> Vec<&syn::ImplItemFn> {
         .collect()
 }
 
-/// Whether a generated method matches `name`.
+/// Whether `actual` is the name of the generated method that a test calls `name`.
 ///
-/// Helper methods are prefixed with the schema identity (`#check_ident`),
-/// which is unique per derive. A lookup written as `__refield_default_a`
-/// therefore matches `__refield_check_Sample_<hash>_<seq>_default_a` by
-/// suffix, while any other name must match exactly.
+/// The names of the methods start with the name of the method `check`, which is different for
+/// every struct. A test writes `__refield_default_a` for
+/// `__refield_check__Sample__IN__<file>__AT__<position>__<hash>_<seq>_default_a`.
 fn helper_name_matches(actual: &str, name: &str) -> bool {
     if name.starts_with("__refield_") {
         actual.ends_with(&name["__refield".len()..])
@@ -93,6 +93,7 @@ fn helper_method<'i>(item_impl: &'i syn::ItemImpl, name: &str) -> &'i syn::ImplI
         .unwrap_or_else(|| panic!("expected a generated method named `{name}`"))
 }
 
+/// Returns the method that identifies the struct.
 fn check_method(item_impl: &syn::ItemImpl) -> &syn::ImplItemFn {
     impl_methods(item_impl)
         .into_iter()
@@ -100,7 +101,8 @@ fn check_method(item_impl: &syn::ItemImpl) -> &syn::ImplItemFn {
         .expect("every schema generates an identity check method")
 }
 
-/// The companion macro, named `__refield__<Struct>__IN__<file>__AT__<position>__<hash>_<seq>`.
+/// Returns the companion macro. Its name is
+/// `__refield__<Struct>__IN__<file>__AT__<position>__<hash>_<seq>`.
 fn companion_macro<'f>(file: &'f syn::File, struct_name: &str) -> &'f syn::ItemMacro {
     let prefix = format!("__refield__{struct_name}__IN__");
     file.items
@@ -119,7 +121,7 @@ fn companion_macro<'f>(file: &'f syn::File, struct_name: &str) -> &'f syn::ItemM
         .expect("every derive emits a companion macro")
 }
 
-/// The schema in the companion macro of `Sample`, parsed like in a construction.
+/// Returns the schema in the companion macro of `Sample`.
 fn schema(file: &syn::File) -> Schema {
     fn bracketed(tokens: TokenStream) -> Option<TokenStream> {
         tokens.into_iter().find_map(|tree| match tree {
@@ -136,8 +138,9 @@ fn schema(file: &syn::File) -> Schema {
     parse2(schema).expect("the schema parses back")
 }
 
-/// What a field of `Sample` reads and its default, with `-` for nothing. The
-/// helpers are named without the common prefix, and everything without `r#`.
+/// Describes `field` of `Sample` in two words: how it reads the source (`move`, `ref`, or `-`
+/// for not at all), and its default (`default`, the name of the generated method, or `-` for
+/// none). The name of the method is shortened, as in `ref _default_value`.
 fn rule(file: &syn::File, field: &str) -> String {
     let schema = schema(file);
     let field = schema
@@ -174,8 +177,8 @@ fn assert_error<T, E: std::fmt::Display>(result: std::result::Result<T, E>, expe
     );
 }
 
-/// What `__refield_attributed!` in the output of `proc` expands to: the attributes, and the item
-/// that they are put on.
+/// Returns the attributes that `proc` puts on an item, and the item, or `None` if the output of
+/// `proc` is something else.
 fn attributed(output: TokenStream) -> Option<(String, TokenStream)> {
     let file = parse2::<syn::File>(output).ok()?;
     let [Item::Macro(definition), Item::Macro(call)] = &file.items[..] else {
@@ -184,8 +187,9 @@ fn attributed(output: TokenStream) -> Option<(String, TokenStream)> {
     Some((compact(&definition.mac.tokens), call.mac.tokens.clone()))
 }
 
-/// Drive the same pipeline `rustc` uses: `proc`, then `derive` for structs
-/// or `prepare` for carriers generated from `impl` blocks.
+/// Does what the compiler does for `#[refieldable(args)] input`: it calls `proc`, and then the
+/// derive that `proc` has put on its output, which is `Refield` for a struct and `Prepare` for
+/// an `impl` block.
 fn expand_refieldable(args: TokenStream, input: TokenStream) -> Result<TokenStream> {
     let expanded = proc(args, &input)?;
     match attributed(expanded.clone()) {
@@ -336,8 +340,8 @@ fn an_impl_resolves_every_form_of_an_associated_type() {
     )
     .expect("associated types are collected")
     .to_string();
-    // The method body is not rewritten: `refield!` expands later and
-    // requests context through the unqualified macro.
+    // The body of the method stays as it is. The compiler expands the `refield!` in it later,
+    // and `refield!` then calls the macro that is defined next to the block.
     assert!(
         output.contains("refield ! (< Self as Trait > :: Config {"),
         "the qualified invocation must stay intact: `{output}`"
@@ -375,7 +379,7 @@ fn an_unsupported_item_only_loses_its_refield_attributes() {
     let item = "#[derive(Clone)]enumSample{#[default]A(u8),B,}";
     assert!(output.starts_with(item), "`{output}`");
 
-    // What is no item is left for `rustc` to judge.
+    // Something that is not an item is left to the compiler.
     let input = quote! { fn sample(&self) {} };
     let output = compact(super::proc(TokenStream::new(), input));
     assert!(output.starts_with("fnsample(&self){}"), "`{output}`");
@@ -386,7 +390,8 @@ fn an_invalid_argument_leaves_the_others_alone() {
     let alias = quote! { type Alias = <T as Trait>::Assoc; };
     let nominal = quote! { type Alias = Target; };
     let block = quote! { impl Target {} };
-    // The arguments, the item, the messages, and what the output names anyway.
+    // The arguments, the item, the expected messages, and what the output contains although
+    // there is an error.
     for (args, input, expected, named) in [
         (
             quote! { as = Schema, unknown },
@@ -412,7 +417,8 @@ fn an_invalid_argument_leaves_the_others_alone() {
             "`refieldable` takes no arguments on `impl` blocks",
             "struct__RefieldCarrier([();{implTarget{}0}]);",
         ),
-        // Only the argument could name the target, which is no other error.
+        // The missing target is not reported, because the invalid argument may be what names
+        // it.
         (quote! { as = 5 }, &alias, "expected identifier", "Assoc;"),
         (quote! { as = Self }, &alias, "cannot resolve", "Assoc;"),
         (quote! { as = }, &alias, "unexpected end of input", "Assoc;"),
@@ -512,14 +518,14 @@ fn schema_field_parses_back_into_the_shared_model() {
     });
     let schema = schema(&file);
     let targets = schema.fields.iter().map(|field| compact(&field.member));
-    // Raw identifiers are the same field in every edition.
+    // The names are always raw, so they mean the same field in every edition.
     assert_eq!(targets.collect::<Vec<_>>(), ["r#value", "r#other"]);
     assert_eq!(rule(&file, "value"), "ref _default_value");
     assert_eq!(rule(&file, "other"), "move default");
 }
 
 // -----------------------------------------------------------------------
-// Aliases skip the carrier, `impl` blocks keep it
+// A carrier for `impl` blocks, and none for type aliases
 // -----------------------------------------------------------------------
 
 #[test]
@@ -538,7 +544,7 @@ fn type_aliases_are_expanded_without_the_carrier() {
     );
     assert!(output.contains("@ __refield_alias"), "`{output}`");
 
-    // The `impl` block still goes through the carrier.
+    // For an `impl` block, there is a carrier.
     let carrier = proc(
         TokenStream::new(),
         &quote! { impl Target { fn sample() {} } },
@@ -549,7 +555,7 @@ fn type_aliases_are_expanded_without_the_carrier() {
 }
 
 // -----------------------------------------------------------------------
-// One construct block
+// The statements in front of the struct literal
 // -----------------------------------------------------------------------
 
 #[test]
@@ -568,7 +574,7 @@ fn construct_emits_exactly_one_marker_binding() {
         "one `PhantomData` construction per expansion: `{output}`"
     );
 
-    // A value source binds its temporary in the same block.
+    // A value is bound to a variable in the same block.
     let output = construct(construct_input(quote! { ..make_raw() }))
         .expect("a value source constructs")
         .to_string();
@@ -639,7 +645,7 @@ fn construct_pair_input(body: TokenStream) -> TokenStream {
     }
 }
 
-/// The positions of `needles` in the construction expanded from `body`.
+/// Returns the position of each string in `needles` in the code that is generated for `body`.
 fn expanded_position(body: TokenStream, needles: &[&str]) -> Vec<usize> {
     let output = construct(construct_pair_input(body))
         .expect("the construction expands")
@@ -656,15 +662,15 @@ fn expanded_position(body: TokenStream, needles: &[&str]) -> Vec<usize> {
 
 #[test]
 fn construct_orders_the_literal_by_the_written_source_position() {
-    // A source written first is read before the written fields.
+    // A source that is written first is read before the written fields.
     let positions = expanded_position(quote! { raw.., other: 1 }, &["(raw) . value", "other : 1"]);
     assert!(positions[0] < positions[1], "{positions:?}");
 
-    // A name written last is read after them, like native update syntax.
+    // A name that is written last is read after the written fields.
     let positions = expanded_position(quote! { other: 1, ..raw }, &["(raw) . value", "other : 1"]);
     assert!(positions[0] > positions[1], "{positions:?}");
 
-    // A value written first is bound once before the literal.
+    // A value that is written first is bound to a variable in front of the literal.
     let positions = expanded_position(
         quote! { make_raw().., other: 1 },
         &[
@@ -690,7 +696,8 @@ fn a_placeholder_takes_the_default_that_the_field_declares() {
         .expect("the construction expands")
         .to_string()
     };
-    // Rust 2024 passes `_` through an `expr` fragment, in an invisible group.
+    // In Rust 2024, a fragment `$value:expr` can be `_`. It is in a group without visible
+    // delimiters.
     let grouped = proc_macro2::Group::new(proc_macro2::Delimiter::None, quote! { _ });
     for placeholder in [quote! { _ }, quote! { #grouped }] {
         let output = expand(quote! { default }, placeholder.clone());
@@ -709,7 +716,7 @@ fn a_placeholder_takes_the_default_that_the_field_declares() {
             "`{output}`"
         );
     }
-    // Only a value that is nothing but `_` is a placeholder.
+    // A `_` inside of a value is not replaced.
     let output = expand(quote! { default }, quote! { { let _ = 1; 2 } });
     assert!(output.contains("value : { let _ = 1 ; 2 }"), "`{output}`");
 }
@@ -730,8 +737,8 @@ fn construct_accepts_every_source_position() {
         quote! { other: 1, ..<T as Defaults>::RAW },
         quote! { *boxed.., other: 1 },
         quote! { &raws[0].., other: 1 },
-        // Without written fields, a value written last has nothing to be
-        // evaluated after, so it is read exactly like `make_raw()..`.
+        // Without written fields, a value can also be written last. `..make_raw()` means the
+        // same as `make_raw()..` then.
         quote! { ..make_raw() },
         quote! { ..Raw { value: 1, other: 2 } },
     ] {
@@ -853,7 +860,7 @@ fn an_attributed_construction_keeps_the_source_position() {
 }
 
 // -----------------------------------------------------------------------
-// Helper visibility
+// Visibility of the generated methods
 // -----------------------------------------------------------------------
 
 #[test]
@@ -879,7 +886,8 @@ fn helper_visibility_matches_the_field_visibility() {
     assert_eq!(vis_of("__refield_default_b"), "pub(crate)");
     assert_eq!(vis_of("__refield_default_c"), "pub");
 
-    // The schema identity method is always callable from other crates.
+    // The method `check` can be called from every crate, whatever the visibility of the fields
+    // is.
     let check = check_method(item_impl);
     assert!(matches!(check.vis, syn::Visibility::Public(_)));
     assert!(
@@ -906,13 +914,11 @@ fn helper_visibility_covers_restricted_forms() {
 
 #[test]
 fn generated_helpers_allow_private_interface_lints() {
-    // A field may mention a type that is only reachable inside the
-    // defining module. The helper's visibility mirrors the field, so its
-    // signature mentions that type too; the generated method therefore
-    // carries `#[allow(private_interfaces, private_bounds)]` so the
-    // expansion stays clean under a crate-level `deny`. The integration tests
-    // exercise the same shapes. A helper's body is the user's expression, so it
-    // allows nothing else: the user's own lints must still fire there.
+    // The type of a field can be private to the module, and the method that returns the default
+    // of the field has this type in its signature. So the method has
+    // `#[allow(private_interfaces, private_bounds)]`. Without it, there would be a warning in
+    // code that the user cannot see. The method allows nothing else, because its body is code
+    // of the user, where the lints that the user enables have to work.
     let file = derive_file(quote! {
         pub struct Sample {
             #[refield(default = Default::default())]
@@ -980,13 +986,13 @@ fn lint_levels_reach_what_is_generated_from_the_item() {
 }
 
 // -----------------------------------------------------------------------
-// Unique identifiers across definitions
+// Unique names
 // -----------------------------------------------------------------------
 
 #[test]
 fn companion_and_check_identifiers_are_unique_across_derives() {
-    // Two identical derives at the same span share the same hash and
-    // differ in `seq` (`0` vs `1`).
+    // The tokens and the positions are the same, so the hashes are the same, too. The number
+    // behind the hash makes the difference.
     let tokens = quote! {
         struct Duplicate { value: u8 }
     };
@@ -1030,8 +1036,8 @@ fn companion_and_check_identifiers_are_unique_across_derives() {
     assert_eq!(seq1, "0");
     assert_eq!(seq2, "1");
 
-    // Distinct structs (or structs at different line/column spans via
-    // `parse_fixture`) get distinct hashes and each starts with `seq == "0"`.
+    // The tokens are at different positions, so the hashes are different, and the number behind
+    // each of them starts at zero.
     let third = derive_file(parse_fixture("struct Duplicate { value: u8 }\n"));
     let fourth = derive_file(parse_fixture("\nstruct Duplicate { value: u8 }\n"));
     let third_check = check_method(derived_impl(&third)).sig.ident.to_string();
@@ -1059,9 +1065,10 @@ fn companion_and_check_identifiers_are_unique_across_derives() {
     assert!(first_macro.starts_with("__refield__Duplicate__IN__"));
 }
 
-/// One `macro_rules!` definition generates structs that read the same and share
-/// every position except those of the tokens passed by the caller. `seq` starts
-/// over in every crate, so the hash has to tell them apart by these positions.
+/// A `macro_rules!` generates two structs in different crates. They have the same tokens at the
+/// same positions, except for the tokens that the user passes to the macro. The number behind
+/// the hash does not help, because it starts at zero in each crate. So the hash has to depend
+/// on these positions.
 #[test]
 fn identifiers_distinguish_structs_generated_by_one_macro_rules_definition() {
     let generate = |argument: &str| {
@@ -1075,7 +1082,7 @@ fn identifiers_distinguish_structs_generated_by_one_macro_rules_definition() {
         ]
     };
     for (first, second) in generate("u8").iter().zip(&generate("\n    u8")) {
-        // Both are the first with their hash, as they would be in two crates.
+        // Both have the number zero, as if they were in two crates.
         let first = first.strip_suffix("_0").expect("a hash of its own");
         let second = second.strip_suffix("_0").expect("a hash of its own");
         assert_ne!(first, second);
@@ -1083,7 +1090,7 @@ fn identifiers_distinguish_structs_generated_by_one_macro_rules_definition() {
 }
 
 // -----------------------------------------------------------------------
-// String-literal attribute parsing
+// Strings in attributes
 // -----------------------------------------------------------------------
 
 fn derive_field_error(attribute: TokenStream) -> String {
@@ -1119,7 +1126,7 @@ fn default_preserves_string_literals_and_non_expr_keys_reject_strings() {
         "the default expression must remain the string literal \"hello\""
     );
 
-    // Only a default is any expression. Everywhere else, a string is no code.
+    // A default can be any expression, also a string. Elsewhere, a string is not read as code.
     assert_error(
         proc(quote! { as = "Target" }, &quote! { type Alias = Target; }),
         "expected identifier",
@@ -1127,7 +1134,7 @@ fn default_preserves_string_literals_and_non_expr_keys_reject_strings() {
 }
 
 // -----------------------------------------------------------------------
-// Field attribute validation
+// Attributes of fields
 // -----------------------------------------------------------------------
 
 #[test]
@@ -1148,7 +1155,7 @@ fn duplicate_keys_within_one_attribute_are_rejected() {
 
 #[test]
 fn duplicate_keys_across_default_attributes_are_rejected() {
-    // It makes no difference whether both keys are written in one attribute.
+    // Two keys in one attribute mean the same as each key in an attribute of its own.
     for (first, second, key) in [
         (quote! { default }, quote! { default = 1 }, "default"),
         (quote! { ref }, quote! { ref }, "ref"),
@@ -1197,7 +1204,8 @@ fn unknown_field_attribute_is_rejected() {
 
 #[test]
 fn a_default_says_what_it_needs() {
-    // The field, and the helper's `where` clause without `Sized`.
+    // The arguments of the field, and the expected `where` clause of the method that returns
+    // the default, without the bound `Sized`.
     for (attribute, expected) in [
         (
             quote! { default(where T: Clone, U: Default || make()) },
@@ -1229,7 +1237,7 @@ fn a_default_says_what_it_needs() {
 }
 
 // -----------------------------------------------------------------------
-// `CallInput` validation
+// The input of `refield!`
 // -----------------------------------------------------------------------
 
 #[test]
@@ -1263,7 +1271,7 @@ fn call_rejects_associated_types_in_the_schema_position() {
 }
 
 // -----------------------------------------------------------------------
-// Struct-level keys
+// Defaults that are `const`, and attributes of structs
 // -----------------------------------------------------------------------
 
 #[test]
@@ -1271,7 +1279,7 @@ fn a_default_is_const_if_it_is_a_const_block() {
     for (attribute, konst) in [
         (quote! { default = 1 }, false),
         (quote! { default = const { 1 } }, true),
-        // Parentheses and braces do not matter, but anything else may run code.
+        // There can be parentheses and braces around the `const` block, but no other code.
         (quote! { default = ({ const { 1 } }) }, true),
         (
             quote! { default(where u8: Make || const { u8::NEW }) },
@@ -1362,29 +1370,24 @@ fn struct_level_duplicate_and_unknown_keys_are_rejected() {
 }
 
 // -----------------------------------------------------------------------
-// Diagnostic count and span attribution
+// Number and position of errors
 // -----------------------------------------------------------------------
 
-/// Parse a fixture exactly the way `rustc` hands it to the macro.
-///
-/// `proc-macro2` records a span only for tokens that were parsed from a
-/// string; tokens built with `quote!` carry a call-site span that has no
-/// line or column. Every span test therefore starts from source text, and
-/// `///` doc comments become `#[doc = "..."]` attributes exactly as the
-/// compiler does it.
+/// Returns the tokens of `source`. They have a line and a column, which the tokens of `quote!`
+/// do not have. A doc comment becomes an attribute, like in the input that the compiler passes
+/// to a macro.
 fn parse_fixture(source: &str) -> TokenStream {
     TokenStream::from_str(source).unwrap_or_else(|error| panic!("fixture should tokenize: {error}"))
 }
 
-/// One `(line, column)` position, zero-based as `span-locations` reports it.
+/// A line, counted from one, and a column, counted from zero, like in
+/// `proc_macro2::LineColumn`.
 type Position = (usize, usize);
 
-/// The `(start, end)` range of a token stream's first and last token.
+/// Returns the start of the first token and the end of the last token.
 ///
-/// `syn::Error::to_compile_error` renders each diagnostic as
-/// `::core::compile_error!{...}` whose punctuation and group carry the
-/// error's start span and whose closing group carries its end span, so the
-/// first and last tokens recover both halves of the range.
+/// For the output of `syn::Error::to_compile_error`, this is the span of the error, because
+/// `syn` puts the start of the span on the first token and the end on the last one.
 fn token_span(tokens: &TokenStream) -> (Position, Position) {
     let all = tokens.clone().into_iter().collect::<Vec<_>>();
     let first = all.first().expect("a compile_error stream is never empty");
@@ -1394,13 +1397,12 @@ fn token_span(tokens: &TokenStream) -> (Position, Position) {
     ((start.line, start.column), (end.line, end.column))
 }
 
-/// Number of diagnostics packed into one `syn::Error`.
+/// Returns how many errors are combined in `error`.
 fn error_count(error: &syn::Error) -> usize {
     error.clone().into_iter().count()
 }
 
-/// Flatten an error (including combined errors) into one message per
-/// diagnostic.
+/// Returns the message of every error that is combined in `error`.
 fn error_messages(error: &syn::Error) -> Vec<String> {
     error
         .clone()
@@ -1409,6 +1411,7 @@ fn error_messages(error: &syn::Error) -> Vec<String> {
         .collect()
 }
 
+/// Returns the span of every error that is combined in `error`.
 fn error_spans(error: &syn::Error) -> Vec<(Position, Position)> {
     error
         .clone()
@@ -1419,22 +1422,21 @@ fn error_spans(error: &syn::Error) -> Vec<(Position, Position)> {
 
 #[test]
 fn diagnostic_spans_point_at_the_offending_tokens() {
-    // Every case is `(fixture, expected message, expected (start, end))`.
-    // Columns are zero-based and the end is exclusive, exactly as
-    // `proc-macro2`'s `span-locations` feature reports them.
+    // The code, the expected message, and the expected start and end of the span. The end is
+    // the column behind the last character.
     let struct_cases: &[(&str, &str, (Position, Position))] = &[
         (
             "#[refield(unknown)]\nstruct Sample { value: u8 }\n",
             "Unknown field: `unknown`. Available values: `ref`",
             ((1, 10), (1, 17)),
         ),
-        // Struct-level keys that only exist per field point at the key.
+        // A key that is only valid on a field. The error is at the key.
         (
             "#[refield(default)]\nstruct Sample { value: u8 }\n",
             "Unknown field: `default`. Available values: `ref`",
             ((1, 10), (1, 17)),
         ),
-        // A duplicate key points at the second occurrence, on line 2.
+        // A key that is written twice. The error is at the second one.
         (
             "#[refield(ref)]\n#[refield(ref)]\nstruct Sample { value: u8 }\n",
             "Duplicate field `ref`",
@@ -1449,13 +1451,13 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
     }
 
     let field_cases: &[(&str, &str, (Position, Position))] = &[
-        // The error points at the key inside the field attribute.
+        // An unknown key. The error is at the key.
         (
             "struct Sample {\n    #[refield(nonexistent)]\n    value: u8,\n}\n",
             "Unknown field: `nonexistent`. Available values: `default`, `ref`",
             ((2, 14), (2, 25)),
         ),
-        // A value that means nothing points at the value.
+        // An invalid value. The error is at the value.
         (
             "struct Sample {\n    #[refield(ref = \"yes\")]\n    value: u8,\n}\n",
             "Unknown value: `yes`",
@@ -1472,8 +1474,7 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
 
 #[test]
 fn item_level_diagnostic_spans_skip_doc_comments() {
-    // A leading doc comment is an attribute too. The diagnostic must still
-    // point at `fn` on the following line.
+    // A doc comment is an attribute, too. The error is at the item behind it.
     let error = proc(
         TokenStream::new(),
         &parse_fixture("/// Docs for a function.\nfn sample() {}\n"),
@@ -1513,8 +1514,7 @@ fn type_alias_and_impl_diagnostic_spans() {
     );
     assert_eq!(token_span(&error.to_compile_error()), ((1, 0), (1, 15)));
 
-    // The offending attribute inside the `impl` block is highlighted, not
-    // the whole block.
+    // The error is at the attribute in the `impl` block, and not at the whole block.
     let error = expand_refieldable(
         TokenStream::new(),
         parse_fixture("impl Target {\n    #[refield(ref)]\n    fn sample() {}\n}\n"),
@@ -1549,8 +1549,7 @@ fn type_alias_as_path_is_validated_at_the_definition_site() {
         assert_eq!(error.to_string(), expected);
     }
 
-    // A generic schema path keeps its arguments for the literal while the
-    // forwarded macro path has them stripped.
+    // The path of the companion macro has no generic arguments, even if the schema has some.
     let output = proc(
         parse_fixture("as = Target::<u32>"),
         &parse_fixture("type Alias = Target<u32>;\n"),
@@ -1569,9 +1568,10 @@ fn type_alias_as_path_is_validated_at_the_definition_site() {
 
 #[test]
 fn type_alias_as_is_read_as_a_path() {
-    // Every case is `(arguments, expected message, expected (start, end))`.
+    // The arguments, the expected message, and the expected start and end of the span.
     for (args, expected, span) in [
-        // Without its `<T as Trait>::`, this would be another path.
+        // If only the path in this type were read, it would be `Trait::Assoc`, which is
+        // something else.
         (
             "as = <T as Trait>::Assoc",
             "expected identifier",
@@ -1611,10 +1611,8 @@ fn the_fields_of_a_struct_with_invalid_attributes_inherit_the_errors() {
 
 #[test]
 fn every_struct_and_field_error_is_reported_in_one_pass() {
-    // The struct attribute fails *and* two fields fail. `derive` combines
-    // the struct-level diagnostic with the accumulated field diagnostics,
-    // producing exactly three errors in source order, each with its own
-    // span and no duplicates.
+    // The attribute of the struct is invalid, and those of two fields are as well. All three
+    // errors are reported, in the order of the code, and each of them once.
     let source = "#[refield(unknown_struct)]\nstruct Sample {\n    #[refield(unknown_field)]\n    a: u8,\n    #[refield(ref, ref)]\n    b: u8,\n}\n";
     let error = derive(parse_fixture(source)).unwrap_err();
     assert_eq!(error_count(&error), 3);
@@ -1638,7 +1636,7 @@ fn every_struct_and_field_error_is_reported_in_one_pass() {
 
 #[test]
 fn multiple_field_errors_accumulate_without_duplicates() {
-    // Two bad fields: two errors, in field order.
+    // Two fields with an error each, which are reported in the order of the fields.
     let source = "struct Sample {\n    #[refield(ref, unknown_a)]\n    a: u8,\n    #[refield(untyped)]\n    b: u8,\n}\n";
     let error = derive(parse_fixture(source)).unwrap_err();
     assert_eq!(error_count(&error), 2);
@@ -1658,8 +1656,7 @@ fn multiple_field_errors_accumulate_without_duplicates() {
 
 #[test]
 fn impl_attributes_report_every_offending_site() {
-    // One error on the `impl` block itself and one on an associated item:
-    // both are combined rather than the second being lost.
+    // One error is at the `impl` block, and the other at an item in it. Both are reported.
     let source = "#[refield(ref)]\nimpl Target {\n    #[refield(ref)]\n    fn sample() {}\n}\n";
     let error = expand_refieldable(TokenStream::new(), parse_fixture(source)).unwrap_err();
     assert_eq!(error_count(&error), 2);
@@ -1694,7 +1691,8 @@ fn an_attribute_is_rejected_wherever_an_impl_accepts_one() {
     let output = super::prepare(carrier).unwrap();
     assert!(!compact(output).contains("refield("));
 
-    // An item in a body still derives `Refield`, so its attributes stay.
+    // The attributes of a struct in the body of a method stay, because its own derive reads
+    // them.
     let input = quote! {
         impl Target {
             fn sample() {
@@ -1709,8 +1707,8 @@ fn an_attribute_is_rejected_wherever_an_impl_accepts_one() {
 
 #[test]
 fn an_impl_with_a_rejected_attribute_keeps_its_context_macro() {
-    // The attribute is the only error: `refield!(Self { .. })` in the block
-    // still finds its context.
+    // Besides the error for the attribute, the output contains the block and its macro, so
+    // `refield!(Self { ... })` in the block causes no other error.
     let output = proc(
         TokenStream::new(),
         &quote! {
@@ -1733,9 +1731,8 @@ fn an_impl_with_a_rejected_attribute_keeps_its_context_macro() {
 
 #[test]
 fn unparsable_attributes_do_not_consume_following_attributes() {
-    // A syntax error inside one attribute leaves the next attribute on the
-    // following line untouched: that is still read, and reported at line 2 only for
-    // what it repeats.
+    // The first attribute has a syntax error. The second one is still read. It is reported as
+    // well, because it repeats the key of the first one.
     let error = derive(parse_fixture(
         "#[refield(ref = 1 +)]\n#[refield(ref)]\nstruct Sample { value: u8 }\n",
     ))
@@ -1847,7 +1844,7 @@ fn proc_forwards_every_struct_level_argument() {
 }
 
 // -----------------------------------------------------------------------
-// Bodies of the helper methods
+// Bodies of the generated methods
 // -----------------------------------------------------------------------
 
 #[test]
@@ -1881,7 +1878,7 @@ fn compact(tokens: impl ToTokens) -> String {
 }
 
 // -----------------------------------------------------------------------
-// One context macro, uniquely named helpers
+// Names that cannot be confused with others
 // -----------------------------------------------------------------------
 
 #[test]
@@ -1931,8 +1928,8 @@ fn helpers_leave_unprefixed_names_to_the_user() {
         }
     });
     let generated = derived_impl(&file);
-    // The schema identity comes first in every name, so the user can define
-    // methods that are called like the rest of it.
+    // All names start with the name of the method `check`, so the user can define a method such
+    // as `__refield_default_a`.
     let names = impl_methods(generated)
         .iter()
         .map(|method| method.sig.ident.to_string())
@@ -1945,7 +1942,7 @@ fn helpers_leave_unprefixed_names_to_the_user() {
 }
 
 // -----------------------------------------------------------------------
-// `Sized` lives on the methods that need it
+// `Sized` is only required by the methods
 // -----------------------------------------------------------------------
 
 #[test]
@@ -2023,7 +2020,8 @@ fn non_nominal_self_reports_a_missing_context_rather_than_resolving() {
 // Entries with `for<X>`
 // -----------------------------------------------------------------------
 
-/// The fields that `entry` writes in a struct with the fields `names`.
+/// Returns the fields that `entry` writes, for a struct with the fields `names`. The field
+/// `own` has an entry of its own.
 fn written(entry: &str, names: &[&str]) -> Vec<String> {
     let names = names
         .iter()
@@ -2044,13 +2042,13 @@ fn an_entry_with_for_writes_the_fields_that_fit() {
             &["new_a:1", "new_max_size:1"][..],
         ),
         ("for<X> X_v2: 1", &["a_v2", "a_v2_b", "v2"], &["a_v2:1"]),
-        // The parts around `X` do not overlap.
+        // `a_a` does not fit: `a_` and `_a` would have to share the `_`.
         ("for<X> a_X_a: 1", &["a_a", "a_b_a"], &["a_b_a:1"]),
-        // An entry of its own takes precedence.
+        // The field `own` has an entry of its own.
         ("for<X> X: 1", &["a", "own", "_b"], &["a:1", "_b:1"]),
         ("for<FIELD_NAME> a_FIELD_NAME: 1", &["a_b"], &["a_b:1"]),
         ("for<X> X", &["a", "b"], &["a", "b"]),
-        // What stands for `X` is taken as it is written.
+        // The text for `X` is not changed, even if it is a number.
         (
             "for<X> a_X: f!(X, b_X)",
             &["a_01", "a_1", "a_0x10"],
@@ -2061,7 +2059,7 @@ fn an_entry_with_for_writes_the_fields_that_fit() {
             ],
         ),
         ("#[allow(lint)] for<X> X: 1", &["a"], &["#[allow(lint)]a:1"]),
-        // Without `for`, an entry writes what it says.
+        // Without `for`, `X` is a normal name.
         ("X: raw.X", &["a"], &["X:raw.X"]),
     ] {
         assert_eq!(written(entry, names), expected, "{entry}");
@@ -2074,9 +2072,9 @@ fn whole_words_of_identifiers_are_replaced() {
         ("raw.old_X", "a", "raw.old_a"),
         ("raw.X_X.X_v2", "a_b", "raw.a_b_a_b.a_b_v2"),
         ("raw.r#X", "a", "raw.a"),
-        // Neither a part of a word nor a literal.
+        // `X` stays in `Xyz` and `xX`, where it is a part of a word, and in a string.
         ("Xyz::MAX(xX, \"X\")", "a", "Xyz::MAX(xX,\"X\")"),
-        // Every group and macro call.
+        // `X` is also replaced in groups and in the arguments of macros.
         (
             "{ let t_X = [f!(X, raw.X)]; t_X }",
             "a",
@@ -2084,7 +2082,7 @@ fn whole_words_of_identifiers_are_replaced() {
         ),
         ("raw.t.0.X", "a", "raw.t.0.a"),
         ("raw.X.0", "0", "raw.0.0"),
-        // Keywords in any edition.
+        // A keyword becomes a raw identifier, even if it is only a keyword in Rust 2024.
         ("raw.X + old_X", "r#type", "raw.r#type+old_type"),
         ("raw.X", "gen", "raw.r#gen"),
         ("_", "a", "_"),
@@ -2123,7 +2121,8 @@ fn an_entry_with_for_reports_what_is_wrong_where_it_is() {
     ] {
         let output = construct(construct_input(parse_fixture(body)))
             .unwrap_or_else(|error| error.to_compile_error());
-        // Errors that depend on the schema are in a block.
+        // An error that depends on the schema is in a block, where the compiler expects an
+        // expression.
         let output = match output.clone().into_iter().next() {
             Some(TokenTree::Group(block)) => block.stream(),
             _ => output,
@@ -2134,7 +2133,7 @@ fn an_entry_with_for_reports_what_is_wrong_where_it_is() {
         assert_eq!(token_span(&output), span, "{body}");
     }
 
-    // `0x` is only the beginning of a number.
+    // For `a_0x`, `X` would be `0x`, which is not a complete number.
     let schema = parse2(quote! { { a_0x, (false), (), false } }).unwrap();
     let entry = syn::parse_str::<Entry>("for<X> a_X: X").unwrap();
     assert_eq!(
@@ -2142,7 +2141,8 @@ fn an_entry_with_for_reports_what_is_wrong_where_it_is() {
         "`0x` is neither a name nor a number"
     );
 
-    // All of them are reported, and only what `rustc` leaves counts.
+    // Every entry with an error is reported, but not an entry that has to be checked by the
+    // compiler first, because it has a `cfg`.
     let output = construct(construct_input(quote! { for<X> a_X: 1, for<X> b_X: 1 })).unwrap();
     assert_eq!(compact(output).matches("compile_error!").count(), 2);
     let body = quote! { #[cfg(any())] for<X> a_X: 1 };

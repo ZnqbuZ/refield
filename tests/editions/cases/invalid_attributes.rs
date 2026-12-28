@@ -1,7 +1,6 @@
-//! An item with an invalid attribute reports that attribute, and nothing that
-//! follows from it in the constructions that need the item. `--cfg invalid`
-//! switches the attributes on. What is wrong in such a construction itself is
-//! still reported, see `--cfg beside`.
+//! An invalid attribute on an item is reported once. The constructions that need the item cause
+//! no errors because of it. With `--cfg invalid`, the attributes of all items are invalid. With
+//! `--cfg beside`, there is also an error in a construction itself, which is still reported.
 #![allow(dead_code)]
 use refield::{Refield, refield, refieldable};
 
@@ -38,7 +37,7 @@ mod exported {
     }
 }
 
-// Generic arguments that only the field decides, and written fields.
+// The type of a field determines the generic argument, and other fields are written.
 #[derive(Refield)]
 struct Deciding<T> {
     #[cfg_attr(invalid, refield(unknown_that_decides))]

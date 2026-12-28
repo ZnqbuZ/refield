@@ -1,12 +1,12 @@
-//! Exercises `refield` reached only through a facade re-export.
+//! Uses `refield` only through the reexport in `facade`.
 //!
-//! This crate has no direct `refield` dependency entry, so nothing here can name
-//! `refield`. The macros find each other on their own.
+//! This crate does not depend on `refield`, so the path `::refield` does not exist here. The
+//! generated code must not contain it.
 
 pub use facade;
 use facade::{Refield, refield};
 
-/// The same structs as in any other crate that expands `facade::generate!`.
+/// The same structs as in every other crate that calls `facade::generate!`.
 pub mod generated {
     facade::generate!(u8);
 }
@@ -34,7 +34,7 @@ pub fn build_default() -> DefaultTarget {
     refield!(DefaultTarget {})
 }
 
-// A carrier routes the written field through `#[derive(Prepare)]`.
+// For a field with an attribute, the generated code also uses `Prepare` and `discard`.
 pub fn build_with_attribute(raw: Raw) -> Target {
     refield!(Target {
         #[cfg(any())]
@@ -43,7 +43,8 @@ pub fn build_with_attribute(raw: Raw) -> Target {
     })
 }
 
-/// Annotated items inside of each other. Each of them defines the same helper macros.
+/// Items with `#[refieldable]` inside of each other. The generated code of each defines macros
+/// with the same names.
 pub mod nested {
     use facade::{refield, refieldable};
 
@@ -95,7 +96,7 @@ pub mod nested {
     }
 }
 
-/// Constructions of structs from other crates.
+/// Constructs structs from other crates.
 pub mod foreign {
     use facade::structs::{Alias, Target};
     use facade::{refield, refieldable};

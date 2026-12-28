@@ -1,5 +1,5 @@
-//! Evaluation and drop order for every source position, on success, on a
-//! panicking written field, and on a failing source.
+//! The order in which everything is evaluated and dropped, for every position of the source.
+//! This also covers a written field that panics, and a source that returns an error.
 #![allow(dead_code)]
 use std::cell::RefCell;
 use std::ops::Deref;
@@ -37,7 +37,7 @@ fn raw() -> Raw {
     Raw { auto: 1, a: D("drop a"), b: D("drop b"), spare: D("drop spare") }
 }
 
-/// Records when a field behind it is read.
+/// Notes "auto" each time that a field of the source is read.
 struct Recorded(Raw);
 
 impl Deref for Recorded {
@@ -106,8 +106,8 @@ fn back_place_panics(place: Raw) -> Target {
 fn main() {
     std::panic::set_hook(Box::new(|_| note("<panic>")));
 
-    // A value written first runs first; the remainder drops after
-    // the construction, at the end of the expansion.
+    // A value that is written first is evaluated first. The fields that are left in it are
+    // dropped at the end of the construction.
     let t = refield!(Order { Recorded(raw()).., x: written("written x", "drop x"), y: written("written y", "drop y") });
     note("after");
     std::mem::forget(t);
@@ -123,7 +123,7 @@ fn main() {
     std::mem::forget(t);
     assert_eq!(take_log(), ["source", "written x", "written y", "drop spare", "after"]);
 
-    // A place written first is read before the written fields...
+    // A name that is written first is read before the written fields.
     let place = Recorded(raw());
     let t = refield!(Order { place.., x: written("written x", "drop x"), y: written("written y", "drop y") });
     std::mem::forget(t);
@@ -131,7 +131,7 @@ fn main() {
     drop(place);
     assert_eq!(take_log(), ["drop a", "drop b", "drop spare"]);
 
-    // ...and a place written last after them, like native update syntax.
+    // A name that is written last is read after the written fields.
     let place = Recorded(raw());
     let t = refield!(Order { x: written("written x", "drop x"), y: written("written y", "drop y"), ..place });
     std::mem::forget(t);
@@ -139,8 +139,8 @@ fn main() {
     drop(place);
     take_log();
 
-    // A panicking written field drops everything evaluated so far
-    // in reverse order, then the source remainder; no `Target` is built.
+    // A written field panics. Everything that has been evaluated is dropped in reverse order,
+    // and then what is left of the source. There is no `Target`, so its `drop` does not run.
     let result = std::panic::catch_unwind(|| {
         refield!(Target { raw().., x: written("written x", "drop x"), y: boom() })
     });
@@ -153,7 +153,7 @@ fn main() {
         ]
     );
 
-    // The same with `?` in a written field.
+    // A written field returns early with `?`. The order is the same.
     assert!(front_value_question_mark().is_err());
     assert_eq!(
         take_log(),
@@ -163,12 +163,12 @@ fn main() {
         ]
     );
 
-    // A failing source evaluates nothing else and builds nothing.
+    // The source returns early. No field is evaluated.
     assert!(failing_source().is_err());
     assert_eq!(take_log(), ["source fails"]);
 
-    // A place written last with a panicking written field: the written field
-    // ran first, so nothing was moved out of the place yet.
+    // A written field panics, and the source is a name that is written last. The source has not
+    // been read yet, so all of its fields are dropped with it.
     assert!(std::panic::catch_unwind(|| back_place_panics(raw())).is_err());
     assert_eq!(
         take_log(),

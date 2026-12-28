@@ -1,5 +1,5 @@
-//! Written fields carrying attributes go through the `Prepare` carrier; the
-//! source and the written fields' temporaries still live as without it.
+//! Written fields with attributes. Such a construction goes through a carrier (see `Prepare`),
+//! but the source and the temporaries in the fields live as long as without it.
 #![allow(dead_code)]
 use refield::{Refield, refield};
 
@@ -20,16 +20,17 @@ fn raw() -> Raw {
 }
 
 fn main() {
-    // A block that borrows a temporary, written first.
+    // The source is a block that borrows a temporary.
     let t = refield!(View { { &raw() }.., #[cfg(all())] id: 7 });
     assert_eq!((t.id, t.text), (7, "raw"));
 
-    // Written-field temporaries, held by `let` and consumed in place.
+    // The written fields borrow temporaries. The value is either bound by a `let`, or used in
+    // the same statement.
     let place = raw();
     let a = refield!(View { place.., #[cfg(all())] text: &String::from("a") });
     let b = refield!(View { #[cfg(all())] text: &String::from("b"), ..place });
     let c = refield!(View { raw().., #[cfg(all())] text: &String::from("c") });
-    // A block written by the user inside the field.
+    // The value of the field is a block.
     let d = refield!(View { raw().., #[cfg(all())] text: { &String::from("d") } });
     assert_eq!((a.text, b.text, c.text, d.text), ("a", "b", "c", "d"));
     assert_eq!(refield!(View { raw().., #[cfg(all())] text: &String::from("ee") }).text.len(), 2);

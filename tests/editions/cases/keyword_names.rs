@@ -1,4 +1,5 @@
-//! `gen` is a keyword since Rust 2024, and read by name like any other field.
+//! A field with the name `gen`, which is a keyword since Rust 2024. It is read by its name,
+//! like any other field.
 
 use refield::{Refield, refield};
 

@@ -1,5 +1,5 @@
-//! Errors in written fields are reported at the written tokens, as in a
-//! native literal. Each `--cfg` switches on one faulty construction.
+//! An error in a written field points to the code of this field, like in a struct literal. Each
+//! `--cfg` enables a construction with one error.
 #![allow(dead_code)]
 use refield::{Refield, refield};
 
@@ -23,17 +23,16 @@ fn main() {
     let _ = refield!(Target { raw.., a: 3, a: 4 });
     #[cfg(wrong_type)]
     let _ = refield!(Target { raw.., a: "three" });
-    // A malformed attribute on a written field is reported at its `cfg`,
-    // twice, like every malformed attribute: once in the `Prepare` carrier,
-    // and once in the final literal, where the entries keep the attributes
-    // that they were written with.
+    // An invalid attribute on a written field. The error points to the attribute. The compiler
+    // reports it twice, because the attribute is in the carrier (see `Prepare`) and in the
+    // struct literal.
     #[cfg(malformed)]
     let _ = refield!(Target {
         raw..,
         #[cfg(a, b)]
         a: 3,
     });
-    // `_` takes a declared default, which `a` does not have.
+    // The field `a` has no default that `_` could stand for.
     #[cfg(no_default)]
     let _ = refield!(Target { raw.., a: _ });
     let target = refield!(Target { raw.., a: 3 });

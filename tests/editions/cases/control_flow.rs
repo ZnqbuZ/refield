@@ -1,4 +1,4 @@
-//! Control flow, `await`, and `const fn` with sources written first or last.
+//! Control flow, `await`, and `const fn`, with a source that is written first or last.
 #![allow(dead_code)]
 use refield::{Refield, refield};
 

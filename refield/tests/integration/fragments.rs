@@ -21,7 +21,8 @@ mod body_fragments {
         }
     }
 
-    // `block` and `expr` fragments arrive inside an invisible group.
+    // The compiler puts a fragment such as `$body:block` into a group without visible
+    // delimiters.
     macro_rules! as_block {
         ($Target:ident $body:block) => {
             refield!($Target $body)
@@ -108,8 +109,8 @@ mod type_fragments {
     }
 }
 
-// The expression is the body of a method, where a leading block is a statement
-// unless it is put in parentheses.
+// Defaults that start with a block. They are the body of a method, where a `match` at the
+// beginning would be a statement of its own. So the generated code needs parentheses.
 mod expressions_that_start_with_a_block {
     use super::*;
 
@@ -128,7 +129,8 @@ mod expressions_that_start_with_a_block {
     }
 }
 
-/// Expressions that arrive from a `macro_rules!` in an invisible group.
+/// Values and sources from a fragment such as `$value:expr`. The compiler puts them into a
+/// group without visible delimiters.
 mod expressions_from_fragments {
     use refield::{Refield, refield};
 

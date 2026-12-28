@@ -3,7 +3,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Generics, turbofish, `type` aliases, and `#[refieldable] impl` (`Self`)
+// Generic arguments, type aliases, and `Self`
 // ---------------------------------------------------------------------------
 
 struct GenericRaw<T> {
@@ -17,7 +17,7 @@ type LocalSpecialized<T> = models::nested::GenericModel<T, String>;
 #[refieldable]
 impl<T: From<u8>> From<GenericRaw<T>> for models::nested::GenericModel<T, String> {
     fn from(raw: GenericRaw<T>) -> Self {
-        // Test both `refield!(Self { ... })` and nested `refield!(Self { ... })`
+        // Two constructions with `Self`, and the second one uses the result of the first one.
         let base = refield!(Self {
             first: T::from(10),
             tag: _,
@@ -37,7 +37,7 @@ fn generics_type_aliases_and_impl_self_work() {
         first: 42_i32,
         second: "hello".into(),
     };
-    // Both `Type<Args> { ... }` (without `::`) and `Type::<Args> { ... }` work!
+    // Generic arguments can be written with or without `::`.
     let m1 = refield!(models::nested::GenericModel < i32, String > { tag: _, ..raw });
     assert_eq!(m1.first, 42);
     assert_eq!(m1.second, "hello");
@@ -52,7 +52,7 @@ fn generics_type_aliases_and_impl_self_work() {
     assert_eq!(m2.second, "world");
     assert_eq!(m2.tag, 99);
 
-    // Chained cross-crate type alias
+    // An alias of an alias, from another crate.
     let raw3 = GenericRaw {
         first: 5_i64,
         second: "chained".into(),
@@ -61,7 +61,7 @@ fn generics_type_aliases_and_impl_self_work() {
     assert_eq!(m3.first, 5_i64);
     assert_eq!(m3.second, "chained");
 
-    // Unannotated type alias using explicit `as SchemaPath`
+    // An alias without `#[refieldable]`, for which the schema is written after `as`.
     type UnannotatedAlias = models::nested::GenericModel<i64, String>;
     let raw4 = GenericRaw {
         first: 8_i64,
@@ -71,7 +71,7 @@ fn generics_type_aliases_and_impl_self_work() {
     assert_eq!(m4.first, 8_i64);
     assert_eq!(m4.second, "explicit-as");
 
-    // `#[refieldable] impl` with `Self`
+    // A method in an `impl` block with `#[refieldable]`, which constructs `Self`.
     let raw5 = GenericRaw {
         first: 1_u16,
         second: "from-impl".into(),
@@ -83,7 +83,7 @@ fn generics_type_aliases_and_impl_self_work() {
 }
 
 // ---------------------------------------------------------------------------
-// Schema identity: the requested type must own the schema
+// The requested type determines the generic arguments
 // ---------------------------------------------------------------------------
 
 #[derive(Refield, Debug, PartialEq, Eq)]
@@ -107,14 +107,12 @@ struct InferenceService;
 
 #[refieldable]
 impl GenericInferenceService for InferenceService {
-    // The schema is specialized to `u32`; `as GenericInferenceConfig` below
-    // does not repeat `<u32>`.
+    // The schema after `as` below does not repeat the generic argument.
     type Config = GenericInferenceConfig<u32>;
 
     fn build(raw: GenericInferenceRaw) -> Self::Config {
         refield!(<Self as GenericInferenceService>::Config as GenericInferenceConfig {
-            // `7` is only known to be `u32` through the requested type, so the
-            // schema check must feed inference instead of losing it.
+            // `7` is an `u32` because of the requested type.
             value: 7,
             ..raw
         })
@@ -139,7 +137,7 @@ fn schema_check_preserves_generic_inference_of_the_requested_type() {
 }
 
 // ---------------------------------------------------------------------------
-// Inference without an outer annotation and `Option` coercion
+// Types that follow from the written fields
 // ---------------------------------------------------------------------------
 
 mod unannotated_inference {
@@ -158,8 +156,8 @@ mod unannotated_inference {
 
     #[test]
     fn a_typed_field_decides_the_generic_before_a_closure() {
-        // No annotation anywhere: `value: 42u32` fixes `T`, then the closure
-        // parameter is inferred from `f`'s field type.
+        // `value` determines `T`, and from this follows the type of the closure parameter in
+        // `f`.
         let callback = refield!(Callback {
             Raw { n: 1 }..,
             value: 42u32,
@@ -201,7 +199,7 @@ mod unannotated_inference {
 
     #[test]
     fn a_source_field_coerces_to_the_field_type() {
-        // `&String` becomes `&str` at the field, like a native literal.
+        // `&String` becomes `&str`, as in a struct literal.
         let owned = String::from("owned");
         let named = refield!(Named {
             ..NamedRaw { name: &owned }

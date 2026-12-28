@@ -1,5 +1,5 @@
-//! Lint scopes. Each `--cfg` below must fail to compile with the source's own
-//! diagnostic; without any `--cfg` the file compiles cleanly under `deny`.
+//! The code of the user causes the same lints as without the macros. The file compiles with
+//! `deny`, and each `--cfg` enables code that must cause an error.
 #![allow(dead_code)]
 #![deny(deprecated, unused_must_use, unused_parens, unused_variables, unfulfilled_lint_expectations)]
 use refield::{Refield, refield};
@@ -34,7 +34,7 @@ struct Plain {
     b: u32,
 }
 
-// The first automatic field's target is deprecated.
+// The field that is read from the source is deprecated.
 #[derive(Refield)]
 struct OldFirst {
     #[deprecated]
@@ -51,35 +51,38 @@ struct OldSourceField {
 
 #[forbid(deprecated)]
 fn clean_under_forbid() -> Plain {
-    // A clean schema injects no `allow`, so `forbid` is fine.
+    // The struct has no deprecated field, so the generated code contains no `allow`, which
+    // would be an error inside of `forbid`.
     refield!(Plain { raw().., b: 5 })
 }
 
 fn main() {
-    // A deprecated target field read automatically is allowed only there.
+    // A deprecated field that is read from the source causes no warning.
     let t = refield!(OldFirst { raw().., b: 5 });
     let _ = t.b;
-    // `expect` on a written field is fulfilled by that field alone.
+    // The `expect` on a written field applies to this field.
     let t = refield!(Plain { raw().., #[expect(deprecated)] b: old_value() });
     let _ = (t.a, t.b);
     let _ = clean_under_forbid();
 
-    // An attribute hides no lint in the value next to it.
+    // An attribute on a field, such as `cfg`, does not hide lints in the value of the field.
     #[cfg(attributed)]
     let _ = refield!(Plain { raw().., #[cfg(all())] a: { let unused = 1; (2) }, b: { must_use(); 5 } });
-    // The written field's `allow` must not cover the source.
+    // The `allow` on a written field does not apply to the source.
     #[cfg(field_allow)]
     let _ = refield!(Plain { { let unused = 1; raw() }.., #[allow(unused_variables)] b: { let x = 1; 5 } });
-    // The written field's `expect` must not be fulfilled by the source.
+    // The `expect` on a written field does not apply to the source.
     #[cfg(field_expect)]
     let _ = refield!(Plain { old_raw().., #[expect(deprecated)] b: 5 });
-    // A deprecated source field is reported (the target is not deprecated).
+    // A deprecated field of the source causes a warning if the field of the struct is not
+    // deprecated.
     #[cfg(source_field)]
     let _ = refield!(Plain { OldSourceField { a: 1, b: 2 }.. });
-    // Every field written; the last field's `allow` must not cover the source.
+    // The same as `field_allow`, if every field is written, so that none is read from the
+    // source.
     #[cfg(all_written)]
     let _ = refield!(Plain { old_raw().., a: 1, #[allow(deprecated)] b: old_value() });
-    // The first automatic field's `allow` must not cover the source.
+    // The generated `allow` for a deprecated field does not apply to the source.
     #[cfg(deprecated_target)]
     let _ = refield!(OldFirst { old_raw().., b: 5 });
     println!("lints ok");

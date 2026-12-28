@@ -1,5 +1,6 @@
-//! What a target does not allow is rejected with the error of a native literal, and only
-//! the schema of a struct constructs it. Each `--cfg` switches on one faulty construction.
+//! What a struct literal cannot do, `refield!` cannot do either, and it reports the same error.
+//! The schema of another struct is an error as well. Each `--cfg` enables one such
+//! construction.
 #![allow(dead_code)]
 use refield::refield;
 
@@ -16,7 +17,8 @@ mod model {
     }
 }
 
-/// One macro generates these structs here and in the fixture, so they read the same.
+/// The macro generates the same structs in this crate and in the fixture, so the tokens of both
+/// are the same.
 mod generated {
     refield_test_facade_consumer::facade::generate!(u8);
 }
@@ -27,15 +29,15 @@ fn main() {
     let _ = refield!(model::Target { ..raw });
     #[cfg(non_exhaustive)]
     let _ = refield!(refield_test_models::NonExhaustiveModel { ..raw });
-    // The glob import brings the schema of the fixture, and the alias in front of it the
-    // type of this crate.
+    // The name `WithArgument` is an alias of the struct in this crate, but the companion macro
+    // with this name comes from the glob import, so it belongs to the struct in the fixture.
     #[cfg(another_crate)]
     {
         use refield_test_facade_consumer::generated::*;
         type WithArgument = generated::WithArgument;
         let _ = refield!(WithArgument { value: 1 });
     }
-    // The same if the caller of the macro passes no token of the struct.
+    // The same with a struct that contains no token of the code that calls `generate!`.
     #[cfg(another_crate_without_tokens)]
     {
         use refield_test_facade_consumer::generated::*;

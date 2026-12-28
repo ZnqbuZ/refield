@@ -3,13 +3,13 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Visibility, same-module ordering, `use ... as ...`, re-exports, cross-crate
+// Structs from other places: before their definition, renamed, reexported, from another crate
 // ---------------------------------------------------------------------------
 
 mod vis_matrix {
     use refield::{Refield, refield};
 
-    // Call BEFORE struct definition in the same module.
+    // The struct is defined further down in the same module.
     pub fn call_before_definitions() -> i32 {
         let raw = Raw { a: 1, b: 2 };
         let p = PrivStruct! { a: 10, ..raw };
@@ -58,7 +58,7 @@ fn visibility_and_import_renaming_and_cross_crate_work() {
     assert_eq!(vis_matrix::call_before_definitions(), 12 + 22);
     assert_eq!(vis_matrix::child::access_parent_private(), 34);
 
-    // `pub(super)` and `pub(crate)` via `use ... as ...`
+    // Structs with `pub(super)` and `pub(crate)`, imported under other names.
     use vis_matrix::CrateStruct as LocalCrateAlias;
     use vis_matrix::SuperStruct as LocalSuperAlias;
     let raw = vis_matrix::Raw { a: 5, b: 6 };
@@ -66,7 +66,7 @@ fn visibility_and_import_renaming_and_cross_crate_work() {
     let c = refield!(LocalCrateAlias { a: 60, ..raw });
     assert_eq!((s.a, s.b, c.a, c.b), (50, 6, 60, 6));
 
-    // Inside a function body: call before and after local struct definition
+    // Structs that are defined in the body of a function, before and after the construction.
     let in_fn_val = {
         let before = refield!(FnLocal { a: 7, ..raw });
         #[derive(Refield)]
@@ -79,8 +79,8 @@ fn visibility_and_import_renaming_and_cross_crate_work() {
     };
     assert_eq!(in_fn_val, 13 + 14);
 
-    // Cross-crate: root model, submodule model with same struct name `RootModel`,
-    // private-module re-export, renamed re-export, and glob re-export.
+    // Structs from another crate: two with the same name in different modules, one from a
+    // private module, one that is reexported under another name, and one from a glob import.
     use models::HiddenExport as LocalHidden;
     use models::RenamedExport as DoublyRenamed;
     use models::RootModel;
@@ -198,7 +198,7 @@ fn annotated_items_can_be_nested_in_a_crate_without_a_path() {
 }
 
 // ---------------------------------------------------------------------------
-// One `macro_rules!` generates structs in two crates
+// The same `macro_rules!` generates structs in two crates
 // ---------------------------------------------------------------------------
 
 mod generated_in_two_crates {
@@ -209,8 +209,8 @@ mod generated_in_two_crates {
         refield_test_facade_consumer::facade::generate!(u8);
     }
 
-    // The schemas of these pairs do not fit each other, which the compile-fail
-    // doctests check. Each fits its own struct.
+    // The structs in both crates consist of the same tokens, but each has a schema of its own.
+    // The edition case `target_diagnostics` checks that they cannot be mixed up.
     #[test]
     fn every_struct_is_constructed_with_its_own_schema() {
         struct Raw {

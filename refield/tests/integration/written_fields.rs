@@ -3,13 +3,12 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Explicit fields keep their native literal position
+// Written fields behave like in a struct literal
 // ---------------------------------------------------------------------------
 
-// Written fields are emitted verbatim in the final struct literal, which is
-// the tail of the expansion, so they stay native field initializers: coercion
-// and inference sites, attributes, parentheses, and temporary lifetime
-// extension are the ones of a plain literal.
+// The generated struct literal contains the written fields as they are. So types, attributes,
+// parentheses, and the lifetimes of temporaries are the same as in a struct literal of the
+// user.
 mod native_positions {
     use super::*;
 
@@ -40,7 +39,7 @@ mod native_positions {
 
     #[test]
     fn explicit_fields_keep_closure_inference_and_coercion() {
-        // A closure parameter is only known from the field's expected type.
+        // The type of the closure parameter follows from the type of the field.
         let target: InferenceTarget<String> = refield!(InferenceTarget {
             Raw {
                 g: "text".into(),
@@ -51,7 +50,7 @@ mod native_positions {
         assert_eq!((target.f)(&"abcd".to_owned()), 4);
         assert_eq!(target.n, 1);
 
-        // `&String` coerces to `&str` at the field, not inside a temporary.
+        // `&String` becomes `&str`, because the type of the field is known.
         #[derive(Refield, Debug, PartialEq, Eq)]
         struct Borrowing<'a> {
             text: &'a str,
@@ -78,7 +77,7 @@ mod native_positions {
     #[test]
     #[deny(unused_parens)]
     fn explicit_fields_keep_native_paren_diagnostics() {
-        // `n: (1)` is legal in a native literal, so it has to stay legal here.
+        // A value in parentheses, as in `n: (1)`.
         let target = refield!(ParenTarget {
             AutoRaw { a: 0, b: 0 }..,
             n: (1),
@@ -117,15 +116,15 @@ mod native_positions {
             b: 0,
         };
 
-        // A value source is written first, so it has already released its
-        // borrow when the written field's `RefMut` is created.
+        // The source borrows the cell only while it is evaluated, which is before the written
+        // field borrows the cell mutably.
         let target: AutoRaw = refield!(AutoRaw { make().., a: *cell.borrow_mut() + 100 });
         assert_eq!(target.a, 101);
     }
 }
 
 // ---------------------------------------------------------------------------
-// Nested `refield!` and cross-layer partial moves
+// A construction inside of another one
 // ---------------------------------------------------------------------------
 
 #[allow(dead_code)]
@@ -170,14 +169,14 @@ fn nested_refield_expands_inner_and_outer_layers_across_types() {
         count: 2,
     };
 
-    // Partial move a non-`Copy` field out of `raw` before the macro runs.
+    // The field `tag` is moved out before the construction.
     let tag = raw.tag;
 
     let outer = refield!(LayerOuter {
-        // Hand the moved value back explicitly, so `..raw` never touches it.
+        // `tag` is written, so it is not read from `raw`.
         tag,
-        // The inner expansion consumes `raw.inner` field by field while the
-        // outer expansion still moves `raw.name` and `raw.count` afterwards.
+        // The inner construction moves fields out of `raw.inner`, and the outer one moves
+        // `raw.name` and `raw.count` afterwards.
         inner: refield!(LayerInner {
             value: raw.inner.value + 10,
             ..raw.inner

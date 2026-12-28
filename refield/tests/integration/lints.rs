@@ -4,14 +4,13 @@ use super::*;
 
 #[deny(private_interfaces, private_bounds)]
 mod private_interfaces {
-    // Reachable only inside this module; the `pub(crate)` field and the
-    // generated helper that mentions it are what the `deny` would flag.
+    // A type that is private to this module. The method that returns the default of `secret`
+    // returns this type, and is as visible as `secret`.
     #[derive(Debug, Default, PartialEq, Eq)]
     struct PrivateFieldType(pub u8);
 
-    // The struct-level `allow` covers the field the user declared; the helper
-    // methods carry their own `#[allow(private_interfaces, private_bounds)]`
-    // (asserted by `generated_helpers_allow_private_interface_lints`).
+    // This `allow` is for the field `secret`. The generated methods have their own. See the
+    // unit test `generated_helpers_allow_private_interface_lints`.
     #[allow(private_interfaces, private_bounds)]
     #[derive(refield::Refield, Debug, PartialEq, Eq)]
     pub struct PubStructWithPrivateField {
@@ -36,16 +35,16 @@ mod private_interfaces {
     }
 
     pub fn build_explicit() -> PubStructWithPrivateField {
-        // The caller-provided value bypasses the helper; the field type is
-        // private, so this has to happen inside the module too.
+        // The type of the field is private, so its value can only be written in this module.
         refield::refield!(PubStructWithPrivateField {
             secret: PrivateFieldType::default(),
         })
     }
 }
 
-/// Not everything that is generated has to be used. `forbid` also rejects an
-/// `allow` in there.
+/// The structs are never constructed with `refield!`, so the generated macros and methods are
+/// not used. This must not cause a warning. Since `forbid` does not allow any `allow(unused)`,
+/// the generated code cannot just disable the lint.
 #[forbid(unused)]
 mod nothing_is_constructed {
     use refield::{Refield, refieldable};
@@ -85,7 +84,8 @@ mod nothing_is_constructed {
     }
 }
 
-/// What the struct or a field says about lints goes for its defaults as well.
+/// Lint attributes on the struct or on a field also apply to the generated methods for the
+/// defaults.
 #[deny(clippy::type_complexity, deprecated)]
 mod lint_levels {
     use refield::{Refield, refield};
@@ -120,7 +120,7 @@ mod lint_levels {
         #[refield(default = double(1))]
         #[allow(deprecated)]
         a: u8,
-        // The helper's signature names the type as well.
+        // The generated method returns `Old`, which is deprecated.
         #[refield(default = Old::new(2))]
         #[allow(deprecated)]
         b: Old,
@@ -136,7 +136,8 @@ mod lint_levels {
         assert_eq!((target.a, b), (2, 2));
     }
 
-    // The type is only too complex once, though the helper repeats it.
+    // The generated method returns the type of the field, which is too complex for Clippy. The
+    // attribute on the field is enough for both.
     #[derive(Refield)]
     struct Complex {
         #[refield(default = HashMap::new())]
@@ -163,7 +164,7 @@ fn public_struct_with_private_field_types_stays_lint_clean() {
         7
     );
 
-    // Explicit fields still bypass the helper.
+    // A written field is used instead of the default.
     assert_eq!(
         private_interfaces::value(&private_interfaces::build_explicit()),
         0
@@ -171,7 +172,7 @@ fn public_struct_with_private_field_types_stays_lint_clean() {
 }
 
 // ---------------------------------------------------------------------------
-// `#[forbid(deprecated)]` survives a clean schema
+// A struct without deprecated fields in `#[forbid(deprecated)]`
 // ---------------------------------------------------------------------------
 
 mod forbid_without_deprecations {
@@ -189,9 +190,8 @@ mod forbid_without_deprecations {
         b: i32,
     }
 
-    // The macro only emits `#[allow(deprecated)]` for automatic fields whose
-    // target field really is deprecated. A schema without any deprecation must
-    // therefore compile even where the lint is forbidden.
+    // The generated code only contains `#[allow(deprecated)]` for a deprecated field. This
+    // struct has none, so it can be constructed where an `allow` would be an error.
     #[test]
     #[forbid(deprecated)]
     fn clean_schema_has_no_injected_allow() {

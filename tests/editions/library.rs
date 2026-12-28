@@ -1,5 +1,5 @@
-//! Structs that a crate of another edition constructs. `library2021` and `library2024`
-//! are both this file.
+//! Structs that are used by crates of the same and of the other edition. The crates
+//! `library2021` and `library2024` both consist of this file.
 
 use refield::Refield;
 

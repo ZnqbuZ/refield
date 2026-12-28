@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Build and run every case against `refield`, as Rust 2021 and Rust 2024
-# crates. What a case checks is described at its top. Rust 2021 callers are
-# also covered by `cargo test`; Rust 2024 callers and the lint and span
-# diagnostics only here.
+# Compiles and runs every case twice, as a crate of Rust 2021 and as one of Rust 2024. The comment
+# at the top of a case says what it checks. `cargo test` does not cover Rust 2024, nor where the
+# compiler reports errors and lints.
 set -u
 cd "$(dirname "$0")"
 cases=(
@@ -23,11 +22,11 @@ cases=(
   for_entries
   other_edition
 )
-# `cfg case expected`: each must fail to compile with diagnostics containing
-# every ` && `-separated part of `expected` (spans as `file:line:column`), and
-# none of the parts written as `!part`.
+# Each line is `cfg case expected`: with `--cfg cfg`, the case must not compile. The output of the
+# compiler must contain every part of `expected`, which are separated by ` && `, such as a message
+# or the position of an error as `file:line:column`. A part `!text` must not be in the output.
 negatives=(
-  "attributed lints help: if this is intentional, prefix it with an underscore && unnecessary parentheses && unused return value of \`must_use\` && lints.rs:69:86 && !originates in the macro"
+  "attributed lints help: if this is intentional, prefix it with an underscore && unnecessary parentheses && unused return value of \`must_use\` && lints.rs:70:86 && !originates in the macro"
   "field_allow lints unused variable: \`unused\`"
   "field_expect lints this lint expectation is unfulfilled"
   "source_field lints use of deprecated field \`OldSourceField::a\`"
@@ -39,8 +38,8 @@ negatives=(
   "unknown field_diagnostics error[E0560] && field_diagnostics.rs:21:38"
   "duplicate field_diagnostics error[E0062] && field_diagnostics.rs:23:44"
   "wrong_type field_diagnostics error[E0308] && field_diagnostics.rs:25:41"
-  "malformed field_diagnostics error[E0805] && field_diagnostics.rs:33:11"
-  "no_default field_diagnostics \`a\` declares no default for \`_\` to take && field_diagnostics.rs:38:41 && !error[E"
+  "malformed field_diagnostics error[E0805] && field_diagnostics.rs:32:11"
+  "no_default field_diagnostics \`a\` declares no default for \`_\` to take && field_diagnostics.rs:37:41 && !error[E"
   "missing source_diagnostics error[E0609] && source_diagnostics.rs:74:39"
   "mismatch source_diagnostics error[E0308] && source_diagnostics.rs:76:31 && 23 |     a: u8, && - arguments to this function are incorrect"
   "behind source_diagnostics error[E0507] && source_diagnostics.rs:80:29"
@@ -50,10 +49,10 @@ negatives=(
   "deprecated_last source_diagnostics use of deprecated static \`OLD\` && source_diagnostics.rs:125:29"
   "deprecated_name source_diagnostics use of deprecated static \`OLD\` && source_diagnostics.rs:45:25"
   "destructor source_diagnostics error[E0509] && source_diagnostics.rs:145:25"
-  "private_field target_diagnostics error[E0451] && target_diagnostics.rs:15:9"
-  "non_exhaustive target_diagnostics error[E0639] && target_diagnostics.rs:29:13"
-  "another_crate target_diagnostics error[E0599] && target_diagnostics.rs:36:17"
-  "another_crate_without_tokens target_diagnostics error[E0599] && target_diagnostics.rs:43:17"
+  "private_field target_diagnostics error[E0451] && target_diagnostics.rs:16:9"
+  "non_exhaustive target_diagnostics error[E0639] && target_diagnostics.rs:31:13"
+  "another_crate target_diagnostics error[E0599] && target_diagnostics.rs:38:17"
+  "another_crate_without_tokens target_diagnostics error[E0599] && target_diagnostics.rs:45:17"
   "unused_in_default source_diagnostics unused variable: \`x\` && source_diagnostics.rs:54:35"
   "invalid invalid_attributes unknown_on_a_field && unknown_on_a_struct && unknown_on_another_field && unknown_on_an_alias && takes no arguments on \`impl\` blocks && unknown_next_to_as && Unknown value && unknown_that_decides && unknown_in_a_constant && not supported inside an \`impl\` block && !error[E && !cannot find && !unused"
   "beside invalid_attributes unknown_beside && error[E0308]"
