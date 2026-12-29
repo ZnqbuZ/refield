@@ -41,6 +41,11 @@ fn main() {
     // An error about the whole construction is not at the definition of the struct.
     #[cfg(wrong_result)]
     let _: u8 = refield!(Target { ..raw });
+    // `Target! { ... }` does not know where it is called, so such an error points to the body.
+    #[cfg(wrong_result_direct)]
+    let _: u8 = Target! { b: 1, ..raw };
+    #[cfg(missing_direct)]
+    let _ = Target! { a: 1 };
     let target = refield!(Target { raw.., a: 3 });
     assert_eq!((target.a, target.b), (3, 2));
     println!("field_diagnostics ok");

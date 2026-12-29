@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use syn::parse::discouraged::Speculative;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Error, Expr, ExprRange, FieldValue, Index, Member, RangeLimits, Result, Token};
+use syn::{Error, Expr, ExprRange, FieldValue, Index, Member, RangeLimits, Result, Token, parse2};
 
 use super::common::{Errors, ToStringExt, is_name, parse, qs, reread};
 use super::entry::Entry;
@@ -12,6 +12,8 @@ use super::schema::{DefaultValue, FieldIr, Schema};
 
 /// The body of a construction, which is what the user has written between the braces.
 pub struct ConstructBody {
+    /// The locations of the first and the last token.
+    ends: (Span, Span),
     pub entries: Vec<Entry>,
     /// The source, which is written first, as `source..`, or last, as `..source`.
     pub source: Option<Expr>,
@@ -48,6 +50,7 @@ impl ConstructBody {
 
 impl Parse for ConstructBody {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let ends = ends(input.cursor().token_stream());
         let mut source = Self::source(input);
         let front = source.is_some();
         if front && !input.is_empty() {
@@ -94,6 +97,7 @@ impl Parse for ConstructBody {
             ));
         }
         Ok(Self {
+            ends,
             entries,
             source,
             front,
@@ -109,6 +113,9 @@ pub struct ConstructInput {
     schema: Schema,
     /// The type of the value, as the user has written it. It is in parentheses, which have the
     /// location of the whole `refield!(...)`.
+    ///
+    /// `Target! { ... }` names no type, so the parentheses are empty in the input. The type is
+    /// then the path of the struct literal, at the location of the body.
     Requested: Group,
     /// The path of the struct literal.
     Constructor: TokenStream,
@@ -390,13 +397,41 @@ impl ConstructInput {
 
 impl Parse for ConstructInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        parse!(input =>
+        let mut construct = parse!(input =>
             check: Ident,
             [schema: Schema],
             Requested: Group,
             (Constructor: TokenStream),
             {body: ConstructBody},
-        )
+        )?;
+        if construct.Requested.stream().is_empty() {
+            // The path is from the companion macro, so it has the location of the struct
+            // definition. But an error should point to the construction. The companion macro does
+            // not know where it is called, only the tokens of the body have a location there. So
+            // the type starts in front of the first token of the body and ends behind the last
+            // one. For this, it needs a second token, which it gets from `::<>`.
+            //
+            // Both locations are empty. If the name of the struct had the location of a token, an
+            // editor that looks up this token would find the struct as well.
+            //
+            // The type belongs to `construct!`. If it belonged to the companion macro, which can be
+            // in the same crate as the body, the compiler would suggest changes to the body, such
+            // as `Some(a: 1)`.
+            let (first, last) = construct.body.ends;
+            // The unit tests do not run in the compiler, so they cannot create empty locations.
+            let (start, end) = if proc_macro::is_available() {
+                (first.unwrap().start().into(), last.unwrap().end().into())
+            } else {
+                (first, last)
+            };
+            let mixed = Span::mixed_site();
+            let mut ident = parse2::<Ident>(construct.Constructor)?;
+            ident.set_span(mixed.located_at(start));
+            construct.Constructor = qs! { end => #ident::<> };
+            construct.Requested = Group::new(Delimiter::Parenthesis, construct.Constructor.clone());
+            construct.Requested.set_span(mixed.located_at(end));
+        }
+        Ok(construct)
     }
 }
 
