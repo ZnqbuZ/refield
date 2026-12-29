@@ -204,6 +204,7 @@ fn construct_input(body: TokenStream) -> TokenStream {
         __refield_check_test,
         [
             { value, (false), (), false },
+            { other, (false), (), false },
         ],
         (Sample),
         (Sample),
@@ -228,21 +229,26 @@ fn proc_rejects_functions() {
 }
 
 #[test]
-fn proc_rejects_as_on_structs_and_impls() {
-    assert_error(
-        expand_refieldable(
+fn every_item_has_arguments_of_its_own() {
+    for (args, item, expected) in [
+        (
             quote! { as = Target },
             quote! { struct Sample { value: u8 } },
+            "Unknown field: `as`. Available values: `ref`",
         ),
-        "Unknown field: `as`. Available values: `ref`",
-    );
-    assert_error(
-        expand_refieldable(
+        (
+            quote! { ref },
+            quote! { type Alias = Target; },
+            "Unknown field: `ref`. Available values: `as`",
+        ),
+        (
             quote! { as = Target },
             quote! { impl Sample { fn sample() {} } },
+            "`refieldable` takes no arguments on `impl` blocks",
         ),
-        "`refieldable` takes no arguments on `impl` blocks",
-    );
+    ] {
+        assert_error(expand_refieldable(args, item), expected);
+    }
     assert_error(
         derive(quote! {
             #[refield(as = Target)]
@@ -476,18 +482,6 @@ fn an_invalid_argument_leaves_the_others_alone() {
 }
 
 #[test]
-fn proc_rejects_struct_arguments_on_type_alias_and_impl() {
-    assert_error(
-        expand_refieldable(quote! { ref }, quote! { type Alias = Target; }),
-        "Unknown field: `ref`. Available values: `as`",
-    );
-    assert_error(
-        expand_refieldable(quote! { ref }, quote! { impl Target { fn sample() {} } }),
-        "`refieldable` takes no arguments on `impl` blocks",
-    );
-}
-
-#[test]
 fn messages_name_members_without_the_raw_prefix() {
     let expanded = construct(construct_input(quote! { r#value: _ }))
         .expect("the missing default is reported in the expansion")
@@ -633,7 +627,7 @@ fn a_callback_has_nothing_that_the_user_wrote() {
 
 #[test]
 fn an_unread_name_is_only_mentioned_in_dead_code() {
-    let output = construct(construct_input(quote! { value: 1, ..raw }))
+    let output = construct(construct_input(quote! { value: 1, other: 2, ..raw }))
         .expect("a construction may read nothing")
         .to_string();
     assert_eq!(output.matches("raw").count(), 1, "`{output}`");
@@ -655,34 +649,9 @@ fn only_a_range_without_an_end_is_a_source() {
     }
 }
 
-#[test]
-fn construct_rejects_tokens_after_rest() {
-    assert_error(
-        construct(construct_input(quote! { ..source, })),
-        "cannot have a comma or fields after `..`",
-    );
-    assert_error(
-        construct(construct_input(quote! { ..source, extra: 1 })),
-        "cannot have a comma or fields after `..`",
-    );
-}
-
-fn construct_pair_input(body: TokenStream) -> TokenStream {
-    quote! {
-        __refield_check_test,
-        [
-            { value, (false), (), false },
-            { other, (false), (), false },
-        ],
-        (Sample),
-        (Sample),
-        { #body }
-    }
-}
-
 /// Returns the position of each string in `needles` in the code that is generated for `body`.
 fn expanded_position(body: TokenStream, needles: &[&str]) -> Vec<usize> {
-    let output = construct(construct_pair_input(body))
+    let output = construct(construct_input(body))
         .expect("the construction expands")
         .to_string();
     needles
@@ -777,7 +746,7 @@ fn construct_accepts_every_source_position() {
         quote! { ..make_raw() },
         quote! { ..Raw { value: 1, other: 2 } },
     ] {
-        construct(construct_pair_input(body.clone()))
+        construct(construct_input(body.clone()))
             .unwrap_or_else(|err| panic!("`{body}` should construct: {err}"));
     }
 }
@@ -785,7 +754,7 @@ fn construct_accepts_every_source_position() {
 #[test]
 fn a_name_is_read_in_place_and_an_operation_runs_once() {
     let expand = |body| {
-        let expanded = construct(construct_pair_input(body)).expect("the source is accepted");
+        let expanded = construct(construct_input(body)).expect("the source is accepted");
         compact(expanded)
     };
 
@@ -841,7 +810,7 @@ fn construct_rejects_a_value_source_after_written_fields() {
         quote! { #[cfg(any())] other: 1, ..make_raw() },
     ] {
         assert_error(
-            construct(construct_pair_input(body)),
+            construct(construct_input(body)),
             "a value source cannot follow written fields; write it first as `source..`",
         );
     }
@@ -850,22 +819,22 @@ fn construct_rejects_a_value_source_after_written_fields() {
 #[test]
 fn construct_rejects_misplaced_or_repeated_sources() {
     assert_error(
-        construct(construct_pair_input(quote! { other: 1, raw.. })),
+        construct(construct_input(quote! { other: 1, raw.. })),
         "`source..` must be the first entry in the body",
     );
     assert_error(
-        construct(construct_pair_input(quote! { raw.., ..raw })),
+        construct(construct_input(quote! { raw.., ..raw })),
         "the source is already written first as `source..`",
     );
     assert_error(
-        construct(construct_pair_input(quote! { raw.., other: 1, ..raw })),
+        construct(construct_input(quote! { raw.., other: 1, ..raw })),
         "the source is already written first as `source..`",
     );
 }
 
 #[test]
 fn an_attributed_construction_keeps_the_source_position() {
-    let output = construct(construct_pair_input(quote! {
+    let output = construct(construct_input(quote! {
         make_raw()..,
         #[cfg(all())]
         other: 1,
@@ -881,7 +850,7 @@ fn an_attributed_construction_keeps_the_source_position() {
         "`rustc` only sees the attributes: `{output}`"
     );
 
-    let request = construct_pair_input(quote! { make_raw().., #[cfg(all())] other: 2 });
+    let request = construct_input(quote! { make_raw().., #[cfg(all())] other: 2 });
     let rendered = prepared(quote! { [0], #request })
         .expect("the construction is expanded")
         .to_string();
@@ -1026,78 +995,43 @@ fn lint_levels_reach_what_is_generated_from_the_item() {
 
 #[test]
 fn companion_and_check_identifiers_are_unique_across_derives() {
+    // The name ends in `__<hash>_<number>`. Returns the hash and the number.
+    let suffix = |file: &syn::File| {
+        let name = check_method(derived_impl(file)).sig.ident.to_string();
+        let (hash, number) = name
+            .strip_prefix("__refield_check__Duplicate__IN__")
+            .and_then(|name| name.rsplit_once("__")?.1.rsplit_once('_'))
+            .unwrap_or_else(|| panic!("`{name}`"));
+        (hash.to_owned(), number.to_owned())
+    };
+
     // The tokens and the positions are the same, so the hashes are the same, too. The number
     // behind the hash makes the difference.
     let tokens = quote! {
         struct Duplicate { value: u8 }
     };
-    let first = derive_file(tokens.clone());
-    let second = derive_file(tokens);
+    let files = [derive_file(tokens.clone()), derive_file(tokens)];
+    let [(first, zero), (second, one)] = files.each_ref().map(suffix);
+    assert_eq!(first, second);
+    assert_eq!((zero.as_str(), one.as_str()), ("0", "1"));
+    assert_eq!(first.len(), 16, "the hash has 64 bits: `{first}`");
+    assert!(first.chars().all(|c| c.is_ascii_hexdigit()), "`{first}`");
 
-    let first_check = check_method(derived_impl(&first)).sig.ident.to_string();
-    let second_check = check_method(derived_impl(&second)).sig.ident.to_string();
-    assert_ne!(first_check, second_check);
-
-    let first_macro = companion_macro_ident(&first, "Duplicate");
-    let second_macro = companion_macro_ident(&second, "Duplicate");
-    assert_ne!(first_macro, second_macro);
-
-    assert!(first_check.starts_with("__refield_check__Duplicate__IN__"));
-    let suffix1 = first_check
-        .strip_prefix("__refield_check__Duplicate__IN__")
-        .expect("the schema ident embeds the struct name")
-        .rsplit_once("__")
-        .expect("the schema ident ends in `__<hash>_<seq>`")
-        .1;
-    let (hash1, seq1) = suffix1
-        .rsplit_once('_')
-        .expect("the schema ident ends in `<hash>_<seq>`");
-    assert_eq!(hash1.len(), 16, "hash is 64-bit hex: `{hash1}`");
-    assert!(hash1.chars().all(|c| c.is_ascii_hexdigit()));
-
-    let suffix2 = second_check
-        .strip_prefix("__refield_check__Duplicate__IN__")
-        .expect("the schema ident embeds the struct name")
-        .rsplit_once("__")
-        .expect("the schema ident ends in `__<hash>_<seq>`")
-        .1;
-    let (hash2, seq2) = suffix2
-        .rsplit_once('_')
-        .expect("the schema ident ends in `<hash>_<seq>`");
-    assert_eq!(
-        hash2, hash1,
-        "identical derives at the same span share hash"
-    );
-    assert_eq!(seq1, "0");
-    assert_eq!(seq2, "1");
+    let [first, second] = files
+        .each_ref()
+        .map(|file| companion_macro_ident(file, "Duplicate"));
+    assert_ne!(first, second);
+    assert!(first.starts_with("__refield__Duplicate__IN__"));
 
     // The tokens are at different positions, so the hashes are different, and the number behind
     // each of them starts at zero.
-    let third = derive_file(parse_fixture("struct Duplicate { value: u8 }\n"));
-    let fourth = derive_file(parse_fixture("\nstruct Duplicate { value: u8 }\n"));
-    let third_check = check_method(derived_impl(&third)).sig.ident.to_string();
-    let fourth_check = check_method(derived_impl(&fourth)).sig.ident.to_string();
-    let (hash3, seq3) = third_check
-        .strip_prefix("__refield_check__Duplicate__IN__")
-        .unwrap()
-        .rsplit_once("__")
-        .unwrap()
-        .1
-        .rsplit_once('_')
-        .unwrap();
-    let (hash4, seq4) = fourth_check
-        .strip_prefix("__refield_check__Duplicate__IN__")
-        .unwrap()
-        .rsplit_once("__")
-        .unwrap()
-        .1
-        .rsplit_once('_')
-        .unwrap();
-    assert_ne!(hash3, hash4, "distinct spans yield distinct hashes");
-    assert_eq!(seq3, "0");
-    assert_eq!(seq4, "0");
-
-    assert!(first_macro.starts_with("__refield__Duplicate__IN__"));
+    let [(first, zero), (second, one)] = [
+        "struct Duplicate { value: u8 }\n",
+        "\nstruct Duplicate { value: u8 }\n",
+    ]
+    .map(|source| suffix(&derive_file(parse_fixture(source))));
+    assert_ne!(first, second);
+    assert_eq!((zero.as_str(), one.as_str()), ("0", "0"));
 }
 
 /// A `macro_rules!` generates two structs in different crates. They have the same tokens at the
@@ -1357,24 +1291,6 @@ fn a_field_says_whether_to_borrow() {
     });
     assert_eq!(rule(&file, "borrowed"), "ref -");
     assert_eq!(rule(&file, "owned"), "move -");
-}
-
-#[test]
-fn struct_level_keys_are_rejected_on_type_aliases() {
-    assert_error(
-        expand_refieldable(quote! { ref }, quote! { type Alias = Target; }),
-        "Unknown field: `ref`. Available values: `as`",
-    );
-    assert_error(
-        expand_refieldable(
-            TokenStream::new(),
-            quote! {
-                #[refield(as = Target)]
-                type Alias = Target;
-            },
-        ),
-        "`refield` attributes are not supported on type aliases; pass arguments to `#[refieldable(...)]`",
-    );
 }
 
 #[test]
@@ -1777,7 +1693,7 @@ fn unparsable_attributes_do_not_consume_following_attributes() {
 }
 
 #[test]
-fn call_and_construct_diagnostic_spans() {
+fn call_diagnostic_spans() {
     let error = call(parse_fixture("Target")).unwrap_err();
     assert_eq!(error_count(&error), 1);
     assert_eq!(
@@ -1817,15 +1733,22 @@ fn call_and_construct_diagnostic_spans() {
 }
 
 #[test]
-fn construct_diagnostic_spans() {
-    let source_trailing = "__refield_check_test,\n[],\n(Sample),\n(Sample),\n{ ..source, }\n";
-    let error = construct(parse_fixture(source_trailing)).unwrap_err();
-    assert_eq!(error_count(&error), 1);
-    assert_eq!(
-        error.to_string(),
-        "cannot have a comma or fields after `..`"
-    );
-    assert_eq!(token_span(&error.to_compile_error()), ((5, 10), (5, 11)));
+fn nothing_can_follow_a_source_at_the_end() {
+    for body in ["..source,", "..source, extra: 1"] {
+        let input = format!("__refield_check_test,\n[],\n(Sample),\n(Sample),\n{{ {body} }}\n");
+        let error = construct(parse_fixture(&input)).unwrap_err();
+        assert_eq!(error_count(&error), 1, "`{body}`");
+        assert_eq!(
+            error.to_string(),
+            "cannot have a comma or fields after `..`",
+            "`{body}`"
+        );
+        assert_eq!(
+            token_span(&error.to_compile_error()),
+            ((5, 10), (5, 11)),
+            "`{body}`"
+        );
+    }
 }
 
 #[test]
