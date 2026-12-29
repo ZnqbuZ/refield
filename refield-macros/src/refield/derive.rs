@@ -1,7 +1,7 @@
 use darling::util::Override;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
-use syn::{Attribute, Field, Fields, Generics, Result};
+use syn::{Attribute, Error, Field, Fields, Generics, Result};
 
 use super::args::{FieldArgs, StructArgs, Thunk};
 use super::common::{
@@ -106,20 +106,36 @@ impl Schema {
     }
 
     /// Returns the schema of a struct with an invalid attribute. All fields get their values
-    /// from the method `invalid`, since it is not known what the user wants.
-    pub fn invalid(fields: &Fields, invalid: &Ident) -> Self {
-        Self {
-            fields: fields
-                .iter()
-                .enumerate()
-                .map(|(index, field)| FieldIr {
-                    member: member(field, index),
-                    r#ref: None,
-                    default: Some(DefaultValue::Helper(invalid.clone())),
-                    deprecated: is_deprecated(&field.attrs),
-                })
-                .collect(),
-        }
+    /// from one method, since it is not known what the user wants.
+    ///
+    /// The return type of this method contains the error. The compiler reports it there, and
+    /// nothing more about the constructions, because it does not check a value whose type
+    /// contains an error.
+    pub fn invalid(fields: &Fields, check: &Ident, error: Error) -> (Self, Vec<TokenStream>) {
+        let invalid = format_ident!("{check}_invalid", span = Span::mixed_site());
+        let error = error.into_compile_error();
+        (
+            Self {
+                fields: fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, field)| FieldIr {
+                        member: member(field, index),
+                        r#ref: None,
+                        default: Some(DefaultValue::Helper(invalid.clone())),
+                        deprecated: is_deprecated(&field.attrs),
+                    })
+                    .collect(),
+            },
+            vec![quote! {
+                #[doc(hidden)]
+                pub const fn #invalid(
+                    _: ::core::marker::PhantomData<Self>,
+                ) -> [(); { #error 0 }] {
+                    loop {}
+                }
+            }],
+        )
     }
 }
 

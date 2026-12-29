@@ -131,26 +131,8 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         UniqueId::new(&input.ident, &raw),
         span = Span::mixed_site()
     );
-    let (schema, helpers) =
-        Schema::extract(&data.fields, &input.attrs, &check).unwrap_or_else(|error| {
-            // Generates a method with the error in its return type, and lets every construction
-            // take the values of the fields from this method. The compiler reports the error in
-            // the method. It reports nothing more about the constructions, because it does not
-            // check a value whose type contains an error.
-            let invalid = format_ident!("{check}_invalid", span = Span::mixed_site());
-            let error = error.into_compile_error();
-            (
-                Schema::invalid(&data.fields, &invalid),
-                vec![quote! {
-                    #[doc(hidden)]
-                    pub const fn #invalid(
-                        _: ::core::marker::PhantomData<Self>,
-                    ) -> [(); { #error 0 }] {
-                        loop {}
-                    }
-                }],
-            )
-        });
+    let (schema, helpers) = Schema::extract(&data.fields, &input.attrs, &check)
+        .unwrap_or_else(|error| Schema::invalid(&data.fields, &check, error));
 
     Ok(DerivedStruct {
         attrs: input.attrs,
