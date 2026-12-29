@@ -1,7 +1,7 @@
 use darling::FromMeta;
 use darling::util::{Override, SpannedValue};
 use syn::parse::{Parse, ParseStream};
-use syn::{Expr, Meta, Path, Result, Token};
+use syn::{Expr, Meta, Result, Token, TypePath};
 
 use super::common::{Bounded, reread};
 
@@ -40,7 +40,7 @@ pub struct AliasArgs {
         default,
         with = |meta: &Meta| reread(&meta.require_name_value()?.value).map(Some)
     )]
-    pub r#as: Option<Path>,
+    pub r#as: Option<TypePath>,
 }
 
 #[derive(Debug, Default, FromMeta)]

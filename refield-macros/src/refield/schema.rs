@@ -1,9 +1,9 @@
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, quote};
 use syn::parse::{Parse, ParseStream};
-use syn::{Error, Member, Path, Result, Token, Type, TypePath};
+use syn::{Member, Result, Token};
 
-use super::common::{associated, bare, is_self, parse, qs};
+use super::common::{parse, qs};
 
 /// The default of a field.
 pub enum DefaultValue {
@@ -95,38 +95,4 @@ impl ToTokens for Schema {
         let Self { fields } = self;
         tokens.extend(quote! { #(#fields),* });
     }
-}
-
-/// Returns the path of the companion macro of `Type`, or `None` if `Type` is not the path of a
-/// struct or of a type alias, such as `()` or `<T as Trait>::Assoc`.
-pub fn nominal(Type: &Type) -> Option<Path> {
-    match Type {
-        Type::Path(TypePath {
-            qself: None, path, ..
-        }) => resolve(path).ok(),
-        // A type that comes from a fragment of a `macro_rules!`, such as `$ty:ty`, is in a
-        // group without visible delimiters.
-        Type::Group(group) => nominal(&group.elem),
-        _ => None,
-    }
-}
-
-/// Returns the path of the companion macro that has the schema named by `path`, such as the path
-/// after `as`. It has no generic arguments: `Model` for `Model<u8>`.
-///
-/// `Self` and an associated type are errors, because there is no macro with their name.
-pub fn resolve(path: &Path) -> Result<Path> {
-    if is_self(path) {
-        return Err(Error::new(
-            path.segments[0].ident.span(),
-            "cannot resolve struct schema from `Self` alone; use a concrete schema path after `as`",
-        ));
-    }
-    if let Some(segment) = associated(path) {
-        return Err(Error::new_spanned(
-            segment,
-            "schema path after `as` cannot be an associated type",
-        ));
-    }
-    Ok(bare(path))
 }

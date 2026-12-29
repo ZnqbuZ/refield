@@ -10,24 +10,19 @@ mod schema;
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
-use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{
-    Attribute, Data, DeriveInput, Error, Expr, Index, Item, Result, Stmt, Type, TypePath,
-    parse_quote, parse2,
+    Attribute, Data, DeriveInput, Error, Expr, Index, Item, Result, Stmt, Type, parse_quote, parse2,
 };
 
 use args::AliasArgs;
-use call::CallInput;
-use common::{
-    Errors, UniqueId, associated, attributed, bare, carried, carry, is_own, is_self, qs, read,
-    retain, turbofish,
-};
+use call::{CallInput, Callee};
+use common::{Errors, UniqueId, attributed, carried, carry, is_own, qs, read, retain, turbofish};
 use companion::Companion;
 use construct::{ConstructInput, PreparedConstruct};
 use context::Context;
 use derive::DerivedStruct;
-use schema::{Schema, nominal, resolve};
+use schema::Schema;
 
 /// The name of the attribute that configures the macros, as in `#[refield(default)]`.
 const NAME: &str = "refield";
@@ -48,20 +43,27 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
         }
         Ok(Item::Type(alias)) => {
             let AliasArgs { r#as } = read(args, &mut errors);
-            // `as = Self` is an error here already, and not only where the alias is
-            // constructed. The generic arguments in `as = Target<u32>` are not needed: the
-            // struct literal is written with the alias, and a macro has none.
+            // The generic arguments in `as = Target<u32>` are not needed: the struct literal is
+            // written with the alias, and a macro has none. If there is an error in the
+            // arguments, the target may be missing because of it, so only the first error is
+            // reported.
             let Target = r#as
-                .and_then(|path| errors.handle(resolve(&path)))
-                .or_else(|| nominal(&alias.ty));
-            // If there was an error in the arguments, the target may be missing because of it.
-            if Target.is_none() && errors.is_empty() {
-                errors.push(Error::new_spanned(
-                    &alias.ty,
-                    "`refieldable` type aliases must alias a struct or type alias path, \
-                    or specify `#[refieldable(as = Schema)]`",
-                ));
-            }
+                .map(Type::Path)
+                .iter()
+                .chain([&*alias.ty])
+                .find_map(|Type| match Callee::new(Type) {
+                    Some(Callee::Companion(path)) => Some(path),
+                    _ => {
+                        if errors.is_empty() {
+                            errors.push(Error::new_spanned(
+                                Type,
+                                "`refieldable` type aliases must alias a struct or type alias path, \
+                                or specify `#[refieldable(as = Schema)]`",
+                            ));
+                        }
+                        None
+                    }
+                });
             // Calls the companion macro of the target. This passes its schema to `companion!`,
             // which generates the companion macro of the alias. The call stands next to the
             // alias, so the path of the target only has to be valid there, and not where the
@@ -151,81 +153,28 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
 pub fn call(input: TokenStream) -> Result<TokenStream> {
     let CallInput {
         Requested,
-        r#as,
+        Schema,
         body,
     } = parse2(input)?;
-
-    // `construct!` calls methods of the type, as in `Model::<u8>::method()`, where generic
-    // arguments need the `::`.
-    let Requested = turbofish(Requested);
-
-    let (Target, Constructor) = match r#as {
-        // The struct literal is written with the schema, because `<T as Trait>::Assoc { ... }`
-        // is unstable (E0658) and `T::Assoc { ... }` is ambiguous (E0223). Whether both are the
-        // same type is checked with `Requested`.
-        Some(path) => (resolve(&path)?, path),
-        // `Self` does not say which struct it is. But `#[refieldable]` on an `impl` block
-        // defines a macro next to the block that knows, so the construction is passed on to
-        // this macro. If there is no such block, the compiler reports that it cannot find the
-        // macro. That is why the name of the macro says what is missing.
-        None => {
-            let segments = &Requested.path.segments;
-            // What the macro is asked for: `@self`, or `@assoc` for the associated type in
-            // `Self::Assoc`, `Self::Assoc::<Args>`, or `<Self as Trait>::Assoc`. The macro knows
-            // the associated types of the block by their names. `Trait` is not compared with
-            // the trait of the block, because it may be imported under another name. If it
-            // really is another trait, the macro may use the schema of the wrong struct. That
-            // is an error, because `Requested` does not have the method that identifies this
-            // struct.
-            if let Some((arm, segment)) = match &Requested.qself {
-                None if is_self(&Requested.path) => Some((quote! { @self }, &segments[0])),
-                None => (segments.len() == 2
-                    && segments[0].ident == "Self"
-                    && segments[0].arguments.is_none())
-                .then(|| (quote! { @assoc }, &segments[1])),
-                Some(qself) => match &*qself.ty {
-                    Type::Path(Type) => (Type.qself.is_none()
-                        && Type.path.is_ident("Self")
-                        && qself.position >= 1
-                        && segments.len() == qself.position + 1)
-                        .then(|| (quote! { @assoc }, &segments[qself.position])),
-                    _ => None,
-                },
-            } {
-                let name = segment.ident.unraw();
-                return Ok(qs! { name.span() =>
-                    __refield_self_requires_a_refieldable_impl! {
-                        #arm
-                        #name,
-                        (#Requested),
-                        #body
-                    }
-                });
-            }
-            if Requested.qself.is_some() || associated(&Requested.path).is_some() {
-                return Err(Error::new_spanned(
-                    Requested,
-                    "associated types require an explicit schema `refield!(<Type as Trait>::Assoc as Schema { ... })` or an enclosing `#[refieldable] impl` block",
-                ));
-            }
-            (bare(&Requested.path), Requested.path.clone())
-        }
+    let Some(callee) = Callee::new(&Type::Path(Schema.clone())) else {
+        return Err(Error::new_spanned(
+            Schema,
+            "associated types require an explicit schema `refield!(<Type as Trait>::Assoc as Schema { ... })` or an enclosing `#[refieldable] impl` block",
+        ));
     };
-
-    // The path of the struct literal, which is an expression as well.
-    let Constructor = turbofish(TypePath {
-        attrs: Vec::new(),
-        qself: None,
-        path: Constructor,
-    });
-
-    Ok(quote! {
-        #Target! {
-            @__refield_call
-            (#Requested),
-            (#Constructor),
-            #body
-        }
+    // `construct!` calls methods of the type, as in `Model::<u8>::method()`, where generic
+    // arguments need the `::`. The struct literal is written with the schema, because
+    // `<T as Trait>::Assoc { ... }` is unstable (E0658) and `T::Assoc { ... }` is ambiguous
+    // (E0223). Whether both are the same type is checked with `Requested`.
+    let (Requested, Constructor) = (turbofish(Requested), turbofish(Schema));
+    let call = quote! { (#Requested), (#Constructor), #body };
+    Ok(match callee {
+        Callee::Companion(path) => quote! { #path! { @__refield_call #call } },
+        // If there is no annotated block, the compiler reports that it cannot find the macro.
+        // That is why the name of the macro says what is missing.
+        Callee::Context(name) => qs! { name.span() =>
+            __refield_self_requires_a_refieldable_impl! { #name #call }
+        },
     })
 }
 
@@ -328,7 +277,7 @@ pub fn prepare(input: TokenStream) -> Result<TokenStream> {
             retain(&mut block, |attr| reject(attr, "inside an `impl` block"));
 
             let context = Context::new(&item);
-            if context.Target.is_none() && context.assoc.is_empty() {
+            if context.types.is_empty() {
                 errors.push(Error::new_spanned(
                     &item.self_ty,
                     "`refieldable` `impl` blocks require a nominal target `Self` type \

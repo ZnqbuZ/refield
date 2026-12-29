@@ -285,13 +285,15 @@ fn impls_reject_refield_attributes() {
 
 #[test]
 fn impls_without_nominal_paths_are_rejected() {
-    assert_error(
-        expand_refieldable(
-            TokenStream::new(),
-            quote! { impl Trait for () { fn sample() {} } },
-        ),
-        "require a nominal target `Self` type or associated type definitions",
-    );
+    for item in [
+        quote! { impl Trait for () { fn sample() {} } },
+        quote! { impl Trait for () { type Output = Self; } },
+    ] {
+        assert_error(
+            expand_refieldable(TokenStream::new(), item),
+            "require a nominal target `Self` type or associated type definitions",
+        );
+    }
 }
 
 #[test]
@@ -314,13 +316,54 @@ fn an_associated_type_is_enough_for_an_impl() {
         "expected a local context macro, got `{output}`"
     );
     assert!(
+        output.contains("(Config $ Requested") && !output.contains("(Self $ Requested"),
+        "the macro knows `Config`, but not `Self`, which is no struct: `{output}`"
+    );
+    assert!(
+        output.contains("cannot resolve struct schema from `Self` when the `impl` target type"),
+        "a construction of `Self` gets an error that says so: `{output}`"
+    );
+    assert!(
         output.contains("Target ! { @ __refield_call"),
-        "the `@assoc` arm forwards to the schema's companion macro: `{output}`"
+        "the macro forwards to the schema's companion macro: `{output}`"
     );
     assert!(
         output.contains("const _ : () = {"),
         "expected the impl to be wrapped in an anonymous const: `{output}`"
     );
+}
+
+#[test]
+fn a_type_that_leads_to_no_struct_is_left_out() {
+    let output = expand_refieldable(
+        TokenStream::new(),
+        quote! {
+            impl Trait for Target {
+                type Output = Self;
+                type Chained = Self::Output;
+                type Same = <Self as Other>::Same;
+                type First = <Self as Other>::Second;
+                type Second = <Self as Other>::First;
+                type Unknown = <Self as Other>::Elsewhere;
+            }
+        },
+    )
+    .expect("the block is for a struct")
+    .to_string();
+    for (name, known) in [
+        ("Self", true),
+        ("Output", true),
+        ("Chained", true),
+        // The macro finds types by their names alone. So these types of another trait lead back
+        // to themselves, or to a type that the block does not define.
+        ("Same", false),
+        ("First", false),
+        ("Second", false),
+        ("Unknown", false),
+    ] {
+        let arm = format!("({name} $ Requested");
+        assert_eq!(output.contains(&arm), known, "`{name}`: `{output}`");
+    }
 }
 
 #[test]
@@ -351,8 +394,8 @@ fn an_impl_resolves_every_form_of_an_associated_type() {
         "the `Self::Config` invocation must stay intact: `{output}`"
     );
     assert!(
-        output.contains("@ assoc Config"),
-        "expected a single `@assoc` arm for both spellings: `{output}`"
+        output.contains("(Config $ Requested"),
+        "expected a single arm for both spellings: `{output}`"
     );
     assert!(
         output.contains("Target ! { @ __refield_call"),
@@ -408,7 +451,7 @@ fn an_invalid_argument_leaves_the_others_alone() {
         (
             quote! { as = Self },
             &nominal,
-            "cannot resolve struct schema from `Self` alone",
+            "`refieldable` type aliases must alias a struct",
             "Target!{@__refield_alias",
         ),
         (
@@ -420,7 +463,7 @@ fn an_invalid_argument_leaves_the_others_alone() {
         // The missing target is not reported, because the invalid argument may be what names
         // it.
         (quote! { as = 5 }, &alias, "expected identifier", "Assoc;"),
-        (quote! { as = Self }, &alias, "cannot resolve", "Assoc;"),
+        (quote! { as = Self }, &alias, "`refieldable` type", "Assoc;"),
         (quote! { as = }, &alias, "unexpected end of input", "Assoc;"),
     ] {
         let error = proc(args.clone(), input).unwrap_err();
@@ -465,16 +508,8 @@ fn call_defers_bare_self_to_the_type_checker() {
         "expected the context macro, got `{output}`"
     );
     assert!(
-        output.contains("@ self"),
-        "expected the `@self` arm, got `{output}`"
-    );
-}
-
-#[test]
-fn call_rejects_bare_self_as_schema() {
-    assert_error(
-        call(quote! { Self as Self { ..raw } }),
-        "cannot resolve struct schema from `Self` alone",
+        output.contains("{ Self (Self) , (Self) ,"),
+        "expected the name, the type, and the path of the literal, got `{output}`"
     );
 }
 
@@ -1261,15 +1296,6 @@ fn call_rejects_trailing_tokens_after_the_body() {
     );
 }
 
-#[test]
-fn call_rejects_associated_types_in_the_schema_position() {
-    let message = error_message(call(quote! { Alias as Type::<T>::Assoc { ..raw } }));
-    assert!(
-        message.contains("schema path after `as` cannot be an associated type"),
-        "got `{message}`"
-    );
-}
-
 // -----------------------------------------------------------------------
 // Defaults that are `const`, and attributes of structs
 // -----------------------------------------------------------------------
@@ -1530,23 +1556,18 @@ fn type_alias_and_impl_diagnostic_spans() {
 
 #[test]
 fn type_alias_as_path_is_validated_at_the_definition_site() {
-    for (args, expected) in [
-        (
-            "as = Self",
-            "cannot resolve struct schema from `Self` alone; use a concrete schema path after `as`",
-        ),
-        (
-            "as = Type::<T>::Assoc",
-            "schema path after `as` cannot be an associated type",
-        ),
-    ] {
+    for args in ["as = Self", "as = Self::Assoc", "as = Type::<T>::Assoc"] {
         let error = proc(
             parse_fixture(args),
             &parse_fixture("type Alias = <T as Trait>::Assoc;\n"),
         )
         .unwrap_err();
         assert_eq!(error_count(&error), 1);
-        assert_eq!(error.to_string(), expected);
+        assert_eq!(
+            error.to_string(),
+            "`refieldable` type aliases must alias a struct or type alias path, \
+            or specify `#[refieldable(as = Schema)]`"
+        );
     }
 
     // The path of the companion macro has no generic arguments, even if the schema has some.
@@ -1574,8 +1595,9 @@ fn type_alias_as_is_read_as_a_path() {
         // something else.
         (
             "as = <T as Trait>::Assoc",
-            "expected identifier",
-            ((1, 5), (1, 6)),
+            "`refieldable` type aliases must alias a struct or type alias path, \
+            or specify `#[refieldable(as = Schema)]`",
+            ((1, 5), (1, 24)),
         ),
         ("as = [u8; 3]", "expected identifier", ((1, 5), (1, 6))),
     ] {
@@ -1785,19 +1807,13 @@ fn call_and_construct_diagnostic_spans() {
         "the whole constructor path is highlighted"
     );
 
-    let error = call(parse_fixture("Self as Self { ..raw }")).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "cannot resolve struct schema from `Self` alone; use a concrete schema path after `as`"
-    );
-    assert_eq!(token_span(&error.to_compile_error()), ((1, 8), (1, 12)));
-
     let error = call(parse_fixture("Alias as Type::<T>::Assoc { ..raw }")).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "schema path after `as` cannot be an associated type"
+    assert!(
+        error
+            .to_string()
+            .starts_with("associated types require an explicit schema"),
     );
-    assert_eq!(token_span(&error.to_compile_error()), ((1, 9), (1, 18)));
+    assert_eq!(token_span(&error.to_compile_error()), ((1, 9), (1, 25)));
 }
 
 #[test]
@@ -1993,27 +2009,6 @@ fn the_output_names_no_path_to_the_crate() {
         assert!(output.contains(name), "`{output}`");
     }
     assert!(!output.contains("refield::"), "`{output}`");
-}
-
-#[test]
-fn non_nominal_self_reports_a_missing_context_rather_than_resolving() {
-    let output = expand_refieldable(
-        TokenStream::new(),
-        quote! {
-            impl Trait for () {
-                type Config = Target;
-                fn build() -> Self::Config {
-                    refield!(Self::Config { ..raw })
-                }
-            }
-        },
-    )
-    .expect("associated type definitions are enough")
-    .to_string();
-    assert!(
-        output.contains("cannot resolve struct schema from `Self` when the `impl` target type"),
-        "the `@self` arm must degrade to a clear diagnostic: `{output}`"
-    );
 }
 
 // -----------------------------------------------------------------------

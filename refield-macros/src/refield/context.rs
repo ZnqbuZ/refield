@@ -1,32 +1,48 @@
 use proc_macro2::{Ident, TokenStream};
-use quote::{ToTokens, quote};
+use quote::{ToTokens, format_ident, quote};
+use std::collections::BTreeMap;
 use syn::ext::IdentExt;
 use syn::{ImplItem, ItemImpl, Path};
 
-use super::schema::nominal;
+use super::call::Callee;
 
 /// Generates the macro that `refield!(Self { ... })` and `refield!(Self::Assoc { ... })` call
 /// in an `impl` block with `#[refieldable]`. The macro is defined next to the block, where only
 /// the code in the block can use it.
 pub struct Context {
-    /// The companion macro of the type that the block is for, or `None` if this type is not the
-    /// path of a struct or of a type alias, such as `()`.
-    pub Target: Option<Path>,
-    /// The names of the associated types in the block, each with the companion macro of its
-    /// type.
-    pub assoc: Vec<(Ident, Path)>,
+    /// The types of the block, each with the path of its companion macro. The names are `Self`
+    /// and those of the associated types. A type without a companion macro, such as `()`, is
+    /// left out.
+    pub types: BTreeMap<Ident, Path>,
 }
 
 impl Context {
     pub fn new(item: &ItemImpl) -> Self {
+        let callees = item
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ImplItem::Type(item) => Some((item.ident.unraw(), Callee::new(&item.ty)?)),
+                _ => None,
+            })
+            .chain(Callee::new(&item.self_ty).map(|callee| (format_ident!("Self"), callee)))
+            .collect::<BTreeMap<_, _>>();
         Self {
-            Target: nominal(&item.self_ty),
-            assoc: item
-                .items
+            types: callees
                 .iter()
-                .filter_map(|item| match item {
-                    ImplItem::Type(item) => Some((item.ident.unraw(), nominal(&item.ty)?)),
-                    _ => None,
+                .filter_map(|(name, mut callee)| {
+                    // Follows definitions by other types of the block, such as
+                    // `type Output = Self`. The types are found by their names alone, so
+                    // `type Config = <Self as Base>::Config`, which is a type of another trait,
+                    // leads back to itself. After as many steps as there are types, every
+                    // definition has either ended or led in a circle.
+                    for _ in &callees {
+                        match callee {
+                            Callee::Companion(path) => return Some((name.clone(), path.clone())),
+                            Callee::Context(other) => callee = callees.get(other)?,
+                        }
+                    }
+                    None
                 })
                 .collect(),
         }
@@ -35,49 +51,31 @@ impl Context {
 
 impl ToTokens for Context {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        let Self { Target, assoc } = self;
-        // A call of the companion macro `Target`, like `refield!` generates it for a struct
-        // that is named in the construction.
-        let call = |Target, Constructor: &dyn ToTokens| {
+        let Self { types } = self;
+        let arms = types.iter().map(|(name, path)| {
+            // The struct literal is written with `Self` if the user has written it. But
+            // `<Self as Trait>::Assoc { ... }` is unstable (E0658), so for an associated type,
+            // the literal is written with the type that defines it.
+            let Constructor = if name == "Self" {
+                quote! { $Constructor }
+            } else {
+                quote! { (#path) }
+            };
             quote! {
-                #Target! {
-                    @__refield_call
-                    ($($Requested)+),
-                    (#Constructor),
-                    { $($body)* }
-                }
-            }
-        };
-        let this = match Target {
-            Some(Target) => {
-                let call = call(Target, &quote! { $Constructor });
-                quote! {
-                    (@self $Constructor:ident, ($($Requested:tt)+), { $($body:tt)* }) => {
-                        #call
-                    };
-                }
-            }
-            None => quote! {
-                (@self $($rest:tt)*) => {
-                    ::core::compile_error!(
-                        "cannot resolve struct schema from `Self` when the `impl` target type is not a struct or type alias path"
-                    )
-                };
-            },
-        };
-        let assoc = assoc.iter().map(|(key, Target)| {
-            let call = call(Target, Target);
-            quote! {
-                (@assoc #key, ($($Requested:tt)+), { $($body:tt)* }) => {
-                    #call
+                (#name $Requested:tt, $Constructor:tt, $body:tt) => {
+                    #path! { @__refield_call $Requested, #Constructor, $body }
                 };
             }
         });
         tokens.extend(quote! {
             macro_rules! __refield_self_requires_a_refieldable_impl {
-                #this
-                #(#assoc)*
-                (@assoc $($rest:tt)*) => {
+                #(#arms)*
+                (Self $($call:tt)*) => {
+                    ::core::compile_error!(
+                        "cannot resolve struct schema from `Self` when the `impl` target type is not a struct or type alias path"
+                    )
+                };
+                ($($call:tt)*) => {
                     ::core::compile_error!(
                         "cannot resolve associated type schema from `Self::Assoc` or `<Self as Trait>::Assoc`; define the associated type in this `#[refieldable] impl` block or specify `as Schema`"
                     )

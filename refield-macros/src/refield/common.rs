@@ -21,8 +21,7 @@ use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     Attribute, Block, Data, DeriveInput, Error, Expr, Field, Index, Item, Member, Meta, MetaList,
-    Path, PathArguments, PathSegment, Result, Stmt, Token, Type, TypePath, WherePredicate,
-    parse_str, parse2,
+    Path, PathArguments, Result, Stmt, Token, Type, TypePath, WherePredicate, parse_str, parse2,
 };
 use unicode_ident::is_xid_continue;
 
@@ -482,19 +481,15 @@ impl ToStringExt for Member {
     }
 }
 
-/// Whether `path` is exactly `Self`.
-pub fn is_self(path: &Path) -> bool {
-    path.segments.len() == 1 && path.segments[0].ident == "Self"
-}
-
-/// Returns the first segment of `path` that has generic arguments, but not the last segment. If
-/// there is one, the path is an associated type, such as `Model<u8>::Config`, because modules
-/// have no generic arguments.
-pub fn associated(path: &Path) -> Option<&PathSegment> {
+/// Whether `path` is an associated type, such as `Self::Config` or `Model<u8>::Config`. The path
+/// of a struct has neither `Self` nor generic arguments in front of its last segment, because
+/// these belong to a type, and not to a module.
+pub fn is_associated(path: &Path) -> bool {
     path.segments
         .iter()
-        .take(path.segments.len().saturating_sub(1))
-        .find(|segment| !segment.arguments.is_none())
+        .rev()
+        .skip(1)
+        .any(|segment| segment.ident == "Self" || !segment.arguments.is_none())
 }
 
 /// Returns `path` without the generic arguments at its end, such as `Model` for `Model<u8>`.

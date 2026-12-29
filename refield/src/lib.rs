@@ -1054,7 +1054,8 @@
 //!
 //! On an [`#[refieldable]`](refieldable) `impl` block, the associated types defined in the same
 //! block are collected, so `refield!(Self::Assoc { ... })` and `refield!(<Self as Trait>::Assoc { ... })`
-//! both resolve without an explicit `as`:
+//! both resolve without an explicit `as`. This includes types that the block defines by other types
+//! of the block, such as `type Output = Self`:
 //!
 //! ```rust
 //! use refield::{Refield, refield, refieldable};

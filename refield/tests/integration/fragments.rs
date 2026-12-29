@@ -70,6 +70,12 @@ mod type_fragments {
         fn build(self) -> Self::Output;
     }
 
+    macro_rules! build {
+        ($Type:ty, $raw:expr) => {
+            refield!(<$Type as Build>::Output { ..$raw })
+        };
+    }
+
     macro_rules! annotate {
         ($Type:ty) => {
             #[refieldable]
@@ -87,7 +93,7 @@ mod type_fragments {
                 type Output = $Type;
 
                 fn build(self) -> Self::Output {
-                    refield!(Self::Output { ..self })
+                    build!(Self, self)
                 }
             }
 

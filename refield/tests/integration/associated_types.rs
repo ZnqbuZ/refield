@@ -304,6 +304,65 @@ fn refieldable_impl_expands_two_live_cfg_candidates() {
 }
 
 // ---------------------------------------------------------------------------
+// Associated types that are defined by `Self`
+// ---------------------------------------------------------------------------
+
+/// An associated type can be `Self`, or another type of the block. After `as`, these types can
+/// be written as well.
+mod types_of_the_block {
+    use refield::{Refield, refield, refieldable};
+    use std::ops::Add;
+
+    #[derive(Refield, Debug, PartialEq)]
+    struct Point<T> {
+        x: T,
+        y: T,
+    }
+
+    #[refieldable]
+    impl<T: Add<Output = T>> Add for Point<T> {
+        type Output = Self;
+
+        fn add(self, other: Self) -> Self::Output {
+            refield!(Self::Output {
+                x: self.x + other.x,
+                y: self.y + other.y,
+            })
+        }
+    }
+
+    trait Shape {
+        type Corner;
+        type Center;
+        fn corner(self) -> Self::Corner;
+        fn center(&self) -> Self::Center;
+    }
+
+    #[refieldable]
+    impl Shape for Point<u8> {
+        type Corner = Self::Center;
+        type Center = Point<u8>;
+
+        fn corner(self) -> Self::Corner {
+            let corner = refield!(<Self>::Corner { ..self });
+            refield!(Point<u8> as Self { ..corner })
+        }
+
+        fn center(&self) -> Self::Center {
+            refield!(Point<u8> as Self::Corner { y: 0, ..self })
+        }
+    }
+
+    #[test]
+    fn they_are_found_through_each_other() {
+        let point = || Point { x: 1, y: 2 };
+        assert_eq!(point() + point(), Point { x: 2, y: 4 });
+        assert_eq!(point().corner(), point());
+        assert_eq!(point().center(), Point { x: 1, y: 0 });
+    }
+}
+
+// ---------------------------------------------------------------------------
 // A trait that is imported under another name
 // ---------------------------------------------------------------------------
 
