@@ -223,10 +223,7 @@ pub fn read<Args: FromMeta + Default>(args: TokenStream, errors: &mut Errors) ->
 
 /// Whether `attr` is the attribute that configures the macros of this crate.
 pub fn is_own(attr: &Attribute) -> bool {
-    attr.path()
-        .segments
-        .last()
-        .is_some_and(|segment| segment.ident == NAME)
+    attr.path().is_ident(NAME)
 }
 
 /// Parses the attributes among `attrs` that configure the macros of this crate, as if their
@@ -315,15 +312,9 @@ pub fn carried(input: DeriveInput) -> Option<(Ident, Stmt)> {
     Some((input.ident, block.block.stmts.into_iter().next()?))
 }
 
-/// Whether `attrs` contains `#[deprecated]`. Only the last segment of a path matters, like for
-/// [`is_own`].
+/// Whether `attrs` contains `#[deprecated]`.
 pub fn is_deprecated(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        attr.path()
-            .segments
-            .last()
-            .is_some_and(|segment| segment.ident == "deprecated")
-    })
+    attrs.iter().any(|attr| attr.path().is_ident("deprecated"))
 }
 
 /// Returns the attributes among `attrs` that set lint levels, such as `#[allow(...)]`, for use
