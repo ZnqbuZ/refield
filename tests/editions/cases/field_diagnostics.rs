@@ -35,7 +35,29 @@ fn main() {
     // The field `a` has no default that `_` could stand for.
     #[cfg(no_default)]
     let _ = refield!(Target { raw.., a: _ });
+    // The value is missing, which the closing brace shows.
+    #[cfg(no_value)]
+    let _ = refield!(Target { raw.., a: });
+    // An error about the whole construction is not at the definition of the struct.
+    #[cfg(wrong_result)]
+    let _: u8 = refield!(Target { ..raw });
     let target = refield!(Target { raw.., a: 3 });
     assert_eq!((target.a, target.b), (3, 2));
     println!("field_diagnostics ok");
+}
+
+trait Build {
+    type Output;
+    fn build() -> Self::Output;
+}
+
+/// If a field is missing, the error is not at the definition of the associated type.
+#[cfg(missing_in_impl)]
+#[refield::refieldable]
+impl Build for Raw {
+    type Output = Target;
+
+    fn build() -> Self::Output {
+        refield!(<Self as Build>::Output { a: 1 })
+    }
 }

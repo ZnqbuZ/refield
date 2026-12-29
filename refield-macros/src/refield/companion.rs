@@ -53,29 +53,18 @@ impl ToTokens for Companion {
             span = Span::mixed_site().located_at(span)
         );
         let arms = {
-            // The call of `construct!`. The arms only differ in the type of the value and in
-            // the path of the struct literal.
-            let construct = |Requested: &dyn ToTokens, Constructor: &dyn ToTokens| {
-                qs! { span =>
-                    $crate::construct! {
-                        #check,
-                        [ #schema ],
-                        (#Requested),
-                        (#Constructor),
-                        { $($body)* }
-                    }
-                }
+            // The call of `construct!`. The arms only differ in what follows the schema: the
+            // type of the value, the path of the struct literal, and the body.
+            let construct = |call| {
+                qs! { span => $crate::construct! { #check, [ #schema ], #call } }
             };
-            let call = construct(
-                &qs! { span => $($Requested)+ },
-                &qs! { span => $($Constructor)+ },
-            );
-            let direct = construct(ident, ident);
+            let call = construct(qs! { span => $($call)* });
+            let direct = construct(qs! { span => (#ident), (#ident), { $($body)* } });
 
             // The arms are for `refield!(Target { ... })`, for `#[refieldable]` on an alias of the
             // type, and for `Target! { ... }`.
             qs! { span =>
-                (@__refield_call ($($Requested:tt)+), ($($Constructor:tt)+), { $($body:tt)* }) => {
+                (@__refield_call $($call:tt)*) => {
                     #call
                 };
                 (@__refield_alias ($($vis:tt)*), $ident:tt) => {

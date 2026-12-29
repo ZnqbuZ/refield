@@ -1,5 +1,5 @@
 use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
-use quote::{ToTokens, format_ident, quote};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use std::collections::HashSet;
 use syn::parse::discouraged::Speculative;
 use syn::parse::{Parse, ParseStream};
@@ -107,8 +107,9 @@ pub struct ConstructInput {
     /// [`DerivedStruct`](super::derive::DerivedStruct).
     check: Ident,
     schema: Schema,
-    /// The type of the value, as the user has written it.
-    Requested: TokenStream,
+    /// The type of the value, as the user has written it. It is in parentheses, which have the
+    /// location of the whole `refield!(...)`.
+    Requested: Group,
     /// The path of the struct literal.
     Constructor: TokenStream,
     pub body: ConstructBody,
@@ -127,6 +128,14 @@ impl ConstructInput {
             Constructor,
             body,
         } = self;
+        // The parentheses around the type belong to `refield!`, which the user has called. So does
+        // the generated code that errors point to: the code that reads the source, and the braces
+        // of the literal. Its locations are in the code of the user. If one of them is in a macro
+        // of another crate, the compiler shows the call of the macro that the code belongs to
+        // instead. For code of `construct!`, this would be the definition of the struct, which is
+        // the location of the companion macro.
+        let outer = Requested.span();
+        let Requested = Requested.stream();
 
         // The argument for all methods of the struct, a `PhantomData` of the struct. The call
         // of `check` on the requested type determines its generic arguments. The methods that
@@ -138,6 +147,23 @@ impl ConstructInput {
         // the future would not be `Send` for a struct that is not.
         let marker = format_ident!("__refield_marker", span = Span::mixed_site());
         let base = format_ident!("__refield_base", span = Span::mixed_site());
+
+        // The path of the literal may come from the definition of an associated type. But an
+        // error about the literal, such as a missing field, has to point to the type that the
+        // user has written, so the path starts and ends there. The tokens in between stay where
+        // they are, because the compiler would report an error in a generic argument once for
+        // each location.
+        let Constructor = {
+            let (first, last) = ends(&Requested);
+            let mut path = Constructor.clone().into_iter().collect::<Vec<_>>();
+            if let Some(tree) = path.last_mut() {
+                tree.set_span(tree.span().located_at(last));
+            }
+            if let Some(tree) = path.first_mut() {
+                tree.set_span(tree.span().located_at(first));
+            }
+            path.into_iter().collect::<TokenStream>()
+        };
 
         // How the fields read the source:
         //
@@ -156,13 +182,8 @@ impl ConstructInput {
                 // that reads a field starts with the location of the first token of the source,
                 // and ends with that of the last one.
                 let (open, close) = {
-                    let mut spans = source.to_token_stream().into_iter().map(|tree| tree.span());
-                    let first = spans.next().unwrap_or_else(Span::call_site);
-                    let mixed = Span::mixed_site();
-                    (
-                        mixed.located_at(first),
-                        mixed.located_at(spans.last().unwrap_or(first)),
-                    )
+                    let (first, last) = ends(source);
+                    (outer.located_at(first), outer.located_at(last))
                 };
                 let parens = |tokens| {
                     let mut group = Group::new(Delimiter::Parenthesis, tokens);
@@ -181,7 +202,10 @@ impl ConstructInput {
                     // A value is also bound if no field reads it. So it is always evaluated
                     // once, before every field, and the rest of it is dropped at the end of the
                     // construction.
-                    let local = format_ident!("__refield_source", span = open);
+                    let local = format_ident!(
+                        "__refield_source",
+                        span = Span::mixed_site().located_at(open)
+                    );
                     (
                         None,
                         Some(quote! { let #local = #source; }),
@@ -238,13 +262,13 @@ impl ConstructInput {
                         None => self.default(&marker, field)?,
                         Some(((source, close), r#ref)) => {
                             let read = {
-                                let r#ref = r#ref.then(|| qs! { source.span() => & });
+                                let r#ref = r#ref.then(|| quote_spanned! { source.span() => & });
                                 let mut member = member.clone();
                                 match &mut member {
                                     Member::Named(ident) => ident.set_span(*close),
                                     Member::Unnamed(index) => index.span = *close,
                                 }
-                                qs! { *close => #r#ref #source.#member }
+                                quote_spanned! { *close => #r#ref #source.#member }
                             };
                             // If the field of the source has the wrong type, the error points
                             // to the source, where the name of the field is missing. But for
@@ -255,7 +279,7 @@ impl ConstructInput {
                             // the source, where the compiler reports a lifetime that is too
                             // short.
                             let identity = qs! { member.span() => ::core::convert::identity };
-                            qs! { *close => (#identity)(#read) }
+                            quote_spanned! { *close => (#identity)(#read) }
                         }
                     };
                     Some(qs! { member.span() =>
@@ -322,6 +346,12 @@ impl ConstructInput {
             .iter()
             .all(Option::is_some)
             .then(|| quote! { ..#base });
+        let literal = quote_spanned! { outer =>
+            #Constructor {
+                #(#fields,)*
+                #update
+            }
+        };
         // The edition of the braces decides how long the temporaries in the last expression of
         // a block live. These braces belong to this crate, which uses Rust 2021. So the
         // temporaries live to the end of the statement of the user, like in a struct literal
@@ -330,7 +360,7 @@ impl ConstructInput {
         // Clippy always reports `..base`, because the literal contains every field. The `allow`
         // is on an inner block, since the statements in front of it contain the source, which
         // is code of the user.
-        qs! { Span::call_site() =>
+        qs! { outer =>
             {
                 let #marker = ::core::marker::PhantomData;
                 let #base;
@@ -342,10 +372,7 @@ impl ConstructInput {
                 #bind
                 #[allow(clippy::needless_update)]
                 {
-                    #Constructor {
-                        #(#fields,)*
-                        #update
-                    }
+                    #literal
                 }
             }
         }
@@ -353,7 +380,7 @@ impl ConstructInput {
 
     /// Returns the code for the default of `field`, or `None` if the field has no default.
     fn default(&self, marker: &Ident, field: &FieldIr) -> Option<TokenStream> {
-        let Requested = &self.Requested;
+        let Requested = self.Requested.stream();
         Some(match field.default.as_ref()? {
             DefaultValue::Trait(span) => qs! { *span => ::core::default::Default::default() },
             DefaultValue::Helper(helper) => qs! { helper.span() => #Requested::#helper(#marker) },
@@ -366,11 +393,27 @@ impl Parse for ConstructInput {
         parse!(input =>
             check: Ident,
             [schema: Schema],
-            (Requested: TokenStream),
+            Requested: Group,
             (Constructor: TokenStream),
             {body: ConstructBody},
         )
     }
+}
+
+/// Returns the locations of the first and the last token of `tokens`, for an error that reaches
+/// from one to the other.
+///
+/// The compiler cannot show an error that reaches from one file to another. This would happen if
+/// the first token is in a macro of the user, and the last one in the call of this macro. Both
+/// locations are then the location of the first token.
+fn ends(tokens: impl ToTokens) -> (Span, Span) {
+    let mut spans = tokens
+        .into_token_stream()
+        .into_iter()
+        .map(|tree| tree.span());
+    let first = spans.next().unwrap_or_else(Span::call_site);
+    let last = spans.last().filter(|last| last.file() == first.file());
+    (first, last.unwrap_or(first))
 }
 
 /// The input of `prepared!`: the indices of the entries that are left after the compiler has

@@ -1,9 +1,8 @@
-use proc_macro2::{Ident, TokenStream};
-use quote::quote_spanned;
+use proc_macro2::{Ident, TokenTree};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::token::Brace;
-use syn::{Path, Result, Token, Type, TypePath, braced};
+use syn::{Path, Result, Token, Type, TypePath};
 
 use super::common::{bare, is_associated};
 
@@ -15,7 +14,7 @@ pub struct CallInput {
     /// alias or an associated type that has no schema.
     pub Schema: TypePath,
     /// The body, together with its braces.
-    pub body: TokenStream,
+    pub body: TokenTree,
 }
 
 impl Parse for CallInput {
@@ -29,16 +28,14 @@ impl Parse for CallInput {
         if !input.peek(Brace) {
             return Err(input.error("expected `{` after type path"));
         }
-        let content;
-        let span = braced!(content in input).span.join();
-        let body = content.parse::<TokenStream>()?;
+        let body = input.parse()?;
         if !input.is_empty() {
             return Err(input.error("unexpected tokens after struct initialization body"));
         }
         Ok(Self {
             Requested,
             Schema,
-            body: quote_spanned! { span => { #body } },
+            body,
         })
     }
 }

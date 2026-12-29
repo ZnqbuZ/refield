@@ -144,3 +144,10 @@ struct Taking {
 fn take(closing: Closing) -> Taking {
     refield!(Taking { ..closing })
 }
+
+// The source starts with a token of a macro from another crate, and ends with a token of the call.
+// The error points to the call, and not to the struct.
+#[cfg(another_crate)]
+fn part(whole: (Raw, Wrong)) -> Target {
+    library2024::from_part!(Target, whole.1)
+}
