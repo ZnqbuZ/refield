@@ -189,32 +189,33 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
         // `rustc` reports the macro as missing, so its name is the diagnostic.
         None => {
             let segments = &Requested.path.segments;
-            // `Self::Assoc`, `Self::Assoc::<Args>`, and `<Self as Trait>::Assoc`
-            // name the same candidate and share one forwarding: the trait is
-            // not matched by name here. The candidate schema of the enclosing
-            // `impl` block is validated at compile time by the schema identity
-            // check on the *requested* type, so a renamed trait import resolves
-            // exactly like the written one, while `<Self as OtherTrait>::Assoc`
-            // is rejected unless its schema is named explicitly.
-            if let Some(Assoc) = match &Requested.qself {
+            // What the macro is asked for: `@self`, or `@assoc` for the associated type in
+            // `Self::Assoc`, `Self::Assoc::<Args>`, or `<Self as Trait>::Assoc`. The macro knows
+            // the associated types of the block by their names. `Trait` is not compared with
+            // the trait of the block, because it may be imported under another name. If it
+            // really is another trait, the macro may use the schema of the wrong struct. That
+            // is an error, because `Requested` does not have the method that identifies this
+            // struct.
+            if let Some((arm, segment)) = match &Requested.qself {
+                None if is_self(&Requested.path) => Some((quote! { @self }, &segments[0])),
                 None => (segments.len() == 2
                     && segments[0].ident == "Self"
                     && segments[0].arguments.is_none())
-                .then(|| &segments[1]),
+                .then(|| (quote! { @assoc }, &segments[1])),
                 Some(qself) => match &*qself.ty {
                     Type::Path(Type) => (Type.qself.is_none()
                         && Type.path.is_ident("Self")
                         && qself.position >= 1
                         && segments.len() == qself.position + 1)
-                        .then(|| &segments[qself.position]),
+                        .then(|| (quote! { @assoc }, &segments[qself.position])),
                     _ => None,
                 },
             } {
-                let key = Assoc.ident.unraw();
-                return Ok(qs! { key.span() =>
+                let name = segment.ident.unraw();
+                return Ok(qs! { name.span() =>
                     __refield_self_requires_a_refieldable_impl! {
-                        @assoc
-                        #key,
+                        #arm
+                        #name,
                         (#Requested),
                         #body
                     }
@@ -225,17 +226,6 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
                     Requested,
                     "associated types require an explicit schema `refield!(<Type as Trait>::Assoc as Schema { ... })` or an enclosing `#[refieldable] impl` block",
                 ));
-            }
-            if is_self(&Requested.path) {
-                let ident = &segments[0].ident;
-                return Ok(qs! { ident.span() =>
-                    __refield_self_requires_a_refieldable_impl! {
-                        @self
-                        #ident,
-                        (#Requested),
-                        #body
-                    }
-                });
             }
             (bare(&Requested.path), Requested.path.clone())
         }
