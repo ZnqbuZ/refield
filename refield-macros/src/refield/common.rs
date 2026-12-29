@@ -380,15 +380,15 @@ fn token(text: &str, span: Span) -> Result<TokenTree> {
     let mut token = parse_str::<TokenTree>(text)
         .map_err(|_| Error::new(span, format!("`{text}` is neither a name nor a number")))?;
     if let TokenTree::Ident(ident) = &mut token {
-        let is_raw = match text {
-            // These cannot be raw, so `rustc` judges whether they fit in.
-            "self" | "Self" | "super" | "crate" | "_" => false,
-            // `syn` does not know that this is a keyword since Rust 2024.
-            "gen" => true,
-            _ => parse_str::<Ident>(text).is_err(),
-        };
-        if is_raw {
-            *ident = Ident::new_raw(text, span);
+        match text {
+            // These cannot be raw identifiers. The compiler reports them if they are not
+            // allowed.
+            "self" | "Self" | "super" | "crate" | "_" => {}
+            // `gen` is a keyword since Rust 2024, which `syn` does not know.
+            _ if text == "gen" || parse_str::<Ident>(text).is_err() => {
+                *ident = Ident::new_raw(text, span);
+            }
+            _ => {}
         }
     }
     token.set_span(span);
