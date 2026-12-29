@@ -10,7 +10,7 @@ members = [
 
 [workspace.package]
 repository = "https://github.com/ZnqbuZ/refield"
-version = "0.3.1"
+version = "0.4.0"
 # Deliberately Rust 2021: the braces around a construction keep Rust 2021
 # tail-expression temporary scopes, wherever the macro is expanded. Move to
 # 2024 once `super let` is stable.
@@ -22,4 +22,4 @@ categories = ["rust-patterns", "development-tools::procedural-macro-helpers"]
 
 [workspace.dependencies]
 # Exact, because `refield` documents the macros.
-refield-macros = { version = "=0.3.1", path = "refield-macros" }
+refield-macros = { version = "=0.4.0", path = "refield-macros" }
