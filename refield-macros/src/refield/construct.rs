@@ -132,6 +132,10 @@ impl ConstructInput {
         // of `check` on the requested type determines its generic arguments. The methods that
         // return defaults get the same variable, so the compiler knows the generic arguments
         // there, even if the user has not written them.
+        //
+        // The type is `PhantomData<fn() -> Self>`, which is always `Send`. A written field can
+        // contain an `await`, and the future then holds this variable. With `PhantomData<Self>`,
+        // the future would not be `Send` for a struct that is not.
         let marker = format_ident!("__refield_marker", span = Span::mixed_site());
         let base = format_ident!("__refield_base", span = Span::mixed_site());
 

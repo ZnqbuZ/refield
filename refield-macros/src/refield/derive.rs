@@ -61,7 +61,7 @@ impl FieldIr {
                     #[inline(always)]
                     #(#lints)*
                     #[allow(private_interfaces, private_bounds)]
-                    #vis #konst fn #helper(_: ::core::marker::PhantomData<Self>) -> #Type
+                    #vis #konst fn #helper(_: ::core::marker::PhantomData<fn() -> Self>) -> #Type
                     where
                         #(#bounds,)*
                         (#Type): ::core::marker::Sized,
@@ -130,7 +130,7 @@ impl Schema {
             vec![quote! {
                 #[doc(hidden)]
                 pub const fn #invalid(
-                    _: ::core::marker::PhantomData<Self>,
+                    _: ::core::marker::PhantomData<fn() -> Self>,
                 ) -> [(); { #error 0 }] {
                     loop {}
                 }
@@ -183,7 +183,7 @@ impl ToTokens for DerivedStruct {
                 #[doc(hidden)]
                 #[inline(always)]
                 #[allow(private_interfaces, private_bounds)]
-                pub const fn #check(_: ::core::marker::PhantomData<Self>) -> Self
+                pub const fn #check(_: ::core::marker::PhantomData<fn() -> Self>) -> Self
                 where
                     Self: ::core::marker::Sized,
                 {

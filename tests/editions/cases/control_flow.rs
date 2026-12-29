@@ -58,6 +58,20 @@ async fn build() -> Pair {
     refield!(Pair { ready(Raw { a: 1, b: 2 }).await.., b: ready(30).await })
 }
 
+/// Only the first field can be sent to another thread.
+#[derive(Refield)]
+struct Local {
+    a: u32,
+    #[refield(default = std::rc::Rc::new(7))]
+    b: std::rc::Rc<u32>,
+}
+
+/// The default of `b` is evaluated after `a`, so nothing of `Local` exists during the `await`.
+async fn sum() -> u32 {
+    let local = refield!(Local { a: ready(1).await });
+    local.a + *local.b
+}
+
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
     let waker = std::task::Waker::noop();
     let mut context = std::task::Context::from_waker(waker);
@@ -81,5 +95,6 @@ fn main() {
     assert_eq!(first_over(2), Pair { a: 3, b: 0 });
     assert_eq!((PLACE, VALUE, BACK), (Pair { a: 15, b: 6 }, Pair { a: 20, b: 2 }, Pair { a: 8, b: 8 }));
     assert_eq!(block_on(assert_send(build())), Pair { a: 1, b: 30 });
+    assert_eq!(block_on(assert_send(sum())), 8);
     println!("control_flow ok");
 }
