@@ -4,24 +4,6 @@
 # compiler reports errors and lints.
 set -u
 cd "$(dirname "$0")"
-cases=(
-  source_borrows
-  attributed_fields
-  user_blocks
-  temporaries
-  evaluation_order
-  types_and_moves
-  control_flow
-  lints
-  field_diagnostics
-  post_value
-  source_diagnostics
-  target_diagnostics
-  invalid_attributes
-  keyword_names
-  for_entries
-  other_edition
-)
 # Each line is `cfg case expected`: with `--cfg cfg`, the case must not compile. The output of the
 # compiler must contain every part of `expected`, which are separated by ` && `, such as a message
 # or the position of an error as `file:line:column`. A part `!text` must not be in the output.
@@ -63,8 +45,9 @@ negatives=(
 )
 status=0
 for ed in 2021 2024; do
-  for case in "${cases[@]}"; do
-    if out=$(cargo run --offline -q -p "refield-editions-e$ed" --bin "${case}_e$ed" 2>&1); then
+  for case in cases/*.rs; do
+    case=$(basename "$case" .rs)
+    if out=$(cargo run --offline -q -p "refield-editions-e$ed" --bin "$case" 2>&1); then
       echo "pass  e$ed $case: $out"
     else
       echo "FAIL  e$ed $case"
@@ -74,7 +57,7 @@ for ed in 2021 2024; do
   done
   for neg in "${negatives[@]}"; do
     read -r cfg case expected <<<"$neg"
-    out=$(cargo rustc --offline -q -p "refield-editions-e$ed" --bin "${case}_e$ed" -- --cfg "$cfg" 2>&1)
+    out=$(cargo rustc --offline -q -p "refield-editions-e$ed" --bin "$case" -- --cfg "$cfg" 2>&1)
     code=$?
     found=$([ $code -ne 0 ] && echo yes)
     while IFS= read -r part; do
