@@ -1680,45 +1680,10 @@ pub use refield_macros::refield;
 /// an associated type that is one. So `impl Trait for ()` can be annotated, too. The attribute
 /// takes no arguments here.
 ///
-/// ## How the struct is found and checked
-///
-/// The attribute defines a hidden macro next to the block, and `refield!` calls this macro to find
-/// the struct. If there are several annotated blocks around the construction, it is the macro of
-/// the innermost one. The methods in the block are not changed, so other macros, such as
-/// `stringify!`, still see exactly what you have written.
-///
-/// The macro finds an associated type by its name alone. The name of the trait does not matter, so
-/// the trait can be imported under another name:
-///
-/// ```rust
-/// use refield::{Refield, refield, refieldable};
-///
-/// struct Raw { port: u16 }
-///
-/// #[derive(Refield, Debug, PartialEq)]
-/// struct ServiceConfig { port: u16 }
-///
-/// trait Service { type Config; fn build(raw: Raw) -> Self::Config; }
-/// struct Concrete;
-///
-/// use Service as Renamed;
-///
-/// #[refieldable]
-/// impl Renamed for Concrete {
-///     type Config = ServiceConfig;
-///
-///     fn build(raw: Raw) -> Self::Config {
-///         refield!(<Self as Renamed>::Config { port: raw.port + 1, ..raw })
-///     }
-/// }
-///
-/// assert_eq!(Concrete::build(Raw { port: 1 }), ServiceConfig { port: 2 });
-/// ```
-///
-/// This may find the wrong struct, if another trait has an associated type with the same name. That
-/// is always an error, because `refield!` checks that the requested type is the struct that it has
-/// found. Write the struct after `as` then:
-/// `refield!(<Self as OtherTrait>::Output as OtherSchema { ... })`.
+/// The attribute defines a hidden macro next to the block, and does not change the methods in it.
+/// The crate documentation explains
+/// [how this macro finds the struct](crate#how-the-struct-is-found-and-checked), for example if two
+/// traits have an associated type with the same name.
 pub use refield_macros::refieldable;
 
 // `cargo test --doc` compiles and runs the examples of the README as well.
