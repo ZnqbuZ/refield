@@ -3,8 +3,14 @@
 #![allow(non_snake_case)]
 
 use proc_macro::TokenStream;
+use syn::{Error, Result};
 
 mod refield;
+
+/// Returns the code that a macro generates, or its errors.
+fn output(result: Result<proc_macro2::TokenStream>) -> TokenStream {
+    result.unwrap_or_else(Error::into_compile_error).into()
+}
 
 #[proc_macro_attribute]
 pub fn refieldable(args: TokenStream, input: TokenStream) -> TokenStream {
@@ -13,16 +19,12 @@ pub fn refieldable(args: TokenStream, input: TokenStream) -> TokenStream {
 
 #[proc_macro_derive(Refield, attributes(refield))]
 pub fn derive(input: TokenStream) -> TokenStream {
-    refield::derive(input.into())
-        .unwrap_or_else(|error| error.to_compile_error())
-        .into()
+    output(refield::derive(input.into()))
 }
 
 #[proc_macro]
 pub fn refield(input: TokenStream) -> TokenStream {
-    refield::call(input.into())
-        .unwrap_or_else(|error| error.to_compile_error())
-        .into()
+    output(refield::call(input.into()))
 }
 
 /// Generates the struct literal of a construction. The companion macro of a struct calls this
@@ -30,9 +32,7 @@ pub fn refield(input: TokenStream) -> TokenStream {
 #[doc(hidden)]
 #[proc_macro]
 pub fn construct(input: TokenStream) -> TokenStream {
-    refield::construct(input.into())
-        .unwrap_or_else(|error| error.to_compile_error())
-        .into()
+    output(refield::construct(input.into()))
 }
 
 /// Does the same as `construct!` for a construction whose fields have attributes, after the
@@ -40,9 +40,7 @@ pub fn construct(input: TokenStream) -> TokenStream {
 #[doc(hidden)]
 #[proc_macro]
 pub fn prepared(input: TokenStream) -> TokenStream {
-    refield::prepared(input.into())
-        .unwrap_or_else(|error| error.to_compile_error())
-        .into()
+    output(refield::prepared(input.into()))
 }
 
 /// Generates the companion macro of a type alias. It is called by the companion macro of the
@@ -50,9 +48,7 @@ pub fn prepared(input: TokenStream) -> TokenStream {
 #[doc(hidden)]
 #[proc_macro]
 pub fn companion(input: TokenStream) -> TokenStream {
-    refield::companion(input.into())
-        .unwrap_or_else(|error| error.to_compile_error())
-        .into()
+    output(refield::companion(input.into()))
 }
 
 /// Lets the compiler apply attributes such as `#[cfg(...)]` before a macro of this crate looks
@@ -69,9 +65,7 @@ pub fn companion(input: TokenStream) -> TokenStream {
 #[doc(hidden)]
 #[proc_macro_derive(Prepare)]
 pub fn prepare(input: TokenStream) -> TokenStream {
-    refield::prepare(input.into())
-        .unwrap_or_else(|error| error.to_compile_error())
-        .into()
+    output(refield::prepare(input.into()))
 }
 
 /// Deletes the struct that it is on. See `Prepare`.
