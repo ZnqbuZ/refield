@@ -1688,5 +1688,5 @@ pub use refield_macros::refieldable;
 
 // `cargo test --doc` compiles and runs the examples of the README as well.
 #[cfg(doctest)]
-#[doc = include_str!("../../README.md")]
+#[doc = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", env!("CARGO_PKG_README")))]
 mod readme {}
