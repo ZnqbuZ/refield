@@ -1,9 +1,11 @@
 mod args;
+mod call;
 mod common;
+mod companion;
 mod construct;
 mod context;
+mod derive;
 mod entry;
-mod extract;
 mod schema;
 
 use proc_macro2::{Ident, Span, TokenStream};
@@ -16,13 +18,15 @@ use syn::{
 };
 
 use args::AliasArgs;
+use call::CallInput;
 use common::{
     Errors, UniqueId, associated, attributed, bare, carried, carry, is_own, is_self, qs, read,
     retain, turbofish,
 };
-use construct::{CallInput, ConstructInput, PreparedConstruct};
+use companion::Companion;
+use construct::{ConstructInput, PreparedConstruct};
 use context::Context;
-use extract::{Companion, DerivedStruct};
+use derive::DerivedStruct;
 use schema::{Schema, nominal, resolve};
 
 /// The name of the attribute that configures the macros, as in `#[refield(default)]`.

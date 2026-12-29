@@ -1,55 +1,14 @@
 use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
-use quote::{ToTokens, format_ident, quote, quote_spanned};
+use quote::{ToTokens, format_ident, quote};
 use std::collections::HashSet;
 use syn::parse::discouraged::Speculative;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::token::Brace;
-use syn::{
-    Error, Expr, ExprRange, FieldValue, Index, Member, Path, RangeLimits, Result, Token, TypePath,
-    braced,
-};
+use syn::{Error, Expr, ExprRange, FieldValue, Index, Member, RangeLimits, Result, Token};
 
 use super::common::{Errors, ToStringExt, is_name, parse, qs, reread};
 use super::entry::Entry;
 use super::schema::{DefaultValue, FieldIr, Schema};
-
-/// The input of `refield!`, such as `Alias as Schema { port: 80, ..raw }`.
-pub struct CallInput {
-    /// The type of the value that is constructed.
-    pub Requested: TypePath,
-    /// The path after `as`. It names the schema if `Requested` is an alias or an associated
-    /// type that has none.
-    pub r#as: Option<Path>,
-    /// The body, together with its braces.
-    pub body: TokenStream,
-}
-
-impl Parse for CallInput {
-    fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let Requested = input.parse()?;
-        let r#as = if input.peek(Token![as]) {
-            input.parse::<Token![as]>()?;
-            Some(input.parse()?)
-        } else {
-            None
-        };
-        if !input.peek(Brace) {
-            return Err(input.error("expected `{` after type path"));
-        }
-        let content;
-        let span = braced!(content in input).span.join();
-        let body = content.parse::<TokenStream>()?;
-        if !input.is_empty() {
-            return Err(input.error("unexpected tokens after struct initialization body"));
-        }
-        Ok(Self {
-            Requested,
-            r#as,
-            body: quote_spanned! { span => { #body } },
-        })
-    }
-}
 
 /// The body of a construction, which is what the user has written between the braces.
 pub struct ConstructBody {
@@ -145,7 +104,7 @@ impl Parse for ConstructBody {
 /// The input of `construct!`: a construction, together with the schema of the struct.
 pub struct ConstructInput {
     /// The name of the method that identifies the struct. See
-    /// [`DerivedStruct`](super::extract::DerivedStruct).
+    /// [`DerivedStruct`](super::derive::DerivedStruct).
     check: Ident,
     schema: Schema,
     /// The type of the value, as the user has written it.
