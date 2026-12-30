@@ -136,13 +136,14 @@ impl ConstructInput {
             body,
         } = self;
         // The parentheses around the type belong to `refield!`, which the user has called. So does
-        // the generated code that errors point to: the code that reads the source, and the braces
-        // of the literal. Its locations are in the code of the user. If one of them is in a macro
-        // of another crate, the compiler shows the call of the macro that the code belongs to
-        // instead. For code of `construct!`, this would be the definition of the struct, which is
-        // the location of the companion macro.
+        // the generated code that errors point to: the name of the method `check`, the code that
+        // reads the source, and the braces of the literal. Its locations are in the code of the
+        // user. If one of them is in a macro of another crate, the compiler shows the call of the
+        // macro that the code belongs to instead. For code of `construct!`, this would be the
+        // definition of the struct, which is the location of the companion macro.
         let outer = Requested.span();
         let Requested = Requested.stream();
+        let check = Ident::new(&check.to_string(), outer);
 
         // The argument for all methods of the struct, a `PhantomData` of the struct. The call
         // of `check` on the requested type determines its generic arguments. The methods that
@@ -152,8 +153,14 @@ impl ConstructInput {
         // The type is `PhantomData<fn() -> Self>`, which is always `Send`. A written field can
         // contain an `await`, and the future then holds this variable. With `PhantomData<Self>`,
         // the future would not be `Send` for a struct that is not.
-        let marker = format_ident!("__refield_marker", span = Span::mixed_site());
-        let base = format_ident!("__refield_base", span = Span::mixed_site());
+        let marker = format_ident!(
+            "__refield_marker",
+            span = Span::mixed_site().located_at(outer)
+        );
+        let base = format_ident!(
+            "__refield_base",
+            span = Span::mixed_site().located_at(outer)
+        );
 
         // The path of the literal may come from the definition of an associated type. But an
         // error about the literal, such as a missing field, has to point to the type that the
@@ -390,7 +397,15 @@ impl ConstructInput {
         let Requested = self.Requested.stream();
         Some(match field.default.as_ref()? {
             DefaultValue::Trait(span) => qs! { *span => ::core::default::Default::default() },
-            DefaultValue::Helper(helper) => qs! { helper.span() => #Requested::#helper(#marker) },
+            DefaultValue::Helper(helper) => {
+                // If a bound of the default is not satisfied, the compiler reports the argument,
+                // at the place where the macro is called that the name of the method belongs to.
+                // For the companion macro, this would be the definition of the struct. So the name
+                // has to belong to `construct!`, like the argument.
+                let span = helper.span();
+                let helper = Ident::new(&helper.to_string(), Span::mixed_site().located_at(span));
+                qs! { span => #Requested::#helper(#marker) }
+            }
         })
     }
 }

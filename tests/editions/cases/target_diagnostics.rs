@@ -18,6 +18,12 @@ mod model {
     }
 }
 
+#[derive(refield::Refield)]
+struct Generic<T> {
+    #[refield(default(where T: Default || T::default()))]
+    value: T,
+}
+
 /// The macro generates the same structs in this crate and in the fixture, so the tokens of both
 /// are the same.
 mod generated {
@@ -32,6 +38,15 @@ fn main() {
     let _ = refield!(model::Target { port: 1 });
     #[cfg(non_exhaustive)]
     let _ = refield!(refield_test_models::NonExhaustiveModel { ..raw });
+    // The type after `as` is another struct, or has other generic arguments. The error is at the
+    // construction, and not at the definition of the struct.
+    #[cfg(another_struct)]
+    let _ = refield!(model::Target as Generic { ..raw });
+    #[cfg(other_arguments)]
+    let _ = refield!(Generic<u8> as Generic<u16> { value: 1 });
+    // The default needs a bound that `&Raw` does not satisfy.
+    #[cfg(no_bound)]
+    let _ = refield!(Generic<&Raw> {});
     // The name `WithArgument` is an alias of the struct in this crate, but the companion macro
     // with this name comes from the glob import, so it belongs to the struct in the fixture.
     #[cfg(another_crate)]
