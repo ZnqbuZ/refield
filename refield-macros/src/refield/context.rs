@@ -13,7 +13,7 @@ pub struct Context {
     /// The types of the block, each with the path of its companion macro. The names are `Self`
     /// and those of the associated types. A type without a companion macro, such as `()`, is
     /// left out.
-    pub types: BTreeMap<Ident, Path>,
+    types: BTreeMap<Ident, Path>,
 }
 
 impl Context {

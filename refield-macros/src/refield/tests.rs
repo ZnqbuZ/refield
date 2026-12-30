@@ -290,19 +290,6 @@ fn impls_reject_refield_attributes() {
 }
 
 #[test]
-fn impls_without_nominal_paths_are_rejected() {
-    for item in [
-        quote! { impl Trait for () { fn sample() {} } },
-        quote! { impl Trait for () { type Output = Self; } },
-    ] {
-        assert_error(
-            expand_refieldable(TokenStream::new(), item),
-            "require a nominal target `Self` type or associated type definitions",
-        );
-    }
-}
-
-#[test]
 fn an_associated_type_is_enough_for_an_impl() {
     let output = expand_refieldable(
         TokenStream::new(),

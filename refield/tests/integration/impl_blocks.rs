@@ -195,6 +195,46 @@ fn cfg_attr_on_associated_type_survives_prepare() {
 }
 
 // ---------------------------------------------------------------------------
+// Blocks for types that are no struct
+// ---------------------------------------------------------------------------
+
+trait Origin {
+    fn origin() -> Self;
+}
+
+// A macro can annotate every block that it generates. It does not have to know which of the types
+// are structs, or which blocks construct something.
+macro_rules! origin {
+    ($($Type:ty => $origin:expr;)*) => {
+        $(
+            #[refieldable]
+            impl Origin for $Type {
+                fn origin() -> Self {
+                    $origin
+                }
+            }
+        )*
+    };
+}
+
+origin! {
+    TransparentConfig => refield!(Self { port: 0, host: String::new() });
+    (u8, u8) => (0, 0);
+    Vec<u8> => Vec::new();
+}
+
+#[test]
+fn every_impl_block_can_be_annotated() {
+    let config = TransparentConfig {
+        port: 0,
+        host: String::new(),
+    };
+    assert_eq!(TransparentConfig::origin(), config);
+    assert_eq!(<(u8, u8)>::origin(), (0, 0));
+    assert_eq!(Vec::<u8>::origin(), []);
+}
+
+// ---------------------------------------------------------------------------
 // More about `impl` blocks with `#[refieldable]`
 // ---------------------------------------------------------------------------
 

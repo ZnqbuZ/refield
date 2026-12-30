@@ -265,14 +265,6 @@ pub fn prepare(input: TokenStream) -> Result<TokenStream> {
             retain(&mut block, |attr| reject(attr, "inside an `impl` block"));
 
             let context = Context::new(&item);
-            if context.types.is_empty() {
-                errors.push(Error::new_spanned(
-                    &item.self_ty,
-                    "`refieldable` `impl` blocks require a nominal target `Self` type \
-                    or associated type definitions with nominal paths",
-                ));
-            }
-
             let error = errors.finish_with(()).err().map(Error::into_compile_error);
             Ok(quote! {
                 #error

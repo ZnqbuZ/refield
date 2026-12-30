@@ -1201,9 +1201,9 @@
 //!
 //! Annotate the inner block with `#[refieldable]` as well, so that `refield!` finds its type.
 //!
-//! An annotated block can also be for a type that is no struct, such as `impl Trait for ()`, if it
-//! defines associated types. The generic arguments of an associated type are written with a
-//! turbofish: `refield!(Self::Item::<u8> { ..raw })`.
+//! An annotated block can also be for a type that is no struct, such as `impl Trait for ()`. The
+//! associated types that it defines can still be constructed. The generic arguments of an
+//! associated type are written with a turbofish: `refield!(Self::Item::<u8> { ..raw })`.
 //!
 //! If the same associated type is constructed in many places, `#[refieldable(as = Schema)]` on an
 //! alias says once which struct it is:
@@ -1677,9 +1677,8 @@ pub use refield_macros::refield;
 /// }
 /// ```
 ///
-/// The type of the block must be the path of a struct or of a type alias, or the block must define
-/// an associated type that is one. So `impl Trait for ()` can be annotated, too. The attribute
-/// takes no arguments here.
+/// Every block can be annotated, also one for a type that is no struct, such as `impl Trait for ()`.
+/// The attribute takes no arguments here.
 ///
 /// The attribute defines a hidden macro next to the block, and does not change the methods in it.
 /// The crate documentation explains
