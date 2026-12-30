@@ -2,20 +2,36 @@
 
 use super::*;
 
-#[deny(private_interfaces, private_bounds)]
+/// The generated methods return the types of the fields, and have the bounds of the defaults. Both
+/// can be private to this module. The methods contain no `allow` for that, which would be an error
+/// here (E0453).
+#[forbid(private_interfaces, private_bounds)]
 mod private_interfaces {
-    // A type that is private to this module. The method that returns the default of `secret`
-    // returns this type, and is as visible as `secret`.
     #[derive(Debug, Default, PartialEq, Eq)]
     struct PrivateFieldType(pub u8);
 
-    // This `allow` is for the field `secret`. The generated methods have their own. See the
-    // unit test `generated_helpers_allow_private_interface_lints`.
-    #[allow(private_interfaces, private_bounds)]
+    trait PrivateTrait {
+        const VALUE: Self;
+    }
+
+    impl PrivateTrait for u8 {
+        const VALUE: Self = 1;
+    }
+
     #[derive(refield::Refield, Debug, PartialEq, Eq)]
     pub struct PubStructWithPrivateField {
         #[refield(default = PrivateFieldType(7))]
-        pub(crate) secret: PrivateFieldType,
+        secret: PrivateFieldType,
+    }
+
+    #[derive(refield::Refield)]
+    pub struct PubStructWithPrivateBound<T> {
+        #[refield(default(where T: PrivateTrait || T::VALUE))]
+        pub value: T,
+    }
+
+    pub fn build_bounded() -> PubStructWithPrivateBound<u8> {
+        refield::refield!(PubStructWithPrivateBound {})
     }
 
     pub fn build(secret: u8) -> PubStructWithPrivateField {
@@ -157,7 +173,7 @@ mod lint_levels {
 }
 
 #[test]
-fn public_struct_with_private_field_types_stays_lint_clean() {
+fn private_types_need_no_allow() {
     assert_eq!(private_interfaces::value(&private_interfaces::build(1)), 1);
     assert_eq!(
         private_interfaces::value(&private_interfaces::build_default()),
@@ -169,6 +185,7 @@ fn public_struct_with_private_field_types_stays_lint_clean() {
         private_interfaces::value(&private_interfaces::build_explicit()),
         0
     );
+    assert_eq!(private_interfaces::build_bounded().value, 1);
 }
 
 // ---------------------------------------------------------------------------

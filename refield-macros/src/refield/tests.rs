@@ -917,35 +917,20 @@ fn helper_visibility_covers_restricted_forms() {
 }
 
 #[test]
-fn generated_helpers_allow_private_interface_lints() {
-    // The type of a field can be private to the module, and the method that returns the default
-    // of the field has this type in its signature. So the method has
-    // `#[allow(private_interfaces, private_bounds)]`. Without it, there would be a warning in
-    // code that the user cannot see. The method allows nothing else, because its body is code
-    // of the user, where the lints that the user enables have to work.
+fn a_generated_method_allows_no_lint() {
+    // The body of a method that returns a default is code of the user, where the lints that the
+    // user enables have to work. An `allow` would also be an error (E0453) in code that forbids
+    // the lint. The compiler does not check the signatures for private types, because a macro
+    // has generated them.
     let file = derive_file(quote! {
         pub struct Sample {
             #[refield(default = Default::default())]
             pub value: u8,
         }
     });
-    let item_impl = derived_impl(&file);
-    for method in impl_methods(item_impl) {
-        let rendered = method.to_token_stream().to_string();
-        assert!(
-            rendered.contains("private_interfaces") && rendered.contains("private_bounds"),
-            "every generated method must allow the private-interface lints: `{rendered}`"
-        );
-        let name = method.sig.ident.to_string();
-        if name.contains("_default_") {
-            assert!(
-                !rendered.contains("clippy")
-                    && !rendered.contains("unused_variables")
-                    && !rendered.contains("non_snake_case")
-                    && !rendered.contains("dead_code"),
-                "a helper must not silence lints in the user's expression: `{rendered}`"
-            );
-        }
+    for method in impl_methods(derived_impl(&file)) {
+        let method = compact(method);
+        assert!(!method.contains("allow("), "`{method}`");
     }
 }
 

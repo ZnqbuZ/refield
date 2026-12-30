@@ -50,8 +50,6 @@ impl FieldIr {
                     span = Span::mixed_site().located_at(default.span())
                 );
                 let body = block(value);
-                // The body is code of the user, so this only allows lints about the signature.
-                //
                 // Only a method that returns the field needs `Sized`. The struct does not:
                 // `struct Target<T: ?Sized> { value: T }` is valid. The parentheses around the
                 // type are for Clippy. Without them, it complains that `T` has bounds in two
@@ -60,7 +58,6 @@ impl FieldIr {
                     #[doc(hidden)]
                     #[inline(always)]
                     #(#lints)*
-                    #[allow(private_interfaces, private_bounds)]
                     #vis #konst fn #helper(_: ::core::marker::PhantomData<fn() -> Self>) -> #Type
                     where
                         #(#bounds,)*
@@ -182,7 +179,6 @@ impl ToTokens for DerivedStruct {
             impl #impl_generics #Target #type_generics #where_clause {
                 #[doc(hidden)]
                 #[inline(always)]
-                #[allow(private_interfaces, private_bounds)]
                 pub const fn #check(_: ::core::marker::PhantomData<fn() -> Self>) -> Self
                 where
                     Self: ::core::marker::Sized,
