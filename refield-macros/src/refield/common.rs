@@ -18,10 +18,9 @@ use std::{env, mem};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::visit_mut::{self, VisitMut};
 use syn::{
-    Attribute, Block, Data, DeriveInput, Error, Expr, Field, Index, Item, Member, Meta, MetaList,
-    Path, PathArguments, Result, Stmt, Token, Type, TypePath, WherePredicate, parse_str, parse2,
+    Attribute, Data, DeriveInput, Error, Expr, Field, Index, Member, Meta, MetaList, Path,
+    PathArguments, Result, Stmt, Token, Type, TypePath, WherePredicate, parse_str, parse2,
 };
 use unicode_ident::is_xid_continue;
 
@@ -239,29 +238,6 @@ pub fn merge<Args: FromMeta + Default>(attrs: &[Attribute], errors: &mut Errors)
         });
         Args::from_list(&valid).unwrap_or_default()
     })
-}
-
-/// Removes the attributes for which `keep` returns `false`, from `item` and from everything
-/// that is declared in it, such as fields and methods.
-///
-/// Attributes in the body of a method stay, because a struct that is defined there can have its
-/// own derives.
-pub fn retain(item: &mut Item, keep: impl FnMut(&Attribute) -> bool) {
-    struct Retain<Keep>(Keep);
-
-    impl<Keep: FnMut(&Attribute) -> bool> VisitMut for Retain<Keep> {
-        fn visit_attributes_mut(&mut self, attrs: &mut Vec<Attribute>) {
-            attrs.retain(&mut self.0);
-        }
-
-        fn visit_block_mut(&mut self, _: &mut Block) {}
-
-        fn visit_expr_mut(&mut self, _: &mut Expr) {}
-
-        fn visit_item_mut(&mut self, _: &mut Item) {}
-    }
-
-    visit_mut::visit_item_mut(&mut Retain(keep), item);
 }
 
 /// Returns `item` with the attributes `attrs`. These can contain paths such as

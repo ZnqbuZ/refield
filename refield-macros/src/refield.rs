@@ -15,7 +15,7 @@ use syn::{Data, DeriveInput, Error, Expr, Index, Item, Result, Stmt, Type, parse
 
 use args::AliasArgs;
 use call::{CallInput, Callee};
-use common::{Errors, UniqueId, attributed, carried, carry, is_own, merge, qs, retain, turbofish};
+use common::{Errors, UniqueId, attributed, carried, carry, is_own, merge, qs, turbofish};
 use companion::Companion;
 use construct::{ConstructInput, PreparedConstruct};
 use context::Context;
@@ -29,8 +29,8 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
     let mut errors = Errors::default();
     let output = match parse2(input.clone()) {
         // If the arguments are invalid, the derive reports that, together with the errors in the
-        // attributes of the fields.
-        Ok(Item::Struct(_)) => attributed(
+        // attributes of the fields. It also reports an enum or a union.
+        Ok(Item::Struct(_) | Item::Enum(_) | Item::Union(_)) => attributed(
             &qs! { Span::call_site() => #[derive($crate::Refield)] },
             &quote! { #[refield(#args)] #input },
         ),
@@ -85,15 +85,12 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
             }
             carry(&format_ident!("__RefieldCarrier"), &quote! { #item })
         }
-        Ok(mut item) => {
-            retain(&mut item, |attr| !is_own(attr));
-            let mut bare = item.clone();
-            retain(&mut bare, |_| false);
-            errors.push(Error::new_spanned(
-                bare,
+        Ok(_) => {
+            errors.push(Error::new(
+                Span::call_site(),
                 "`refieldable` can only be applied to structs, type aliases, or `impl` blocks",
             ));
-            quote! { #item }
+            input
         }
         Err(error) => {
             errors.push(error);
@@ -110,7 +107,7 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
     let Data::Struct(data) = &input.data else {
         return Err(Error::new(
             Span::call_site(),
-            "`Refield` can only be derived for structs",
+            "`#[derive(Refield)]` and `#[refieldable]` do not support enums and unions",
         ));
     };
 

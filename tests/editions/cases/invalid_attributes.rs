@@ -1,6 +1,7 @@
 //! An invalid attribute on an item is reported once. The constructions that need the item cause
 //! no errors because of it. With `--cfg invalid`, the attributes of all items are invalid. With
-//! `--cfg beside`, there is also an error in a construction itself, which is still reported.
+//! `--cfg beside`, there is also an error in a construction itself, which is still reported. With
+//! `--cfg unsupported`, there are items that cannot have an attribute.
 #![allow(dead_code)]
 use refield::{Refield, refield, refieldable};
 
@@ -96,6 +97,18 @@ impl Derived {
         refield!(Self { raw().., a })
     }
 }
+
+// Items that `#[refieldable]` does not support. The `#[refield(default)]` in the enum causes no error
+// of its own.
+#[cfg(unsupported)]
+#[refieldable(ref)]
+enum Unsupported {
+    A(#[refield(default)] u8),
+}
+
+#[cfg(unsupported)]
+#[refieldable]
+fn unsupported() {}
 
 fn main() {
     let place = raw();

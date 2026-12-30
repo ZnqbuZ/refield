@@ -213,11 +213,18 @@ fn construct_input(body: TokenStream) -> TokenStream {
 }
 
 #[test]
-fn derive_rejects_enums() {
-    assert_error(
-        derive(quote! { enum Sample { A } }),
-        "can only be derived for structs",
-    );
+fn enums_and_unions_are_rejected() {
+    for input in [
+        quote! { enum Sample { A } },
+        quote! { union Sample { a: u8 } },
+    ] {
+        for output in [
+            derive(input.clone()),
+            expand_refieldable(TokenStream::new(), input),
+        ] {
+            assert_error(output, "do not support enums and unions");
+        }
+    }
 }
 
 #[test]
@@ -383,28 +390,15 @@ fn an_impl_resolves_every_form_of_an_associated_type() {
 }
 
 #[test]
-fn an_unsupported_item_only_loses_its_refield_attributes() {
-    let input = quote! {
-        #[refield(unknown)]
-        #[derive(Clone)]
-        enum Sample {
-            #[refield(ref)]
-            #[default]
-            A(#[refield(default)] u8),
-            B,
-        }
-    };
-    let message = "`refieldable` can only be applied to structs, type aliases, or `impl` blocks";
-    let error = proc(TokenStream::new(), &input).unwrap_err();
-    assert_eq!(error_messages(&error), [message]);
-    let output = compact(super::proc(TokenStream::new(), input));
-    let item = "#[derive(Clone)]enumSample{#[default]A(u8),B,}";
-    assert!(output.starts_with(item), "`{output}`");
-
-    // Something that is not an item is left to the compiler.
-    let input = quote! { fn sample(&self) {} };
-    let output = compact(super::proc(TokenStream::new(), input));
-    assert!(output.starts_with("fnsample(&self){}"), "`{output}`");
+fn an_unsupported_item_stays_as_it_is() {
+    // The second one is not an item. The compiler reports that itself.
+    for input in [
+        quote! { trait Sample { #[inline] fn sample(); } },
+        quote! { fn sample(&self) {} },
+    ] {
+        let output = compact(super::proc(TokenStream::new(), input.clone()));
+        assert!(output.starts_with(&compact(input)), "`{output}`");
+    }
 }
 
 #[test]
@@ -1332,34 +1326,6 @@ fn diagnostic_spans_point_at_the_offending_tokens() {
         assert_eq!(error.to_string(), *expected, "`{source}`");
         assert_eq!(token_span(&error.to_compile_error()), *span, "`{source}`");
     }
-}
-
-#[test]
-fn item_level_diagnostic_spans_skip_doc_comments() {
-    // A doc comment is an attribute, too. The error is at the item behind it.
-    let error = proc(
-        TokenStream::new(),
-        &parse_fixture("/// Docs for a function.\nfn sample() {}\n"),
-    )
-    .unwrap_err();
-    assert_eq!(error_count(&error), 1);
-    assert_eq!(
-        error.to_string(),
-        "`refieldable` can only be applied to structs, type aliases, or `impl` blocks"
-    );
-    assert_eq!(token_span(&error.to_compile_error()), ((2, 0), (2, 14)));
-
-    let error = derive(parse_fixture("/// Docs for an enum.\nenum Sample { A }\n")).unwrap_err();
-    assert_eq!(error_count(&error), 1);
-    assert_eq!(
-        error.to_string(),
-        "`Refield` can only be derived for structs"
-    );
-    let error = derive(quote! { union Sample { a: u8 } }).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "`Refield` can only be derived for structs"
-    );
 }
 
 #[test]

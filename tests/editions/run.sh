@@ -48,6 +48,7 @@ negatives=(
   "unused_in_default source_diagnostics unused variable: \`x\` && source_diagnostics.rs:54:35"
   "invalid invalid_attributes unknown_on_a_field && unknown_on_a_struct && unknown_on_another_field && unknown_on_an_alias && takes no arguments on \`impl\` blocks && unknown_next_to_as && Unknown value && unknown_that_decides && unknown_in_a_constant && !error[E && !cannot find && !unused"
   "beside invalid_attributes unknown_beside && error[E0308]"
+  "unsupported invalid_attributes do not support enums and unions && invalid_attributes.rs:104:1 && can only be applied to structs, type aliases, or \`impl\` blocks && invalid_attributes.rs:110:1 && !cannot find"
   "misplaced misplaced_attributes belong to a struct or a type alias && found attribute macro \`refield\` && misplaced_attributes.rs:24:11 && misplaced_attributes.rs:30:1 && misplaced_attributes.rs:31:28 && misplaced_attributes.rs:32:5 && misplaced_attributes.rs:35:5 && misplaced_attributes.rs:38:5 && misplaced_attributes.rs:39:42 && misplaced_attributes.rs:61:5 && !error[E && !cannot find && !\`derive\`"
   "no_source for_entries error[E0609]: no field \`old_c\` on type \`Raw\` && for_entries.rs:41:47"
   "overlap for_entries error[E0062]: field \`new_a\` && field \`new_c\` && for_entries.rs:43:53"

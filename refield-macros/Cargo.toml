@@ -17,5 +17,8 @@ proc-macro = true
 darling = "0.24"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
-syn = { version = "3", features = ["full", "visit-mut"] }
+syn = { version = "3", features = ["full"] }
 unicode-ident = "1"
+
+[dev-dependencies]
+syn = { version = "3", features = ["visit-mut"] }
