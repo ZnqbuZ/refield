@@ -1171,18 +1171,6 @@ fn call_requires_a_brace_after_the_type_path() {
     );
 }
 
-#[test]
-fn call_rejects_trailing_tokens_after_the_body() {
-    assert_error(
-        call(quote! { Target { ..raw } extra }),
-        "unexpected tokens after struct initialization body",
-    );
-    assert_error(
-        call(quote! { Target as Schema { ..raw } extra }),
-        "unexpected tokens after struct initialization body",
-    );
-}
-
 // -----------------------------------------------------------------------
 // Defaults that are `const`, and attributes of structs
 // -----------------------------------------------------------------------
@@ -1657,10 +1645,7 @@ fn call_diagnostic_spans() {
 
     let error = call(parse_fixture("Target { ..raw } extra")).unwrap_err();
     assert_eq!(error_count(&error), 1);
-    assert_eq!(
-        error.to_string(),
-        "unexpected tokens after struct initialization body"
-    );
+    assert_eq!(error.to_string(), "unexpected token");
     assert_eq!(token_span(&error.to_compile_error()), ((1, 17), (1, 22)));
 
     let error = call(parse_fixture("<T as Trait>::Assoc { ..raw }")).unwrap_err();

@@ -28,14 +28,10 @@ impl Parse for CallInput {
         if !input.peek(Brace) {
             return Err(input.error("expected `{` after type path"));
         }
-        let body = input.parse()?;
-        if !input.is_empty() {
-            return Err(input.error("unexpected tokens after struct initialization body"));
-        }
         Ok(Self {
             Requested,
             Schema,
-            body,
+            body: input.parse()?,
         })
     }
 }
