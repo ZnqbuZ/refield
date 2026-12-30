@@ -3,12 +3,11 @@ use quote::{ToTokens, quote};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::{
-    Attribute, Error, GenericArgument, ImplItem, ItemImpl, PathArguments, PathSegment, Result,
-    Token, Type, TypePath, parenthesized, parse_quote,
+    Attribute, Error, ImplItem, ItemImpl, PathSegment, Result, Token, Type, TypePath, parenthesized,
 };
 
 use super::call::Callee;
-use super::common::{parse, qs};
+use super::common::{bare, parse, qs};
 
 /// A type of an `impl` block, such as `(View<'a>, Model<'a>)` for `type View<'a> = Model<'a>`, or
 /// `(Self, Model)` for the type of the block.
@@ -118,31 +117,26 @@ impl Context {
         // type of another trait, leads back to itself. Each definition is used only once, so this
         // ends as well.
         let mut next = name.clone();
+        let mut complete = false;
         while let Some(index) = types
             .iter()
             .position(|Definition { name, .. }| name.ident.unraw() == next)
         {
             let Definition { name, Type, .. } = types.swap_remove(index);
-            // `<Self as Trait>::Assoc` cannot start a struct literal (E0658), and the alias
-            // that lets it do so needs its generic arguments. A struct literal path can leave
-            // them out, but this type cannot, so omitted arguments become `_`.
-            if Schema.qself.is_some()
-                && Schema
+            // The struct literal has the path `Schema`. It only contains `<Self as Trait>::Assoc` as
+            // a type, which is not complete without its generic arguments. As long as they are left
+            // out, the path of the definition takes its place, and the compiler infers them. The
+            // macro cannot write a `_` for each of them instead, because it does not know how many
+            // there are: `Assoc` can also be the type of another trait.
+            complete |= Schema.qself.is_none()
+                || name.arguments.is_none()
+                || Schema
                     .path
                     .segments
                     .last()
-                    .is_some_and(|last| last.arguments.is_none())
-            {
-                if let PathArguments::AngleBracketed(arguments) = &name.arguments {
-                    if let Some(last) = Schema.path.segments.last_mut() {
-                        let placeholders = arguments.args.iter().map(|argument| match argument {
-                            GenericArgument::Lifetime(_) => quote!('_),
-                            _ => quote!(_),
-                        });
-                        let ident = last.ident.clone();
-                        *last = parse_quote!(#ident<#(#placeholders),*>);
-                    }
-                }
+                    .is_some_and(|last| !last.arguments.is_none());
+            if !complete {
+                Schema = bare(&Type).unwrap_or(Schema);
             }
             match Callee::new(&Type) {
                 Some(Callee::Context(other)) => next = other.unraw(),

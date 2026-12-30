@@ -382,7 +382,9 @@ mod generic_arguments {
 
     #[refieldable]
     impl Build for u8 {
-        type Boxed = Measured<String, Box<dyn Display>>;
+        // `Boxed` has no parameters. So nothing is left out in `<Self as Build>::Boxed`, although
+        // `Any` has some.
+        type Boxed = Self::Any<String, Box<dyn Display>>;
         type Text = Measured<String, &'static str>;
         type Any<T, V> = Measured<T, V>;
 
@@ -457,6 +459,48 @@ mod generic_arguments {
             value: Box::new(7),
         });
         assert_eq!((built.measure)(&text), 3);
+    }
+}
+
+/// If the generic arguments are left out, the compiler infers them. The macro cannot know how many
+/// there are, because it finds the `Out` of the block also for the `Out` of another trait.
+mod omitted_generic_arguments {
+    use refield::{Refield, refield, refieldable};
+
+    #[derive(Refield, Debug, PartialEq)]
+    struct Array<T, const N: usize> {
+        values: [T; N],
+    }
+
+    trait Named {
+        type Out;
+    }
+
+    impl Named for u8 {
+        type Out = Array<u8, 1>;
+    }
+
+    trait Build: Named {
+        type Out<T, const N: usize>;
+        fn build() -> (Array<u16, 3>, Array<u8, 1>);
+    }
+
+    #[refieldable]
+    impl Build for u8 {
+        type Out<T, const N: usize> = Array<T, N>;
+
+        fn build() -> (Array<u16, 3>, Array<u8, 1>) {
+            let own = refield!(<Self as Build>::Out { values: [1; 3] });
+            let other = refield!(<Self as Named>::Out { values: [2; 1] });
+            (own, other)
+        }
+    }
+
+    #[test]
+    fn they_are_inferred() {
+        let (own, other) = u8::build();
+        assert_eq!(own, Array { values: [1; 3] });
+        assert_eq!(other, Array { values: [2; 1] });
     }
 }
 

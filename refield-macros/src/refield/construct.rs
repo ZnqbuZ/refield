@@ -120,7 +120,8 @@ pub struct ConstructInput {
     /// then the path of the struct literal, at the location of the body.
     Requested: Group,
     /// The path of the struct literal. This is the type that says which struct it is: the one after
-    /// `as`, if there is one, or the definition of `<Self as Trait>::Assoc`.
+    /// `as`, if there is one. For `<Self as Trait>::Assoc` without its generic arguments, it is the
+    /// path of the definition.
     Constructor: TypePath,
     pub body: ConstructBody,
 }
