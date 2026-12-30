@@ -314,7 +314,8 @@ pub fn is_const(expr: &Expr) -> bool {
 /// Returns `expr` as the body of a method.
 ///
 /// If it is a block, this only returns the statements in it. With its braces, the method would
-/// contain a block in a block, about which `unused_braces` warns.
+/// contain a block in a block, about which `unused_braces` warns. The block can also be in the group
+/// without visible delimiters that surrounds a fragment of a `macro_rules!`, such as `$block:block`.
 ///
 /// Anything else is a statement without a semicolon. `match value { ... } + 1` would end after
 /// the `}` there. For such an expression, `syn` adds parentheses.
@@ -324,6 +325,7 @@ pub fn block(expr: &Expr) -> TokenStream {
             let stmts = &block.block.stmts;
             quote! { #(#stmts)* }
         }
+        Expr::Group(group) => block(&group.expr),
         _ => Stmt::Expr(expr.clone(), None).into_token_stream(),
     }
 }

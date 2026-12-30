@@ -249,9 +249,24 @@ mod expressions_from_fragments {
 
     defaulted!(3 + 4);
 
+    macro_rules! defaulted_by_a_block {
+        ($default:block) => {
+            // The braces belong to the fragment, so the user could not remove them.
+            #[deny(unused_braces)]
+            #[derive(Refield)]
+            struct DefaultedByABlock {
+                #[refield(default = $default)]
+                count: u8,
+            }
+        };
+    }
+
+    defaulted_by_a_block!({ 3 + 4 });
+
     #[test]
     fn a_default_can_be_a_fragment() {
         assert_eq!(refield!(Defaulted { ..raw() }).count, 1);
         assert_eq!(refield!(Defaulted {}).count, 7);
+        assert_eq!(refield!(DefaultedByABlock {}).count, 7);
     }
 }
