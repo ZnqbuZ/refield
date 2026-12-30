@@ -363,6 +363,120 @@ mod types_of_the_block {
 }
 
 // ---------------------------------------------------------------------------
+// The generic arguments of an associated type
+// ---------------------------------------------------------------------------
+
+/// A struct literal is written with the type that says which struct it is, as it is written in the
+/// construction. So its generic arguments are known before the values of the fields, like in a
+/// literal of plain Rust. Here, they are needed for the type of `text`, and for the coercions of
+/// `value`.
+mod generic_arguments {
+    use refield::{Refield, refield, refieldable};
+    use std::fmt::Display;
+
+    #[derive(Refield)]
+    struct Measured<T, V> {
+        measure: fn(&T) -> usize,
+        value: V,
+    }
+
+    struct Raw {
+        value: &'static String,
+    }
+
+    type Unannotated = Measured<String, Box<dyn Display>>;
+
+    trait Build {
+        type Boxed;
+        type Text;
+        type Any<T, V>;
+
+        fn boxed(value: u8) -> [Measured<String, Box<dyn Display>>; 4];
+        fn text(raw: Raw) -> [Measured<String, &'static str>; 2];
+        fn any() -> [Measured<String, u8>; 6];
+    }
+
+    #[refieldable]
+    impl Build for u8 {
+        type Boxed = Measured<String, Box<dyn Display>>;
+        type Text = Measured<String, &'static str>;
+        type Any<T, V> = Measured<T, V>;
+
+        fn boxed(value: u8) -> [Measured<String, Box<dyn Display>>; 4] {
+            let value = || Box::new(value);
+            let first = refield!(Self::Boxed {
+                measure: |text| text.len(),
+                value: value()
+            });
+            let second = refield!(<Self as Build>::Boxed {
+                measure: |text| text.len(),
+                value: value()
+            });
+            let third =
+                refield!(Measured as Self::Boxed { measure: |text| text.len(), value: value() });
+            let fourth =
+                refield!(Unannotated as Self::Boxed { measure: |text| text.len(), value: value() });
+            [first, second, third, fourth]
+        }
+
+        fn text(raw: Raw) -> [Measured<String, &'static str>; 2] {
+            // The value of an automatic field is coerced as well, here from `&String` to `&str`.
+            let first = refield!(Self::Text {
+                measure: |text| text.len(),
+                ..raw
+            });
+            let second = refield!(<Self as Build>::Text {
+                measure: |text| text.len(),
+                ..raw
+            });
+            [first, second]
+        }
+
+        fn any() -> [Measured<String, u8>; 6] {
+            // The arguments are written in the construction.
+            let first = refield!(Self::Any<String, _> { measure: |text| text.len(), value: 1 });
+            let second =
+                refield!(<Self as Build>::Any<String, u8> { measure: |text| text.len(), value: 1 });
+            let third = refield!(Measured as Self::Any<String, u8> { measure: |text| text.len(), value: 1 });
+            // They can also be left out, if the fields determine them.
+            let measure = |text: &String| text.len();
+            let fourth = refield!(Self::Any {
+                measure,
+                value: 1u8
+            });
+            let fifth = refield!(<Self as Build>::Any {
+                measure,
+                value: 1u8
+            });
+            let sixth = refield!(Measured as <Self as Build>::Any { measure, value: 1u8 });
+            [first, second, third, fourth, fifth, sixth]
+        }
+    }
+
+    #[test]
+    fn they_apply_like_those_of_a_struct() {
+        let text = String::from("abc");
+        for built in u8::boxed(7) {
+            assert_eq!((built.measure)(&text), 3);
+            assert_eq!(built.value.to_string(), "7");
+        }
+        let value: &'static String = Box::leak(Box::new(String::from("text")));
+        for built in u8::text(Raw { value }) {
+            assert_eq!(((built.measure)(&text), built.value), (3, "text"));
+        }
+        for built in u8::any() {
+            assert_eq!(((built.measure)(&text), built.value), (3, 1));
+        }
+        // The same if the type after `as` is not an associated type.
+        let built = refield!(Unannotated as Measured<String, Box<dyn Display>> {
+            measure: |text| text.len(),
+            value: Box::new(7),
+        });
+        assert_eq!((built.measure)(&text), 3);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // A trait that is imported under another name
 // ---------------------------------------------------------------------------
 

@@ -19,7 +19,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{
     Attribute, Error, Expr, Field, Index, Member, Meta, MetaList, Path, PathArguments, Result,
-    Stmt, Token, TypePath, WherePredicate, parse_str, parse2,
+    Stmt, Token, Type, TypePath, WherePredicate, parse_str, parse2,
 };
 use unicode_ident::is_xid_continue;
 
@@ -435,14 +435,21 @@ pub fn is_associated(path: &Path) -> bool {
         .any(|segment| segment.ident == "Self" || !segment.arguments.is_none())
 }
 
-/// Returns `path` without the generic arguments at its end, such as `Model` for `Model<u8>`.
-/// This can be the path of a macro with the name of the type.
-pub fn bare(path: &Path) -> Path {
-    let mut path = path.clone();
-    if let Some(last) = path.segments.last_mut() {
+/// Returns the path of `Type` without the generic arguments at its end, such as `Model` for
+/// `Model<u8>`, or `None` if `Type` is no path, such as `()`.
+pub fn bare(Type: &Type) -> Option<TypePath> {
+    let mut Type = match Type {
+        Type::Path(Type) => Type.clone(),
+        Type::Paren(paren) => return bare(&paren.elem),
+        // A type that comes from a fragment of a `macro_rules!`, such as `$Type:ty`, is in a
+        // group without visible delimiters.
+        Type::Group(group) => return bare(&group.elem),
+        _ => return None,
+    };
+    if let Some(last) = Type.path.segments.last_mut() {
         last.arguments = PathArguments::None;
     }
-    path
+    Some(Type)
 }
 
 /// Returns `Type` as it is written in an expression, with `::` in front of generic arguments,

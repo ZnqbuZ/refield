@@ -4,7 +4,9 @@ use std::collections::HashSet;
 use syn::parse::discouraged::Speculative;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Error, Expr, ExprRange, FieldValue, Member, RangeLimits, Result, Token, parse2};
+use syn::{
+    Error, Expr, ExprRange, FieldValue, Member, RangeLimits, Result, Token, TypePath, parse2,
+};
 
 use super::common::{Errors, ToStringExt, is_name, parse, qs, reread};
 use super::entry::Entry;
@@ -117,8 +119,9 @@ pub struct ConstructInput {
     /// `Target! { ... }` names no type, so the parentheses are empty in the input. The type is
     /// then the path of the struct literal, at the location of the body.
     Requested: Group,
-    /// The path of the struct literal.
-    Constructor: TokenStream,
+    /// The path of the struct literal. This is the type that says which struct it is: the one after
+    /// `as`, if there is one, or the definition of `<Self as Trait>::Assoc`.
+    Constructor: TypePath,
     pub body: ConstructBody,
 }
 
@@ -162,14 +165,24 @@ impl ConstructInput {
             span = Span::mixed_site().located_at(outer)
         );
 
+        let (first, last) = ends(&Requested);
+        // Rust has no struct literal for `<T as Trait>::Assoc { ... }` (E0658). But an alias is a
+        // valid path whatever it stands for, so this is `Alias::<<T as Trait>::Assoc> { ... }`.
+        let (alias, path) = if Constructor.qself.is_some() {
+            (
+                Some(qs! { first => type __RefieldAlias<T> = T; }),
+                qs! { first => __RefieldAlias::<#Constructor> },
+            )
+        } else {
+            (None, Constructor.to_token_stream())
+        };
         // The path of the literal may come from the definition of an associated type. But an
         // error about the literal, such as a missing field, has to point to the type that the
         // user has written, so the path starts and ends there. The tokens in between stay where
         // they are, because the compiler would report an error in a generic argument once for
         // each location.
         let Constructor = {
-            let (first, last) = ends(&Requested);
-            let mut path = Constructor.clone().into_iter().collect::<Vec<_>>();
+            let mut path = path.into_iter().collect::<Vec<_>>();
             if let Some(tree) = path.last_mut() {
                 tree.set_span(tree.span().located_at(last));
             }
@@ -386,6 +399,7 @@ impl ConstructInput {
                 #bind
                 #[allow(clippy::needless_update)]
                 {
+                    #alias
                     #literal
                 }
             }
@@ -416,7 +430,7 @@ impl Parse for ConstructInput {
             check: Ident,
             [schema: Schema],
             Requested: Group,
-            (Constructor: TokenStream),
+            (Constructor: TypePath),
             {body: ConstructBody},
         )?;
         if construct.Requested.stream().is_empty() {
@@ -440,10 +454,13 @@ impl Parse for ConstructInput {
                 (first, last)
             };
             let mixed = Span::mixed_site();
-            let mut ident = parse2::<Ident>(construct.Constructor)?;
+            let mut ident = construct.Constructor.path.require_ident()?.clone();
             ident.set_span(mixed.located_at(start));
-            construct.Constructor = qs! { end => #ident::<> };
-            construct.Requested = Group::new(Delimiter::Parenthesis, construct.Constructor.clone());
+            construct.Constructor = parse2(qs! { end => #ident::<> })?;
+            construct.Requested = Group::new(
+                Delimiter::Parenthesis,
+                construct.Constructor.to_token_stream(),
+            );
             construct.Requested.set_span(mixed.located_at(end));
         }
         Ok(construct)

@@ -2,16 +2,19 @@ use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
-use syn::{Attribute, Error, ImplItem, ItemImpl, PathSegment, Result, Token, Type, parenthesized};
+use syn::{
+    Attribute, Error, ImplItem, ItemImpl, PathSegment, Result, Token, Type, TypePath, parenthesized,
+};
 
 use super::call::Callee;
-use super::common::{parse, qs};
+use super::common::{bare, parse, qs};
 
-/// A type of an `impl` block, such as `(Config, Model)` for `type Config = Model`, or
+/// A type of an `impl` block, such as `(View<'a>, Model<'a>)` for `type View<'a> = Model<'a>`, or
 /// `(Self, Model)` for the type of the block.
 pub struct Definition {
     pub attrs: Vec<Attribute>,
-    /// The name, which can be `Self`. That is a keyword, so an `Ident` cannot be parsed from it.
+    /// The name with its generic parameters. It can also be `Self`, which is a keyword, so an
+    /// `Ident` cannot be parsed from it.
     name: PathSegment,
     /// The type that the name stands for.
     Type: Type,
@@ -48,7 +51,7 @@ pub struct Context {
     /// `<Self as Trait>::Assoc`.
     name: PathSegment,
     Requested: Group,
-    Constructor: TokenStream,
+    Schema: TypePath,
     body: TokenTree,
 }
 
@@ -58,7 +61,7 @@ impl Parse for Context {
             [types: Vec<Definition>],
             name: PathSegment,
             Requested: Group,
-            (Constructor: TokenStream),
+            (Schema: TypePath),
             body: TokenTree,
         )
     }
@@ -73,7 +76,8 @@ impl Context {
         let types = item.items.iter().filter_map(|item| match item {
             ImplItem::Type(item) => {
                 let (attrs, ident, Type) = (&item.attrs, &item.ident, &item.ty);
-                Some(quote! { #(#attrs)* (#ident, #Type) })
+                let (_, parameters, _) = item.generics.split_for_impl();
+                Some(quote! { #(#attrs)* (#ident #parameters, #Type) })
             }
             _ => None,
         });
@@ -91,11 +95,11 @@ impl Context {
         let Self {
             name,
             Requested,
-            Constructor,
+            Schema,
             body,
             ..
         } = self;
-        quote! { #name, #Requested, (#Constructor), #body }
+        quote! { #name, #Requested, (#Schema), #body }
     }
 
     /// Generates the call of the companion macro of the struct that the type stands for.
@@ -104,7 +108,7 @@ impl Context {
             mut types,
             name,
             Requested,
-            Constructor,
+            mut Schema,
             body,
         } = self;
         let name = name.ident.unraw();
@@ -117,19 +121,23 @@ impl Context {
             .iter()
             .position(|Definition { name, .. }| name.ident.unraw() == next)
         {
-            match Callee::new(&types.swap_remove(index).Type) {
+            let Definition { name, Type, .. } = types.swap_remove(index);
+            // The path of a struct literal can leave out generic arguments, but
+            // `<Self as Trait>::Assoc` cannot, because the literal only contains it as a type. So
+            // without them, the literal has the path of the definition.
+            let omitted = !name.arguments.is_none()
+                && Schema
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|last| last.arguments.is_none());
+            if Schema.qself.is_some() && omitted {
+                Schema = bare(&Type).unwrap_or(Schema);
+            }
+            match Callee::new(&Type) {
                 Some(Callee::Context(other)) => next = other.unraw(),
-                Some(Callee::Companion(path)) => {
-                    // The struct literal is written with `Self` if the user has written it. But
-                    // `<Self as Trait>::Assoc { ... }` is unstable (E0658), so for an associated
-                    // type, the literal is written with the type that defines it.
-                    let Constructor = if name == "Self" {
-                        Constructor
-                    } else {
-                        path.to_token_stream()
-                    };
-                    let call = quote! { #Requested, (#Constructor), #body };
-                    return Ok(Callee::Companion(path).call(&call));
+                Some(companion) => {
+                    return Ok(companion.call(&quote! { #Requested, (#Schema), #body }));
                 }
                 None => break,
             }

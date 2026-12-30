@@ -946,6 +946,11 @@
 //! }
 //! ```
 //!
+//! The struct literal is written with the type after `as`. Its generic arguments can be left out,
+//! because the value has the type in front of `as`. But the compiler only knows this after it has
+//! read the fields. If a field needs the arguments, such as a closure whose parameter has no type,
+//! write them: `refield!(Plain as Model<i64, String> { ... })`.
+//!
 //! [`#[refieldable]`](refieldable) on an `impl` block lets `refield!(Self { ... })` infer the
 //! concrete schema from the implementation's self type:
 //!
@@ -1202,8 +1207,8 @@
 //! Annotate the inner block with `#[refieldable]` as well, so that `refield!` finds its type.
 //!
 //! An annotated block can also be for a type that is no struct, such as `impl Trait for ()`. The
-//! associated types that it defines can still be constructed. The generic arguments of an
-//! associated type are written with a turbofish: `refield!(Self::Item::<u8> { ..raw })`.
+//! associated types that it defines can still be constructed. An associated type can have generic
+//! arguments, like a struct: `refield!(Self::Item<u8> { ..raw })`.
 //!
 //! If the same associated type is constructed in many places, `#[refieldable(as = Schema)]` on an
 //! alias says once which struct it is:
@@ -1405,10 +1410,9 @@
 //! let target = refield!(WrongTarget as OtherTarget { ..Raw { value: 1 } });
 //! ```
 //!
-//! `refield!` cannot construct an associated type of a generic parameter on its own, because it
-//! does not know which struct this is. Rust does not allow a struct literal with such a type
-//! either. Write the struct after `as`, or annotate the `impl` block around it. See
-//! [Associated types](#associated-types):
+//! `refield!` cannot construct an associated type of a generic parameter on its own, because a
+//! macro does not know which struct this is, even if a bound such as `T: Trait<Assoc = Target>`
+//! says so. Write the struct after `as`. See [Associated types](#associated-types):
 //!
 //! ```compile_fail
 //! trait Trait { type Assoc; }
@@ -1528,9 +1532,9 @@ pub use refield_macros::Refield;
 ///
 /// - `Target` is the path of a struct or of a type alias. The struct can be imported under another
 ///   name with `use ... as Alias`.
-/// - `Alias as Schema` uses `Alias` for the constructed value and `Schema` (a path whose last
-///   segment names a struct with a companion macro) for the field schema. This supports type
-///   aliases that were not annotated with [`refieldable`].
+/// - `Alias as Schema` constructs a value of the type `Alias`. `Schema` is the path of a struct with
+///   a companion macro and says which struct this is, and the struct literal is written with it.
+///   This supports type aliases that were not annotated with [`refieldable`].
 /// - An associated type such as `<T as Trait>::Assoc` has no companion macro of its own, so it
 ///   needs an explicit `as Schema`, or must appear inside an [`#[refieldable]`](refieldable) `impl`
 ///   block that defines the associated type. See the crate documentation on associated types.

@@ -281,13 +281,14 @@ fn an_impl_block_stays_as_it_is() {
     let block = quote! {
         impl<'a> Trait for Raw<'a> {
             #[cfg(all())]
-            type View = Model;
-            fn build(self) -> Self::View { refield!(<Self as Trait>::View { ..self }) }
+            type View<'b> = Model<'b>;
+            fn build(&self) -> Self::View<'_> { refield!(<Self as Trait>::View { ..self }) }
         }
     };
     let output = compact(expand_refieldable(TokenStream::new(), block.clone()).unwrap());
     // The macro in front of the block knows the types.
-    let types = "$crate::context!{[(Self,Raw<'a>),#[cfg(all())](View,Model)],$($construction)*}";
+    let types =
+        "$crate::context!{[(Self,Raw<'a>),#[cfg(all())](View<'b>,Model<'b>)],$($construction)*}";
     assert!(output.contains(types), "`{output}`");
     let end = format!("{}}};", compact(block));
     assert!(output.ends_with(&end), "`{output}`");
@@ -309,43 +310,41 @@ fn a_construction_in_a_block_follows_the_definitions_to_a_struct() {
         (Projection, <T as Other>::Type),
         (r#type, Self),
     };
-    for (name, expected) in [
-        ("Self", Ok("(Self)")),
-        ("Output", Ok("(module::Target)")),
-        ("Chained", Ok("(module::Target)")),
-        ("r#type", Ok("(module::Target)")),
-        // The name that has no definition, or none that is left.
-        ("Same", Err("Same")),
-        ("First", Err("First")),
-        ("Second", Err("Second")),
-        ("Unknown", Err("Elsewhere")),
-        ("Tuple", Err("Tuple")),
-        ("Projection", Err("Projection")),
-        ("r#fn", Err("fn")),
+    // The names, and the one that has no definition as a struct, or none that is left.
+    for (name, unknown) in [
+        ("Self", None),
+        ("Output", None),
+        ("Chained", None),
+        ("r#type", None),
+        ("Same", Some("Same")),
+        ("First", Some("First")),
+        ("Second", Some("Second")),
+        ("Unknown", Some("Elsewhere")),
+        ("Tuple", Some("Tuple")),
+        ("Projection", Some("Projection")),
+        ("r#fn", Some("fn")),
     ] {
-        let construction = parse_fixture(&format!("{name}, (<T>::{name}), (Self), {{ ..raw }}"));
+        let construction = parse_fixture(&format!("{name}, (Self::{name}), (Alias), {{ ..raw }}"));
         let output = context(quote! { [#types], #construction });
-        match expected {
-            Ok(constructor) => assert_eq!(
-                compact(output.unwrap()),
-                format!("module::Target!{{@__refield_call(<T>::{name}),{constructor},{{..raw}}}}")
-            ),
-            Err(next) => {
-                let error = output.unwrap_err();
-                let shown = name.trim_start_matches("r#");
-                assert_eq!(
-                    error.to_string(),
-                    format!(
-                        "cannot find the struct that `{shown}` stands for, because this \
-                        `#[refieldable] impl` block does not define `{next}` as a struct or a \
-                        type alias; specify `as Schema`"
-                    )
-                );
-                // The error is at the name that the user has written.
-                let span = ((1, 0), (1, name.len()));
-                assert_eq!(token_span(&error.to_compile_error()), span);
-            }
-        }
+        let Some(unknown) = unknown else {
+            let call =
+                format!("module::Target!{{@__refield_call(Self::{name}),(Alias),{{..raw}}}}");
+            assert_eq!(compact(output.unwrap()), call);
+            continue;
+        };
+        let error = output.unwrap_err();
+        let shown = name.trim_start_matches("r#");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "cannot find the struct that `{shown}` stands for, because this `#[refieldable] \
+                impl` block does not define `{unknown}` as a struct or a type alias; specify \
+                `as Schema`"
+            )
+        );
+        // The error is at the name that the user has written.
+        let span = ((1, 0), (1, name.len()));
+        assert_eq!(token_span(&error.to_compile_error()), span);
     }
 }
 

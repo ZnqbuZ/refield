@@ -104,7 +104,7 @@ mod nothing_is_constructed {
 /// defaults.
 #[deny(clippy::type_complexity, deprecated)]
 mod lint_levels {
-    use refield::{Refield, refield};
+    use refield::{Refield, refield, refieldable};
     use std::collections::HashMap;
 
     #[deprecated]
@@ -150,6 +150,34 @@ mod lint_levels {
         #[allow(deprecated)]
         let b = target.b.0;
         assert_eq!((target.a, b), (2, 2));
+    }
+
+    #[deprecated]
+    #[derive(Refield)]
+    struct OldConfig;
+
+    trait Build {
+        type Config;
+        fn build() -> [Self::Config; 2];
+    }
+
+    #[refieldable]
+    impl Build for AtTheField {
+        #[allow(deprecated)]
+        type Config = OldConfig;
+
+        fn build() -> [Self::Config; 2] {
+            [
+                refield!(Self::Config {}),
+                refield!(<Self as Build>::Config {}),
+            ]
+        }
+    }
+
+    #[test]
+    fn a_deprecated_struct_can_be_allowed_at_an_associated_type() {
+        // The constructions do not mention the struct.
+        assert_eq!(AtTheField::build().len(), 2);
     }
 
     // The generated method returns the type of the field, which is too complex for Clippy. The

@@ -169,11 +169,9 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
         ));
     };
     // `construct!` calls methods of the type, as in `Model::<u8>::method()`, where generic
-    // arguments need the `::`. The struct literal is written with the schema, because
-    // `<T as Trait>::Assoc { ... }` is unstable (E0658) and `T::Assoc { ... }` is ambiguous
-    // (E0223). Whether both are the same type is checked with `Requested`.
-    let (Requested, Constructor) = (turbofish(Requested), turbofish(Schema));
-    Ok(callee.call(&quote! { (#Requested), (#Constructor), #body }))
+    // arguments need the `::`.
+    let (Requested, Schema) = (turbofish(Requested), turbofish(Schema));
+    Ok(callee.call(&quote! { (#Requested), (#Schema), #body }))
 }
 
 /// Finds the struct for a construction that names a type of the annotated `impl` block around it.

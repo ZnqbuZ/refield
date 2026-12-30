@@ -84,3 +84,20 @@ impl Iterator for Raw {
         None
     }
 }
+
+trait Build {
+    type Own<T>;
+    fn build() -> u16;
+}
+
+#[refieldable]
+impl Build for Raw {
+    type Own<T> = Generic<T>;
+
+    fn build() -> u16 {
+        // The argument is the one that is written, and not the one that fits the value.
+        #[cfg(other_value)]
+        let _ = refield!(Generic as Self::Own<u16> { value: 1u8 });
+        refield!(Self::Own<u16> { value: 1 }).value
+    }
+}

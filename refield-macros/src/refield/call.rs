@@ -55,22 +55,14 @@ impl Callee {
     /// Returns `None` if `Type` does not say which struct it is, such as `()` or
     /// `<T as Trait>::Assoc`.
     pub fn new(Type: &Type) -> Option<Self> {
-        let Type = match Type {
-            Type::Path(Type) => Type,
-            // A type that comes from a fragment of a `macro_rules!`, such as `$Type:ty`, is in a
-            // group without visible delimiters.
-            Type::Group(group) => return Self::new(&group.elem),
-            Type::Paren(paren) => return Self::new(&paren.elem),
-            _ => return None,
-        };
-        let path = &Type.path;
+        let TypePath { qself, path, .. } = bare(Type)?;
         let segments = path.segments.iter().collect::<Vec<_>>();
-        match (&Type.qself, &segments[..]) {
+        match (&qself, &segments[..]) {
             (None, [this]) if this.ident == "Self" => Some(Self::Context(this.ident.clone())),
             (None, [this, assoc]) if this.ident == "Self" => {
                 Some(Self::Context(assoc.ident.clone()))
             }
-            (None, _) => (!is_associated(path)).then(|| Self::Companion(bare(path))),
+            (None, _) => (!is_associated(&path)).then(|| Self::Companion(path.clone())),
             (Some(qself), _) => match (Self::new(&qself.ty)?, &segments[qself.position..]) {
                 (Self::Context(this), [assoc]) if this == "Self" => {
                     Some(Self::Context(assoc.ident.clone()))
