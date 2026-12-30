@@ -2,11 +2,11 @@
 //!
 //! Annotate a target struct with [`#[derive(Refield)]`](Refield) or [`#[refieldable]`](refieldable),
 //! then construct it with [`refield!(Target { field: value, ..raw })`](refield!) or directly with
-//! its companion macro `Target! { field: value, ..raw }`. Fields that are not written explicitly
-//! are taken by name from `raw`, which may be a value of an entirely different type. Automatic
-//! extraction moves the source fields: neither the target nor the source needs `Clone`. Writing
-//! the source first, as in `refield!(Target { make_raw().., field: value })`, reads it before the
-//! explicit fields.
+//! its companion macro `Target! { field: value, ..raw }`. The *written fields* get their values. All
+//! others, the *automatic fields*, are taken by name from `raw`, which may be a value of an entirely
+//! different type. They are moved out of it: neither the target nor the source needs `Clone`.
+//! Writing the source first, as in `refield!(Target { make_raw().., field: value })`, reads it before
+//! the written fields.
 //!
 //! - [Core concepts](#core-concepts)
 //! - [Cross-type updates and partial moves](#cross-type-updates-and-partial-moves)
@@ -89,10 +89,10 @@
 //! ```
 //!
 //! `refield!` lifts that restriction, and it does so without first converting `raw` as a whole.
-//! Fields written explicitly are evaluated **before** `..raw` is consumed, so they may move,
-//! borrow, or parse individual `raw` fields while the remaining fields are still moved
-//! automatically. A field that needs a conversion is therefore written in the construction, where it
-//! can use `?`, `.await`, and everything else that is in scope:
+//! Written fields are evaluated **before** `..raw` is consumed, so they may move, borrow, or parse
+//! individual `raw` fields while the remaining fields are still moved automatically. A field that
+//! needs a conversion is therefore written in the construction, where it can use `?`, `.await`, and
+//! everything else that is in scope:
 //!
 //! ```rust
 //! use core::num::ParseIntError;
@@ -241,12 +241,11 @@
 //! | `ref` | field, struct | Stores `&source.field` instead of moving the field. `ref = false` moves the field although the struct says `ref`. See [Reading by reference](#reading-by-reference). |
 //! | `default` / `default = expr` / `default(where ... \|\| expr)` | field | Initializes the field when there is no `..source`, or when it is written as `field: _`. See [When a default is used](#when-a-default-is-used). A `where` clause says what the value needs, and `const { ... }` makes it [`const`](#const-defaults). |
 //!
-//! Attributes only apply to **automatically extracted** fields. A field written explicitly in the
-//! `refield!` body is initialized with exactly the expression given. No attribute changes a value on
-//! the way, or says anything about a particular source. Several attributes on one field or struct
-//! add up, and each key can be written once.
+//! Attributes only apply to **automatic** fields. A written field is initialized with exactly the
+//! expression given. No attribute changes a value on the way, or says anything about a particular
+//! source. Several attributes on one field or struct add up, and each key can be written once.
 //!
-//! An explicit field keeps its own `#[cfg(...)]` / `#[cfg_attr(..., cfg(...))]`: when the
+//! A written field keeps its own `#[cfg(...)]` / `#[cfg_attr(..., cfg(...))]`: when the
 //! condition is false the entry is stripped and the field is extracted automatically instead,
 //! exactly like native struct update syntax.
 //!
@@ -528,10 +527,11 @@
 //!
 //! The source is read where it is written, and it can be written in two positions:
 //!
-//! - **Last, `..source`**: like native struct update syntax, explicit fields are evaluated in
-//!   written order, and the remaining fields are read from the source afterwards.
-//! - **First, `source..`**: the source is read first, the remaining fields are extracted from it,
-//!   and the explicit fields are evaluated afterwards, in written order.
+//! - **Last, `..source`**: like native struct update syntax, the written fields are evaluated in
+//!   the order in which they are written, and the automatic fields are read from the source
+//!   afterwards.
+//! - **First, `source..`**: the source is read first, the automatic fields are taken from it, and
+//!   the written fields are evaluated afterwards, in the order in which they are written.
 //!
 //! `refield!` distinguishes two kinds of sources, by what is written:
 //!
@@ -617,7 +617,7 @@
 //! let target = refield!(Target {
 //!     make_raw()..,
 //!     a: {
-//!         log.borrow_mut().push("explicit a");
+//!         log.borrow_mut().push("written a");
 //!         10
 //!     },
 //! });
@@ -626,13 +626,13 @@
 //! assert_eq!(target, Target { a: 10, b: 2 });
 //! assert_eq!(
 //!     *log.borrow(),
-//!     ["source", "explicit a", "drop source", "after"],
+//!     ["source", "written a", "drop source", "after"],
 //! );
 //! ```
 //!
-//! A value written after explicit fields is rejected, because it would have to be evaluated after
-//! them yet be bound before the automatic fields read it. Write it first, or bind it to a local
-//! and spread the local:
+//! A value cannot follow written fields, because it would have to be evaluated after them yet be
+//! bound before the automatic fields read it. Write it first, or bind it to a local and spread the
+//! local:
 //!
 //! ```compile_fail
 //! use refield::{Refield, refield};
@@ -645,9 +645,9 @@
 //! let target = refield!(Target { a: 10, ..make_raw() });
 //! ```
 //!
-//! A name can be written in either position. Written last, it stays available to the explicit
+//! A name can be written in either position. Written last, it stays available to the written
 //! fields until they have all been evaluated; written first, the automatic fields are moved out
-//! of it before the explicit fields run, so those may only use the fields that are left:
+//! of it before the written fields run, so those may only use the fields that are left:
 //!
 //! ```compile_fail,E0382
 //! use refield::{Refield, refield};
@@ -660,11 +660,11 @@
 //! let target = refield!(Target { raw.., b: raw.a.len() });
 //! ```
 //!
-//! A value expression is evaluated even when every field is overridden; this keeps the order and
+//! A value expression is evaluated even when every field is written; this keeps the order and
 //! the side effects of the written code unchanged. A name counts as used even if no field is read
 //! from it, but it is never moved as a whole.
 //!
-//! Explicit fields are emitted verbatim into the final struct literal, so they behave exactly as in
+//! Written fields are emitted verbatim into the final struct literal, so they behave exactly as in
 //! a native struct literal in every source position: they are coercion sites with the field's
 //! expected type, their attributes apply only to them, and their temporaries are extended or
 //! dropped at the end of the enclosing statement as usual:
@@ -683,7 +683,7 @@
 //! assert_eq!((target.id, target.name), (1, "written"));
 //! ```
 //!
-//! Lints treat explicit fields as code you wrote as well: `unused_parens` still sees a
+//! Lints treat written fields as code you wrote as well: `unused_parens` still sees a
 //! parenthesized value, and `#[expect(deprecated)]` on a field covers its name and its
 //! expression. The macro itself only allows `deprecated` for an automatic field whose target field
 //! is marked `#[deprecated]`, so a struct without deprecated fields can be built inside a
@@ -1431,8 +1431,8 @@
 //! }
 //! ```
 //!
-//! `..source` must be last and must not be followed by a comma, and `source..` must be first. The
-//! target must contain every field that is neither explicit nor defaulted:
+//! `..source` must be last and must not be followed by a comma, and `source..` must be first. Without
+//! a source, every field that has no default must be written:
 //!
 //! ```compile_fail,E0063
 //! use refield::{Refield, refield};
@@ -1486,7 +1486,7 @@
 /// - `#[refield(default(where T: Default || T::default()))]`: a default with bounds that the struct
 ///   does not have. Both the `where` clause and the closure may end in a comma.
 ///
-/// Attributes only affect automatic extraction; explicitly written fields bypass them.
+/// Attributes only affect automatic extraction; written fields bypass them.
 ///
 /// ## What a default can use
 ///
@@ -1497,7 +1497,7 @@
 /// Applying the derive to anything other than a struct is an error.
 pub use refield_macros::Refield;
 
-/// Constructs a struct from an explicit field list and a cross-type `..source` update.
+/// Constructs a struct from written fields and a cross-type `..source` update.
 ///
 /// ```rust
 /// use refield::{Refield, refield};
@@ -1538,13 +1538,13 @@ pub use refield_macros::Refield;
 /// - An associated type such as `<T as Trait>::Assoc` has no companion macro of its own, so it
 ///   needs an explicit `as Schema`, or must appear inside an [`#[refieldable]`](refieldable) `impl`
 ///   block that defines the associated type. See the crate documentation on associated types.
-/// - Explicit fields may be written in any order. Tuple structs use numeric members such as `0:`.
+/// - Fields may be written in any order. Tuple structs use numeric members such as `0:`.
 ///   `field: _` takes the default that the field declares with `#[refield(default)]`.
 /// - `for<X> new_X: value` writes every field that fits `new_X`, with the rest of its name in place of
 ///   `X`. See [Writing many fields at once](crate#writing-many-fields-at-once).
 /// - The source is optional and is read where it is written. `..source` must be last, no comma may
-///   follow it, and the explicit fields are evaluated before it, so they may refer to `source`
-///   before it is consumed. `source..` must be first and is read before the explicit fields.
+///   follow it, and the written fields are evaluated before it, so they may refer to `source`
+///   before it is consumed. `source..` must be first and is read before the written fields.
 ///
 ///   Either position accepts a name or a field of one (`raw`, `inner.raw`, `config::RAW`), which
 ///   each automatic field is read from directly. Any other expression (`make_raw()`, `*wrapper`,

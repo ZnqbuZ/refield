@@ -50,7 +50,7 @@ mod private_interfaces {
         target.secret.0
     }
 
-    pub fn build_explicit() -> PubStructWithPrivateField {
+    pub fn build_written() -> PubStructWithPrivateField {
         // The type of the field is private, so its value can only be written in this module.
         refield::refield!(PubStructWithPrivateField {
             secret: PrivateFieldType::default(),
@@ -210,7 +210,7 @@ fn private_types_need_no_allow() {
 
     // A written field is used instead of the default.
     assert_eq!(
-        private_interfaces::value(&private_interfaces::build_explicit()),
+        private_interfaces::value(&private_interfaces::build_written()),
         0
     );
     assert_eq!(private_interfaces::build_bounded().value, 1);

@@ -10,7 +10,7 @@
 
 Add `#[derive(Refield)]` to a target struct and construct it with
 `refield!(Target { port: raw_port, ..raw })`, where `raw` is a value of a **different**
-type. Explicit fields are written as usual; every other field is taken from `raw` by
+type. The fields that you write work as usual; every other field is taken from `raw` by
 name, moving it out without `Clone`.
 
 Use it for `TryFrom<Raw>` conversions, mapping protobuf or wire types to domain types,
@@ -24,7 +24,7 @@ reference and has an example for every feature.
 
 - **Cross-type spread.** Native `..raw` update syntax requires both sides to be the same
   type. `refield!` lifts that: the source can be any struct with matching field names.
-- **Partial moves stay available.** Explicit fields are evaluated *before* `..raw` is
+- **Partial moves stay available.** Written fields are evaluated *before* `..raw` is
   consumed, so they can move, borrow, or parse individual source fields. The remaining
   fields are still moved automatically.
 - **No `Clone`, no allocation.** Automatic fields are moved by name. Nothing needs `Clone`
@@ -82,7 +82,7 @@ is in scope under its original name.
 | --- | --- | --- |
 | Cross-type update | `refield!(Config { ..raw })` | Automatic fields are moved from `raw` by name. |
 | Companion macro | `Config! { ..raw }` | Same body, resolved through the struct's own path. |
-| Explicit overrides | `refield!(Config { port: parse(raw.port)?, ..raw })` | Written fields bypass all automatic rules. |
+| Written fields | `refield!(Config { port: parse(raw.port)?, ..raw })` | Bypass all automatic rules. |
 | Source written first | `refield!(Config { make_raw()?.., port: 1 })` | Reads the source before the written fields; any expression may come first. |
 | Renamed and nested fields | `refield!(Config { cert: raw.tls.cert, ..raw })` | Moves only that field, so the rest of `raw.tls` stays usable. |
 | Many fields at once | `refield!(Config { for<X> new_X: raw.old_X.into(), ..raw })` | Writes every field that fits `new_X`, such as `new_port: raw.old_port.into()`. |

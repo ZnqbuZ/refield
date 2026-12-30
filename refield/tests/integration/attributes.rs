@@ -157,7 +157,7 @@ struct CfgFieldRaw {
 }
 
 #[test]
-fn cfg_disabled_explicit_fields_let_the_automatic_field_apply() {
+fn cfg_makes_a_disabled_field_automatic() {
     // The `cfg` disables the written field `value`, so it is read from the source.
     let target = refield!(CfgFieldTarget {
         CfgFieldRaw { value: 7, other: 0 }..,
@@ -196,7 +196,7 @@ fn cfg_keeps_one_of_two_values_for_a_field() {
 }
 
 #[test]
-fn cfg_attr_cfg_on_an_explicit_field_is_honored() {
+fn cfg_attr_can_disable_a_written_field() {
     let target = refield!(CfgFieldTarget {
         CfgFieldRaw { value: 5, other: 3 }..,
         #[cfg_attr(all(), cfg(any()))]
@@ -219,7 +219,7 @@ fn cfg_attr_cfg_on_an_explicit_field_is_honored() {
 }
 
 #[test]
-fn cfg_explicit_field_with_a_value_source_stays_single_evaluation() {
+fn a_value_is_evaluated_once_beside_a_disabled_field() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let make_raw = || {
         log.borrow_mut().push("rest");
@@ -229,16 +229,16 @@ fn cfg_explicit_field_with_a_value_source_stays_single_evaluation() {
         make_raw()..,
         #[cfg(any())]
         value: {
-            log.borrow_mut().push("explicit value");
+            log.borrow_mut().push("written value");
             100
         },
         other: {
-            log.borrow_mut().push("explicit other");
+            log.borrow_mut().push("written other");
             5
         },
     });
     assert_eq!(target, CfgFieldTarget { value: 7, other: 5 });
-    assert_eq!(*log.borrow(), vec!["rest", "explicit other"]);
+    assert_eq!(*log.borrow(), vec!["rest", "written other"]);
 
     // Both fields are written now. The source is still evaluated once, before the fields.
     log.borrow_mut().clear();
@@ -246,11 +246,11 @@ fn cfg_explicit_field_with_a_value_source_stays_single_evaluation() {
         make_raw()..,
         #[cfg(all())]
         value: {
-            log.borrow_mut().push("explicit value");
+            log.borrow_mut().push("written value");
             100
         },
         other: {
-            log.borrow_mut().push("explicit other");
+            log.borrow_mut().push("written other");
             5
         },
     });
@@ -263,7 +263,7 @@ fn cfg_explicit_field_with_a_value_source_stays_single_evaluation() {
     );
     assert_eq!(
         *log.borrow(),
-        vec!["rest", "explicit value", "explicit other"]
+        vec!["rest", "written value", "written other"]
     );
 }
 
@@ -297,7 +297,7 @@ fn prepared_raw() -> PreparedRaw {
 }
 
 #[test]
-fn disabled_explicit_fields_never_leak_their_expressions() {
+fn the_value_of_a_disabled_field_is_never_compiled() {
     let target = refield!(PreparedTarget {
         prepared_raw()..,
         // Both fields are disabled, so it does not matter that their values are invalid.

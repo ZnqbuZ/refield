@@ -156,7 +156,7 @@ fn a_value_is_dropped_after_the_defaults_run() {
     let target = refield!(DeferredTarget {
         make_raw(&LOG)..,
         a: {
-            record(&LOG, "explicit field");
+            record(&LOG, "written field");
             10
         },
         b: 20,
@@ -166,7 +166,7 @@ fn a_value_is_dropped_after_the_defaults_run() {
     assert_eq!(target, DeferredTarget { a: 10, b: 20, c: 7 });
     assert_eq!(
         LOG.take(),
-        vec!["make_raw", "explicit field", "make_default", "drop raw"]
+        vec!["make_raw", "written field", "make_default", "drop raw"]
     );
 }
 
@@ -178,7 +178,7 @@ fn attributes_keep_the_evaluation_and_drop_order_of_a_value() {
         make_raw(&LOG)..,
         #[cfg(all())]
         a: {
-            record(&LOG, "explicit field");
+            record(&LOG, "written field");
             10
         },
         b: 20,
@@ -188,7 +188,7 @@ fn attributes_keep_the_evaluation_and_drop_order_of_a_value() {
     assert_eq!(target, DeferredTarget { a: 10, b: 20, c: 7 });
     assert_eq!(
         LOG.take(),
-        vec!["make_raw", "explicit field", "make_default", "drop raw"]
+        vec!["make_raw", "written field", "make_default", "drop raw"]
     );
 }
 
@@ -572,7 +572,7 @@ fn temporary_wrapper_from_factory_is_pinned_for_the_whole_call() {
         // read from it, and it is dropped after the written field has been evaluated.
         &make_outer_wrapper() as &DerefRaw..,
         a: {
-            record(&DEREF_LOG, "explicit a");
+            record(&DEREF_LOG, "written a");
             99
         },
     });
@@ -585,7 +585,7 @@ fn temporary_wrapper_from_factory_is_pinned_for_the_whole_call() {
             "make_wrapper",
             "deref outer",
             "deref inner",
-            "explicit a",
+            "written a",
             "drop wrapper",
             "after refield",
         ]

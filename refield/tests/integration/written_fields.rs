@@ -39,7 +39,7 @@ mod native_positions {
     }
 
     #[test]
-    fn explicit_fields_keep_closure_inference_and_coercion() {
+    fn written_fields_keep_closure_inference_and_coercion() {
         // The type of the closure parameter follows from the type of the field.
         let target: InferenceTarget<String> = refield!(InferenceTarget {
             Raw {
@@ -105,7 +105,7 @@ mod native_positions {
 
     #[test]
     #[deny(unused_parens)]
-    fn explicit_fields_keep_native_paren_diagnostics() {
+    fn written_fields_keep_native_paren_diagnostics() {
         // A value in parentheses, as in `n: (1)`.
         let target = refield!(ParenTarget {
             AutoRaw { a: 0, b: 0 }..,
@@ -115,7 +115,7 @@ mod native_positions {
     }
 
     #[test]
-    fn an_all_explicit_construction_still_evaluates_its_value_source_once() {
+    fn a_value_is_evaluated_once_even_if_all_fields_are_written() {
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         fn make() -> AutoRaw {
             CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

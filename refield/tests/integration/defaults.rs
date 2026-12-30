@@ -423,7 +423,7 @@ fn a_default_is_only_evaluated_when_it_is_needed() {
     let events = LAZY_LOG.take();
     assert!(
         events.is_empty(),
-        "an explicit field bypasses the default, got {events:?}"
+        "a written field bypasses the default, got {events:?}"
     );
 }
 
