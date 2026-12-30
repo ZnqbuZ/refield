@@ -115,8 +115,6 @@ mod type_fragments {
     }
 }
 
-// Defaults that start with a block. They are the body of a method, where a `match` at the
-// beginning would be a statement of its own. So the generated code needs parentheses.
 /// Parentheses around a type mean nothing in Rust, except for a warning. So a macro can put them
 /// around a type that it receives as tokens.
 #[allow(unused_parens)]
@@ -171,6 +169,8 @@ mod types_in_parentheses {
     }
 }
 
+/// Defaults that start with a block. They are the body of a method, where a `match` at the
+/// beginning would be a statement of its own. So the generated code needs parentheses.
 mod expressions_that_start_with_a_block {
     use super::*;
 

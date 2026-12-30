@@ -94,7 +94,7 @@ fn check_method(item_impl: &syn::ItemImpl) -> &syn::ImplItemFn {
     impl_methods(item_impl)
         .into_iter()
         .find(|func| func.sig.ident.to_string().starts_with("__refield_check_"))
-        .expect("every schema generates an identity check method")
+        .expect("every derive generates the method `check`")
 }
 
 /// Returns the companion macro. Its name is
@@ -271,7 +271,7 @@ fn type_aliases_accept_as() {
     .to_string();
     assert!(
         output.contains("@ __refield_alias"),
-        "expected definition-site schema forwarding, got `{output}`"
+        "the companion macro of the target gets the alias, got `{output}`"
     );
     assert!(output.contains("Target"), "got `{output}`");
 }
@@ -504,10 +504,6 @@ fn schema_field_parses_back_into_the_shared_model() {
     assert_eq!(rule(&file, "value"), "ref _default_value");
     assert_eq!(rule(&file, "other"), "move default");
 }
-
-// -----------------------------------------------------------------------
-// A carrier for `impl` blocks, and none for type aliases
-// -----------------------------------------------------------------------
 
 // -----------------------------------------------------------------------
 // The statements in front of the struct literal
@@ -1584,7 +1580,7 @@ fn only_an_impl_defines_a_context_macro() {
 }
 
 #[test]
-fn generated_helpers_use_the_schema_identity_as_prefix() {
+fn the_generated_methods_start_with_the_name_of_check() {
     let file = derive_file(quote! {
         struct Sample {
             #[refield(default = 1)]
@@ -1632,7 +1628,7 @@ fn helpers_leave_unprefixed_names_to_the_user() {
 // -----------------------------------------------------------------------
 
 #[test]
-fn identity_check_is_sized_but_the_struct_need_not_be() {
+fn check_requires_sized_but_the_struct_does_not() {
     let file = derive_file(quote! {
         struct Sample<T: ?Sized> {
             head: u8,
@@ -1647,7 +1643,7 @@ fn identity_check_is_sized_but_the_struct_need_not_be() {
         .generics
         .where_clause
         .as_ref()
-        .expect("the identity check requires `Self: Sized`");
+        .expect("`check` requires `Self: Sized`");
     assert!(
         compact(where_clause).contains("Self:::core::marker::Sized"),
         "got `{}`",

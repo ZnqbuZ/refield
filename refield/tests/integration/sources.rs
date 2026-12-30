@@ -198,7 +198,7 @@ struct FullyOverriddenRaw {
 }
 
 #[derive(Refield, Debug, PartialEq, Eq)]
-struct NoRestTarget {
+struct DefaultsTarget {
     a: i32,
     #[refield(default = 7)]
     b: i32,
@@ -209,10 +209,10 @@ struct NoRestTarget {
 #[test]
 fn defaults_fill_fields_without_a_source() {
     // There is no source, so `b` and `c` get their defaults.
-    let target = refield!(NoRestTarget { a: 1 });
+    let target = refield!(DefaultsTarget { a: 1 });
     assert_eq!(
         target,
-        NoRestTarget {
+        DefaultsTarget {
             a: 1,
             b: 7,
             c: "default".into(),
@@ -399,13 +399,13 @@ fn shared_reference_source_copies_copy_fields_by_dot_projection() {
 }
 
 #[derive(Refield, Debug, PartialEq, Eq)]
-struct CastRestTarget;
+struct CastTarget;
 
 #[test]
 fn a_cast_is_a_value() {
     // In `..1u8 as u16`, `as` belongs to the expression, and `u16` is not a schema.
-    let target = refield!(CastRestTarget { ..1u8 as u16 });
-    assert_eq!(target, CastRestTarget);
+    let target = refield!(CastTarget { ..1u8 as u16 });
+    assert_eq!(target, CastTarget);
 }
 
 #[derive(Refield, Debug, PartialEq, Eq)]

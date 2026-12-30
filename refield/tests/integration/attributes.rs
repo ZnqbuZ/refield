@@ -222,7 +222,7 @@ fn cfg_attr_can_disable_a_written_field() {
 fn a_value_is_evaluated_once_beside_a_disabled_field() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let make_raw = || {
-        log.borrow_mut().push("rest");
+        log.borrow_mut().push("source");
         CfgFieldRaw { value: 7, other: 1 }
     };
     let target = refield!(CfgFieldTarget {
@@ -238,7 +238,7 @@ fn a_value_is_evaluated_once_beside_a_disabled_field() {
         },
     });
     assert_eq!(target, CfgFieldTarget { value: 7, other: 5 });
-    assert_eq!(*log.borrow(), vec!["rest", "written other"]);
+    assert_eq!(*log.borrow(), vec!["source", "written other"]);
 
     // Both fields are written now. The source is still evaluated once, before the fields.
     log.borrow_mut().clear();
@@ -263,7 +263,7 @@ fn a_value_is_evaluated_once_beside_a_disabled_field() {
     );
     assert_eq!(
         *log.borrow(),
-        vec!["rest", "written value", "written other"]
+        vec!["source", "written value", "written other"]
     );
 }
 
