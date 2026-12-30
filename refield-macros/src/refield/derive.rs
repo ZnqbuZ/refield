@@ -141,7 +141,8 @@ impl Schema {
 ///
 /// The method `check` identifies the struct. Its name is unique, so a type with this method is
 /// the struct that the schema belongs to. `construct!` calls it, so that the schema of another
-/// struct is an error.
+/// struct is an error. The compiler then shows the name of the method that is missing. That is why
+/// the name says what the schema requires.
 ///
 /// The defaults are methods of the struct, so that they can use its generic parameters, and
 /// everything that is in scope at its definition, such as private functions.

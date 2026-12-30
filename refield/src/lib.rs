@@ -1135,8 +1135,9 @@
 //! it is always an error and never constructs the wrong struct, because `refield!` checks that the
 //! type is the struct that it has found. For this, the derive adds a hidden method with a unique
 //! name to each struct. `refield!` calls this method on the type, in code that never runs, and only
-//! the right struct has it. In this example, `Output` is found in the block, but the type is the
-//! `Output` of the other trait:
+//! the right struct has it. The name of the method says which struct `refield!` has found, and the
+//! compiler shows this name if the method is missing. In this example, `Output` is found in the
+//! block, but the type is the `Output` of the other trait:
 //!
 //! ```compile_fail
 //! use refield::{Refield, refield, refieldable};
@@ -1160,7 +1161,9 @@
 //!
 //!     fn build(raw: Raw) -> Self::Output {
 //!         // `TraitTwo::Output` is `SecondConfig`, but the `Output` of this block is
-//!         // `FirstConfig`. Write `<Self as TraitTwo>::Output as SecondConfig` instead.
+//!         // `FirstConfig`. So the error is that `SecondConfig` does not have the method
+//!         // `__refield_requires_the_struct__FirstConfig__...`. Write
+//!         // `<Self as TraitTwo>::Output as SecondConfig` instead.
 //!         refield!(<Self as TraitTwo>::Output { ..raw })
 //!     }
 //! }
@@ -1191,7 +1194,7 @@
 //! impl Outer {
 //!     fn build(raw: Raw) -> u8 {
 //!         // This block is not annotated, so `refield!` finds `Outer`. But `Self` is `Other`,
-//!         // which does not have the method `__refield_check__Outer__...`.
+//!         // which does not have the method `__refield_requires_the_struct__Outer__...`.
 //!         #[allow(non_local_definitions)]
 //!         impl Other {
 //!             fn make(raw: Raw) -> Self {

@@ -145,7 +145,11 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         companion: Companion {
             vis: input.vis,
             ident: input.ident,
-            check: format_ident!("__refield_check__{}", id, span = Span::mixed_site()),
+            check: format_ident!(
+                "__refield_requires_the_struct__{}",
+                id,
+                span = Span::mixed_site()
+            ),
             schema,
         },
     }

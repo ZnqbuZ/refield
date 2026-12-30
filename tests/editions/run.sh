@@ -52,7 +52,7 @@ negatives=(
   "other_value target_diagnostics error[E0308] && target_diagnostics.rs:108:61"
   "another_trait target_diagnostics error[E0308] && target_diagnostics.rs:112:17 && expected \`*const Generic<_>\`, found \`*const Target\` && !__refield"
   "no_constructor target_diagnostics error[E0599] && target_diagnostics.rs:121:14 && !__refield"
-  "another_crate target_diagnostics error[E0599] && target_diagnostics.rs:56:17"
+  "another_crate target_diagnostics error[E0599] && target_diagnostics.rs:56:17 && \`__refield_requires_the_struct__WithArgument__IN__"
   "another_crate_without_tokens target_diagnostics error[E0599] && target_diagnostics.rs:63:17"
   "unused_in_default source_diagnostics unused variable: \`x\` && source_diagnostics.rs:54:35"
   "invalid invalid_attributes unknown_on_a_field && unknown_on_a_struct && unknown_on_another_field && unknown_on_an_alias && takes no arguments on \`impl\` blocks && unknown_next_to_as && Unknown value && unknown_that_decides && unknown_in_a_constant && !error[E && !cannot find && !unused"

@@ -87,7 +87,12 @@ fn helper_method<'i>(item_impl: &'i syn::ItemImpl, name: &str) -> &'i syn::ImplI
 fn check_method(item_impl: &syn::ItemImpl) -> &syn::ImplItemFn {
     impl_methods(item_impl)
         .into_iter()
-        .find(|func| func.sig.ident.to_string().starts_with("__refield_check_"))
+        .find(|func| {
+            func.sig
+                .ident
+                .to_string()
+                .starts_with("__refield_requires_the_struct__")
+        })
         .expect("every derive generates the method `check`")
 }
 
@@ -189,7 +194,7 @@ fn expand_refieldable(args: TokenStream, input: TokenStream) -> Result<TokenStre
 fn construct_input(body: TokenStream) -> TokenStream {
     quote! {
         Sample,
-        __refield_check_test,
+        check,
         [
             { value, (false), (), false },
             { other, (false), (), false },
@@ -658,7 +663,7 @@ fn a_placeholder_takes_the_default_that_the_field_declares() {
     let expand = |default: TokenStream, value: TokenStream| {
         construct(quote! {
             Sample,
-            __refield_check_test,
+            check,
             [ { value, (false), (#default), false } ],
             (Sample), { value: #value, ..raw }
         })
@@ -917,7 +922,7 @@ fn companion_and_check_identifiers_are_unique_across_derives() {
     let suffix = |file: &syn::File| {
         let name = check_method(derived_impl(file)).sig.ident.to_string();
         let (hash, number) = name
-            .strip_prefix("__refield_check__Duplicate__IN__")
+            .strip_prefix("__refield_requires_the_struct__Duplicate__IN__")
             .and_then(|name| name.rsplit_once("__")?.1.rsplit_once('_'))
             .unwrap_or_else(|| panic!("`{name}`"));
         (hash.to_owned(), number.to_owned())
@@ -1522,7 +1527,7 @@ fn call_diagnostic_spans() {
 #[test]
 fn nothing_can_follow_a_source_at_the_end() {
     for body in ["..source,", "..source, extra: 1"] {
-        let input = format!("Sample,\n__refield_check_test,\n[],\n(Sample),\n{{ {body} }}\n");
+        let input = format!("Sample,\ncheck,\n[],\n(Sample),\n{{ {body} }}\n");
         let error = construct(parse_fixture(&input)).unwrap_err();
         assert_eq!(error_count(&error), 1, "`{body}`");
         assert_eq!(
@@ -1551,7 +1556,7 @@ fn the_entries_that_are_left_keep_their_attributes() {
         "`{output}`"
     );
     assert!(
-        output.contains("Sample::__refield_check_test"),
+        output.contains("Sample::check"),
         "the path is carried through: `{output}`"
     );
 }
@@ -1639,7 +1644,9 @@ fn the_names_of_all_generated_methods_are_unique() {
     let [check, default] = &names[..] else {
         panic!("one method for the struct, and one for the default: `{names:?}`");
     };
-    let id = check.strip_prefix("__refield_check__").unwrap();
+    let id = check
+        .strip_prefix("__refield_requires_the_struct__")
+        .unwrap();
     // So the user can define a method `__refield_default_a`.
     assert_eq!(*default, format!("__refield_default_a__{id}"));
 }
