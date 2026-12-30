@@ -387,6 +387,21 @@ mod source_position {
             (4, "first", "last")
         );
         assert_eq!(CALLS.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // The same with a name as the source, and if the value is used in the same statement.
+        let place = borrowed_raw();
+        let target = refield!(Borrowed {
+            auto: 4,
+            text: &String::from("first"),
+            last: &String::from("last"),
+            ..place
+        });
+        assert_eq!((target.text, target.last), ("first", "last"));
+        assert_eq!(
+            refield!(Borrowed { borrowed_raw().., auto: 4, text: "x", last: &String::from("last") })
+                .last,
+            "last"
+        );
     }
 
     #[derive(Refield, Debug, PartialEq, Eq)]
@@ -438,17 +453,54 @@ mod source_position {
         })
     }
 
+    fn return_early(raw: ConstPairRaw, stop: bool) -> ConstPair {
+        let zero = ConstPair { a: 0, b: 0 };
+        refield!(ConstPair { raw.., b: if stop { return zero } else { 5 } })
+    }
+
+    fn first_over(limit: i32) -> ConstPair {
+        let mut n = 0;
+        loop {
+            n += 1;
+            let raw = ConstPairRaw { a: n, b: 0 };
+            let _ = refield!(ConstPair {
+                raw..,
+                b: if n > limit { break ConstPair { a: n, b: 1 } } else { n },
+            });
+        }
+    }
+
+    /// Only the first field can be sent to another thread.
+    #[derive(Refield)]
+    struct Local {
+        a: i32,
+        #[refield(default = Rc::new(7))]
+        b: Rc<i32>,
+    }
+
+    /// The default of `b` is evaluated after `a`, so there is no `Rc` during the `await`.
+    async fn local_after_await() -> i32 {
+        let local = refield!(Local { a: ready(1).await });
+        local.a + *local.b
+    }
+
     #[test]
-    fn front_sources_keep_question_mark_and_await() {
+    fn front_sources_keep_control_flow() {
         assert_eq!(parse_front("7", "8"), Ok(ConstPair { a: 7, b: 8 }));
         assert!(parse_front("x", "8").is_err());
         assert!(parse_front("7", "x").is_err());
+
+        let raw = || ConstPairRaw { a: 1, b: 2 };
+        assert_eq!(return_early(raw(), true), ConstPair { a: 0, b: 0 });
+        assert_eq!(return_early(raw(), false), ConstPair { a: 1, b: 5 });
+        assert_eq!(first_over(2), ConstPair { a: 3, b: 1 });
 
         fn assert_send<T: Send>(value: T) -> T {
             value
         }
         let target = block_on(assert_send(build_async()));
         assert_eq!(target, ConstPair { a: 1, b: 30 });
+        assert_eq!(block_on(assert_send(local_after_await())), 8);
     }
 }
 

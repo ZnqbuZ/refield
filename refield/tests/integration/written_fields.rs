@@ -11,6 +11,7 @@ use super::*;
 // user.
 mod native_positions {
     use super::*;
+    use std::fmt::Display;
 
     #[allow(dead_code)]
     struct Raw {
@@ -50,28 +51,56 @@ mod native_positions {
         assert_eq!((target.f)(&"abcd".to_owned()), 4);
         assert_eq!(target.n, 1);
 
-        // `&String` becomes `&str`, because the type of the field is known.
-        #[derive(Refield, Debug, PartialEq, Eq)]
-        struct Borrowing<'a> {
+        // The type of a field is known, so its value is coerced to it, wherever the source is
+        // written: `&String` to `&str`, `&[u8; 2]` to `&[u8]`, a function to a function pointer,
+        // and `Box<i32>` to `Box<dyn Display>`.
+        #[derive(Refield)]
+        struct Coerced<'a> {
             text: &'a str,
+            slice: &'a [u8],
+            f: fn(&str) -> usize,
+            shown: Box<dyn Display>,
             n: u8,
         }
         let owned = String::from("owned");
-        let target = refield!(Borrowing {
-            Raw {
-                g: String::new(),
-                n: 0,
-            }..,
-            text: &owned,
-            n: 2,
-        });
-        assert_eq!(
-            target,
-            Borrowing {
-                text: "owned",
-                n: 2
-            }
-        );
+        let raw = || Raw {
+            g: String::new(),
+            n: 3,
+        };
+        let place = raw();
+        let targets = [
+            refield!(Coerced {
+                raw()..,
+                text: &owned,
+                slice: &[1, 2],
+                f: |text| text.len(),
+                shown: Box::new(7),
+            }),
+            refield!(Coerced {
+                place..,
+                text: &owned,
+                slice: &[1, 2],
+                f: |text| text.len(),
+                shown: Box::new(7),
+            }),
+            refield!(Coerced {
+                text: &owned,
+                slice: &[1, 2],
+                f: str::len,
+                shown: Box::new(7),
+                ..place
+            }),
+        ];
+        for target in targets {
+            assert_eq!(
+                (target.text, target.slice, target.n),
+                ("owned", &[1, 2][..], 3)
+            );
+            assert_eq!(
+                ((target.f)("abc"), target.shown.to_string()),
+                (3, "7".into())
+            );
+        }
     }
 
     #[test]

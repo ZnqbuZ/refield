@@ -386,6 +386,10 @@ fn shared_reference_source_copies_copy_fields_by_dot_projection() {
     assert_eq!(raw.owned, "kept");
     assert_eq!(reference.a, 1);
 
+    // The reference is written first. The written field is evaluated after the others are read.
+    let target = refield!(SharedRefTarget { reference.., a: reference.a + 10 });
+    assert_eq!(target, SharedRefTarget { a: 11, b: 2, c: 3 });
+
     // The same with a reference that is a value.
     let target = refield!(SharedRefTarget {
         ..&raw as &SharedRefRaw

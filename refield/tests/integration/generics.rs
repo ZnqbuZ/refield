@@ -185,6 +185,8 @@ mod unannotated_inference {
         });
         assert!(type_name_of(&target.val).ends_with("u32"));
         assert_eq!((target.val, target.n), (42, 2));
+        let target = refield!(WithDefault { Raw { n: 3 }.., val: 'c' });
+        assert_eq!((target.val, target.n), ('c', 3));
     }
 
     #[derive(Refield)]
