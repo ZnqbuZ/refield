@@ -69,23 +69,17 @@ fn impl_methods(item_impl: &syn::ItemImpl) -> Vec<&syn::ImplItemFn> {
         .collect()
 }
 
-/// Whether `actual` is the name of the generated method that a test calls `name`.
-///
-/// The names of the methods start with the name of the method `check`, which is different for
-/// every struct. A test writes `__refield_default_a` for
-/// `__refield_check__Sample__IN__<file>__AT__<position>__<hash>_<seq>_default_a`.
-fn helper_name_matches(actual: &str, name: &str) -> bool {
-    if name.starts_with("__refield_") {
-        actual.ends_with(&name["__refield".len()..])
-    } else {
-        actual == name
-    }
+/// Returns the name of a generated method without the unique identifier of the struct at its end,
+/// such as `__refield_default_a` for
+/// `__refield_default_a__Sample__IN__<file>__AT__<position>__<hash>_<seq>`.
+fn short(name: &str) -> &str {
+    name.split("__Sample__IN__").next().unwrap()
 }
 
 fn helper_method<'i>(item_impl: &'i syn::ItemImpl, name: &str) -> &'i syn::ImplItemFn {
     impl_methods(item_impl)
         .into_iter()
-        .find(|func| helper_name_matches(&func.sig.ident.to_string(), name))
+        .find(|func| short(&func.sig.ident.to_string()) == name)
         .unwrap_or_else(|| panic!("expected a generated method named `{name}`"))
 }
 
@@ -136,7 +130,7 @@ fn schema(file: &syn::File) -> Schema {
 
 /// Describes `field` of `Sample` in two words: how it reads the source (`move`, `ref`, or `-`
 /// for not at all), and its default (`default`, the name of the generated method, or `-` for
-/// none). The name of the method is shortened, as in `ref _default_value`.
+/// none). The name of the method is shortened, as in `ref __refield_default_value`.
 fn rule(file: &syn::File, field: &str) -> String {
     let schema = schema(file);
     let field = schema
@@ -149,10 +143,9 @@ fn rule(file: &syn::File, field: &str) -> String {
         Some(true) => "ref",
         None => "-",
     };
-    let check = check_method(derived_impl(file)).sig.ident.to_string();
     let default = match &*compact(&field.default) {
         "" => "-".to_owned(),
-        default => default.replace(&check, ""),
+        default => short(default).to_owned(),
     };
     format!("{read} {default}")
 }
@@ -501,7 +494,7 @@ fn schema_field_parses_back_into_the_shared_model() {
     let targets = schema.fields.iter().map(|field| compact(&field.member));
     // The names are always raw, so they mean the same field in every edition.
     assert_eq!(targets.collect::<Vec<_>>(), ["r#value", "r#other"]);
-    assert_eq!(rule(&file, "value"), "ref _default_value");
+    assert_eq!(rule(&file, "value"), "ref __refield_default_value");
     assert_eq!(rule(&file, "other"), "move default");
 }
 
@@ -1356,7 +1349,7 @@ fn the_fields_of_a_struct_with_invalid_attributes_inherit_the_errors() {
     let output = super::derive(input).expect("the errors are part of the output");
     let file = parse2(output).expect("the output is items");
     for field in ["value", "other"] {
-        assert_eq!(rule(&file, field), "- _invalid");
+        assert_eq!(rule(&file, field), "- __refield_invalid");
     }
     let schema = schema(&file);
     assert!(!schema.fields[0].deprecated);
@@ -1580,47 +1573,23 @@ fn only_an_impl_defines_a_context_macro() {
 }
 
 #[test]
-fn the_generated_methods_start_with_the_name_of_check() {
+fn the_names_of_all_generated_methods_are_unique() {
     let file = derive_file(quote! {
         struct Sample {
             #[refield(default = 1)]
             a: u8,
         }
     });
-    let item_impl = derived_impl(&file);
-    let check = check_method(item_impl).sig.ident.to_string();
-    for method in impl_methods(item_impl) {
-        let name = method.sig.ident.to_string();
-        if name == check {
-            continue;
-        }
-        assert!(
-            name.starts_with(&format!("{check}_")),
-            "`{name}` must be namespaced by `{check}`"
-        );
-    }
-}
-
-#[test]
-fn helpers_leave_unprefixed_names_to_the_user() {
-    let file = derive_file(quote! {
-        struct Sample {
-            #[refield(default = 1)]
-            a: u8,
-        }
-    });
-    let generated = derived_impl(&file);
-    // All names start with the name of the method `check`, so the user can define a method such
-    // as `__refield_default_a`.
-    let names = impl_methods(generated)
+    let names = impl_methods(derived_impl(&file))
         .iter()
         .map(|method| method.sig.ident.to_string())
         .collect::<Vec<_>>();
-    assert!(
-        !names.iter().any(|name| name == "__refield_default_a"),
-        "the generated helper must not use the user-facing name: `{names:?}`"
-    );
-    helper_method(generated, "__refield_default_a");
+    let [check, default] = &names[..] else {
+        panic!("one method for the struct, and one for the default: `{names:?}`");
+    };
+    let id = check.strip_prefix("__refield_check__").unwrap();
+    // So the user can define a method `__refield_default_a`.
+    assert_eq!(*default, format!("__refield_default_a__{id}"));
 }
 
 // -----------------------------------------------------------------------

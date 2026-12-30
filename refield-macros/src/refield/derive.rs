@@ -1,11 +1,11 @@
 use darling::util::Override;
-use proc_macro2::{Ident, Span, TokenStream};
+use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::{Attribute, Error, Field, Fields, Generics, Result};
 
 use super::args::{FieldArgs, StructArgs, Thunk};
 use super::common::{
-    Bounded, Errors, ToStringExt, block, is_const, is_deprecated, lints, member, merge,
+    Bounded, Errors, ToStringExt, UniqueId, block, is_const, is_deprecated, lints, member, merge,
 };
 use super::companion::Companion;
 use super::schema::{DefaultValue, FieldIr, Schema};
@@ -22,7 +22,7 @@ impl FieldIr {
         field: &Field,
         index: usize,
         args: &StructArgs,
-        check: &Ident,
+        id: &UniqueId,
         errors: &mut Errors,
         helpers: &mut Vec<TokenStream>,
     ) -> Self {
@@ -43,8 +43,9 @@ impl FieldIr {
                 // Errors about this name point to the default that the user has written. Lints
                 // about names, such as `non_snake_case`, ignore it, because of `mixed_site`.
                 let helper = format_ident!(
-                    "{check}_default_{}",
+                    "__refield_default_{}__{}",
                     member.to_string(),
+                    id,
                     span = Span::mixed_site().located_at(default.span())
                 );
                 let body = block(value);
@@ -88,7 +89,7 @@ impl Schema {
     pub fn extract(
         fields: &Fields,
         attrs: &[Attribute],
-        check: &Ident,
+        id: &UniqueId,
     ) -> Result<(Self, Vec<TokenStream>)> {
         let mut errors = Errors::default();
         let args = merge(attrs, &mut errors);
@@ -96,9 +97,7 @@ impl Schema {
         let fields = fields
             .iter()
             .enumerate()
-            .map(|(index, field)| {
-                FieldIr::new(field, index, &args, check, &mut errors, &mut helpers)
-            })
+            .map(|(index, field)| FieldIr::new(field, index, &args, id, &mut errors, &mut helpers))
             .collect();
         errors.finish_with((Self { fields }, helpers))
     }
@@ -109,8 +108,8 @@ impl Schema {
     /// The return type of this method contains the error. The compiler reports it there, and
     /// nothing more about the constructions, because it does not check a value whose type
     /// contains an error.
-    pub fn invalid(fields: &Fields, check: &Ident, error: Error) -> (Self, Vec<TokenStream>) {
-        let invalid = format_ident!("{check}_invalid", span = Span::mixed_site());
+    pub fn invalid(fields: &Fields, id: &UniqueId, error: Error) -> (Self, Vec<TokenStream>) {
+        let invalid = format_ident!("__refield_invalid__{}", id, span = Span::mixed_site());
         let error = error.into_compile_error();
         (
             Self {

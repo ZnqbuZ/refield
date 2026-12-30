@@ -134,13 +134,9 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         ));
     };
 
-    let check = format_ident!(
-        "__refield_check__{}",
-        UniqueId::new(&input.ident, &raw),
-        span = Span::mixed_site()
-    );
-    let (schema, helpers) = Schema::extract(&data.fields, &input.attrs, &check)
-        .unwrap_or_else(|error| Schema::invalid(&data.fields, &check, error));
+    let id = UniqueId::new(&input.ident, &raw);
+    let (schema, helpers) = Schema::extract(&data.fields, &input.attrs, &id)
+        .unwrap_or_else(|error| Schema::invalid(&data.fields, &id, error));
 
     Ok(DerivedStruct {
         attrs: input.attrs,
@@ -149,7 +145,7 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         companion: Companion {
             vis: input.vis,
             ident: input.ident,
-            check,
+            check: format_ident!("__refield_check__{}", id, span = Span::mixed_site()),
             schema,
         },
     }
