@@ -18,8 +18,8 @@ use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{
-    Attribute, Error, Expr, Field, Index, Member, Meta, MetaList, Path, PathArguments, Result,
-    Stmt, Token, Type, TypePath, WherePredicate, parse_str, parse2,
+    Attribute, Error, Expr, Field, Index, Member, Meta, MetaList, PathArguments, Result, Stmt,
+    Token, Type, TypePath, WherePredicate, parse_str, parse2,
 };
 use unicode_ident::is_xid_continue;
 
@@ -424,17 +424,6 @@ impl ToStringExt for Member {
             Member::Unnamed(index) => index.index.to_string(),
         }
     }
-}
-
-/// Whether `path` is an associated type, such as `Self::Config` or `Model<u8>::Config`. The path
-/// of a struct has neither `Self` nor generic arguments in front of its last segment, because
-/// these belong to a type, and not to a module.
-pub fn is_associated(path: &Path) -> bool {
-    path.segments
-        .iter()
-        .rev()
-        .skip(1)
-        .any(|segment| segment.ident == "Self" || !segment.arguments.is_none())
 }
 
 /// Returns the path of `Type` without the generic arguments at its end, such as `Model` for

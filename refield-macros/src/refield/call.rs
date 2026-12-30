@@ -4,7 +4,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::token::Brace;
 use syn::{Path, Result, Token, Type, TypePath};
 
-use super::common::{bare, is_associated, qs};
+use super::common::{bare, qs};
 
 /// The input of `refield!`, such as `Alias as Schema { port: 80, ..raw }`.
 pub struct CallInput {
@@ -62,7 +62,14 @@ impl Callee {
             (None, [this, assoc]) if this.ident == "Self" => {
                 Some(Self::Context(assoc.ident.clone()))
             }
-            (None, _) => (!is_associated(&path)).then(|| Self::Companion(path.clone())),
+            // In front of the name of a struct are only modules. `Self` and generic arguments belong
+            // to a type, so `Self::A::B` and `Model<u8>::Config` are associated types.
+            (None, _) => segments
+                .iter()
+                .rev()
+                .skip(1)
+                .all(|module| module.ident != "Self" && module.arguments.is_none())
+                .then(|| Self::Companion(path.clone())),
             (Some(qself), _) => match (Self::new(&qself.ty)?, &segments[qself.position..]) {
                 (Self::Context(this), [assoc]) if this == "Self" => {
                     Some(Self::Context(assoc.ident.clone()))
