@@ -195,112 +195,96 @@ fn refieldable_impl_handles_generic_associated_types() {
 // Associated types with a `#[cfg(...)]`
 // ---------------------------------------------------------------------------
 
-// An `impl` block can define an associated type more than once if a `cfg` disables all
-// definitions but one. The compiler removes the others before `#[refieldable]` reads the block,
-// so the types in them do not have to exist.
-trait CfgAssoc {
-    #[allow(dead_code)]
-    type Config;
-    fn build(raw: ServiceRaw) -> Self::Config;
-}
+/// An `impl` block can define an associated type more than once if a `cfg` disables all definitions
+/// but one. The compiler removes the others before the macro looks for the struct, so the types in
+/// them do not have to exist.
+mod conditional_types {
+    use super::*;
 
-struct CfgService;
-
-#[refieldable]
-impl CfgAssoc for CfgService {
-    #[cfg(all())]
-    type Config = ServiceConfig;
-    #[cfg(any())]
-    type Config = NonExistentType;
-
-    fn build(raw: ServiceRaw) -> Self::Config {
-        let base = refield!(Self::Config {
-            port: raw.port + 1,
-            ..raw
-        });
-        refield!(Self::Config { ..base })
+    trait Build {
+        type Config;
+        fn build(raw: ServiceRaw) -> Self::Config;
     }
-}
 
-#[test]
-fn refieldable_impl_resolves_cfg_gated_associated_type() {
-    let config = CfgService::build(ServiceRaw {
-        port: 41,
-        host: "cfg".into(),
-    });
-    assert_eq!(
-        config,
-        ServiceConfig {
-            port: 42,
-            host: "cfg".into(),
+    struct WithCfg;
+
+    #[refieldable]
+    impl Build for WithCfg {
+        #[cfg(all())]
+        type Config = ServiceConfig;
+        #[cfg(not(all()))]
+        type Config = NonExistentType;
+
+        fn build(raw: ServiceRaw) -> Self::Config {
+            let base = refield!(Self::Config {
+                port: raw.port + 1,
+                ..raw
+            });
+            refield!(<Self as Build>::Config { ..base })
         }
-    );
-}
-
-// The same with `#[cfg(not(any()))]`, which is also always true.
-struct CfgServiceMulti;
-
-#[refieldable]
-impl CfgAssoc for CfgServiceMulti {
-    #[cfg(not(any()))]
-    type Config = ServiceConfig;
-    #[cfg(any())]
-    type Config = NonExistentType;
-
-    fn build(raw: ServiceRaw) -> Self::Config {
-        let _ = refield!(<Self as CfgAssoc>::Config { ..raw.clone() });
-        refield!(Self::Config { ..raw })
     }
-}
 
-#[test]
-fn refieldable_impl_resolves_multibranch_cfg_associated_type() {
-    let config = CfgServiceMulti::build(ServiceRaw {
-        port: 7,
-        host: "multi".into(),
-    });
-    assert_eq!(
-        config,
-        ServiceConfig {
-            port: 7,
-            host: "multi".into(),
+    struct WithCfgAttr;
+
+    #[refieldable]
+    impl Build for WithCfgAttr {
+        #[cfg_attr(all(), cfg(any()))]
+        type Config = NonExistentType;
+        #[cfg_attr(all(), allow(dead_code))]
+        type Config = ServiceConfig;
+
+        fn build(raw: ServiceRaw) -> Self::Config {
+            refield!(Self::Config {
+                port: raw.port + 1,
+                ..raw
+            })
         }
-    );
-}
-
-// The same with two conditions that exclude each other, as for two operating systems.
-struct CfgServiceTwoLive;
-
-#[refieldable]
-impl CfgAssoc for CfgServiceTwoLive {
-    #[cfg(all())]
-    type Config = ServiceConfig;
-    #[cfg(not(all()))]
-    type Config = NonExistentType;
-
-    fn build(raw: ServiceRaw) -> Self::Config {
-        let base = refield!(Self::Config {
-            port: raw.port + 1,
-            ..raw
-        });
-        // The same definition is found for `<Self as Trait>::Config`.
-        refield::refield!(<Self as CfgAssoc>::Config { ..base })
     }
-}
 
-#[test]
-fn refieldable_impl_expands_two_live_cfg_candidates() {
-    let config = CfgServiceTwoLive::build(ServiceRaw {
-        port: 8,
-        host: "two-live".into(),
-    });
-    assert_eq!(
-        config,
-        ServiceConfig {
-            port: 9,
-            host: "two-live".into(),
+    #[test]
+    fn a_disabled_definition_does_not_exist() {
+        for build in [WithCfg::build, WithCfgAttr::build] {
+            let host = String::from("host");
+            let raw = ServiceRaw {
+                port: 1,
+                host: host.clone(),
+            };
+            assert_eq!(build(raw), ServiceConfig { port: 2, host });
         }
-    );
+    }
+
+    trait Lend {
+        type View<'a>;
+        fn lend() -> [usize; 2];
+    }
+
+    #[derive(Refield)]
+    struct View<'a> {
+        text: &'a str,
+    }
+
+    #[refieldable]
+    impl Lend for WithCfg {
+        #[cfg(all())]
+        type View<'a> = View<'a>;
+
+        fn lend() -> [usize; 2] {
+            let bound = refield!(Self::View {
+                text: &String::from("bound")
+            });
+            let used = refield!(Self::View {
+                text: &String::from("used")
+            })
+            .text
+            .len();
+            [bound.text.len(), used]
+        }
+    }
+
+    #[test]
+    fn temporaries_live_as_long_as_without_an_attribute() {
+        assert_eq!(WithCfg::lend(), [5, 4]);
+    }
 }
 
 // ---------------------------------------------------------------------------

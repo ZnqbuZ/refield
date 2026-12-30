@@ -160,40 +160,6 @@ fn qualified_associated_types_are_disambiguated_by_trait() {
     );
 }
 
-// The compiler applies the `#[cfg_attr(...)]` on an associated type before `#[refieldable]`
-// reads the block.
-trait AttrAssoc {
-    type Config;
-    fn build(raw: ServiceRaw) -> Self::Config;
-}
-
-struct AttrService;
-
-#[refieldable]
-impl AttrAssoc for AttrService {
-    #[cfg_attr(all(), allow(dead_code))]
-    type Config = ServiceConfig;
-
-    fn build(raw: ServiceRaw) -> Self::Config {
-        refield!(Self::Config { ..raw })
-    }
-}
-
-#[test]
-fn cfg_attr_on_associated_type_survives_prepare() {
-    let config = AttrService::build(ServiceRaw {
-        port: 12,
-        host: "attr".into(),
-    });
-    assert_eq!(
-        config,
-        ServiceConfig {
-            port: 12,
-            host: "attr".into(),
-        }
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Blocks for types that are no struct
 // ---------------------------------------------------------------------------
@@ -237,45 +203,6 @@ fn every_impl_block_can_be_annotated() {
 // ---------------------------------------------------------------------------
 // More about `impl` blocks with `#[refieldable]`
 // ---------------------------------------------------------------------------
-
-// A `cfg_attr` can contain the `cfg` that disables a definition. The compiler removes the
-// definition before `#[refieldable]` reads the block, so the type in it does not have to exist.
-trait CfgAttrAssoc {
-    type Config;
-    fn build(raw: ServiceRaw) -> Self::Config;
-}
-
-struct CfgAttrService;
-
-#[refieldable]
-impl CfgAttrAssoc for CfgAttrService {
-    #[cfg_attr(all(), cfg(any()))]
-    type Config = NonExistentType;
-    #[cfg_attr(all(), allow(dead_code))]
-    type Config = ServiceConfig;
-
-    fn build(raw: ServiceRaw) -> Self::Config {
-        refield!(Self::Config {
-            port: raw.port + 1,
-            ..raw
-        })
-    }
-}
-
-#[test]
-fn cfg_attr_cfg_any_associated_type_is_stripped_before_prepare() {
-    let config = CfgAttrService::build(ServiceRaw {
-        port: 30,
-        host: "cfg-attr-cfg".into(),
-    });
-    assert_eq!(
-        config,
-        ServiceConfig {
-            port: 31,
-            host: "cfg-attr-cfg".into(),
-        }
-    );
-}
 
 // In an `impl` block with `#[refieldable]`, `refield!` can also be written with a path, or be
 // imported under another name.
