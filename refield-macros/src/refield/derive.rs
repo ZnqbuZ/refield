@@ -174,13 +174,17 @@ impl ToTokens for DerivedStruct {
         // The parameter carries the generic arguments of the struct. See `marker` in
         // [`ConstructInput::expand`](super::construct::ConstructInput::expand). The method
         // never runs. It is only called in dead code, where its return type matters.
+        //
+        // This is `(Self,)`, because the compiler takes every function that returns `Self` for a
+        // constructor. If the user calls a `Target::new` that does not exist, the compiler would
+        // advise to call this method instead.
         tokens.extend(quote! {
             #[automatically_derived]
             #(#lints)*
             impl #impl_generics #Target #type_generics #where_clause {
                 #[doc(hidden)]
                 #[inline(always)]
-                pub const fn #check(_: ::core::marker::PhantomData<fn() -> Self>) -> Self
+                pub const fn #check(_: ::core::marker::PhantomData<fn() -> Self>) -> (Self,)
                 where
                     Self: ::core::marker::Sized,
                 {

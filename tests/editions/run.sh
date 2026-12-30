@@ -48,6 +48,7 @@ negatives=(
   "no_bound target_diagnostics error[E0277] && target_diagnostics.rs:49:13"
   "no_struct target_diagnostics the struct that \`Disabled\` stands for && target_diagnostics.rs:81:32 && the struct that \`Item\` stands for && target_diagnostics.rs:83:46 && !error[E"
   "other_value target_diagnostics error[E0308] && target_diagnostics.rs:100:61"
+  "no_constructor target_diagnostics error[E0599] && target_diagnostics.rs:109:14 && !__refield"
   "another_crate target_diagnostics error[E0599] && target_diagnostics.rs:56:17"
   "another_crate_without_tokens target_diagnostics error[E0599] && target_diagnostics.rs:63:17"
   "unused_in_default source_diagnostics unused variable: \`x\` && source_diagnostics.rs:54:35"

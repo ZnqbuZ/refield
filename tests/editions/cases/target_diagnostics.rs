@@ -101,3 +101,10 @@ impl Build for Raw {
         refield!(Self::Own<u16> { value: 1 }).value
     }
 }
+
+/// The compiler advises to call a function that returns the struct instead. This must not be a
+/// generated method.
+#[cfg(no_constructor)]
+fn no_constructor() -> Generic<u8> {
+    Generic::new()
+}

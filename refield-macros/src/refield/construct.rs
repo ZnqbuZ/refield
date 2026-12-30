@@ -359,8 +359,8 @@ impl ConstructInput {
             }
         };
 
-        // `..base` checks that the schema belongs to the requested type. The literal has the
-        // same type as `base`, and `base` has the type that the method `check` of the requested
+        // `..base.0` checks that the schema belongs to the requested type. The literal has the
+        // same type as `base.0`, and `base` is the tuple that the method `check` of the requested
         // type returns. Only the struct that the schema belongs to has this method, so another
         // struct after `as` is an error, even if it has the same fields. If the literal were
         // the argument of a function instead, its temporaries would be dropped too early.
@@ -368,12 +368,12 @@ impl ConstructInput {
         // `base` never has a value: it is only assigned in dead code, and the literal does not
         // read it, because it contains every field. So a `const fn` does not have to drop it.
         //
-        // If a field has no value, `..base` is left out. The compiler then reports the missing
+        // If a field has no value, `..base.0` is left out. The compiler then reports the missing
         // field (E0063), and not that `base` has no value.
         let update = automatic
             .iter()
             .all(Option::is_some)
-            .then(|| quote! { ..#base });
+            .then(|| quote_spanned! { outer => ..#base.0 });
         let literal = quote_spanned! { outer =>
             #Constructor {
                 #(#fields,)*
@@ -385,7 +385,7 @@ impl ConstructInput {
         // temporaries live to the end of the statement of the user, like in a struct literal
         // without a block in every edition.
         //
-        // Clippy always reports `..base`, because the literal contains every field. The `allow`
+        // Clippy always reports `..base.0`, because the literal contains every field. The `allow`
         // is on an inner block, since the statements in front of it contain the source, which
         // is code of the user.
         qs! { outer =>
