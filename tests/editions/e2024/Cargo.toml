@@ -11,6 +11,11 @@ refield = { path = "../../../refield" }
 refield-test-facade-consumer = { path = "../../../refield/tests/fixtures/facade-consumer" }
 refield-test-models = { path = "../../../refield/tests/fixtures/models" }
 
+# `cargo test` runs these as Rust 2021.
+[[test]]
+name = "integration"
+path = "../../../refield/tests/integration/main.rs"
+
 [lints.rust]
 # `../run.sh` enables the parts of a case that must not compile with `--cfg`.
 unexpected_cfgs = "allow"

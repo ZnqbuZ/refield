@@ -1,5 +1,4 @@
-# The same cases built against `refield` as Rust 2021 and Rust 2024 crates,
-# including compile-fail cases checked by their diagnostics. Run `./run.sh`.
+# Crates of Rust 2021 and of Rust 2024 that use `refield`. Run `./run.sh`, which says what they check.
 [workspace]
 resolver = "2"
 members = ["e2021", "e2024", "library2021", "library2024"]

@@ -182,7 +182,7 @@ Use the `refield` crate in your application; it re-exports the macros from
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-# The same cases as Rust 2021 and Rust 2024 callers, with their diagnostics:
+# The same tests as a Rust 2024 caller, and the diagnostics in both editions:
 cargo fetch --manifest-path tests/editions/Cargo.toml && tests/editions/run.sh
 ```
 

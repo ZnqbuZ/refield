@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Compiles and runs every case twice, as a crate of Rust 2021 and as one of Rust 2024. The comment
-# at the top of a case says what it checks. `cargo test` does not cover Rust 2024, nor where the
-# compiler reports errors and lints.
+# Runs the integration tests of `refield` as a crate of Rust 2024. `cargo test` runs them as one of
+# Rust 2021.
+#
+# Then compiles and runs every case twice, as a crate of Rust 2021 and as one of Rust 2024. The
+# comment at the top of a case says what it checks. `cargo test` does not check where the compiler
+# reports errors and lints.
 set -u
 cd "$(dirname "$0")"
 # Each line is `cfg case expected`: with `--cfg cfg`, the case must not compile. The output of the
@@ -58,6 +61,7 @@ negatives=(
   "no_declared for_entries \`new_a\` declares no default && \`new_c\` declares no default && for_entries.rs:47:43 && !error[E"
 )
 status=0
+cargo test --offline -q -p refield-editions-e2024 --test integration || status=1
 for ed in 2021 2024; do
   for case in cases/*.rs; do
     case=$(basename "$case" .rs)

@@ -867,7 +867,6 @@ mod cancellation {
 
 // ---------------------------------------------------------------------------
 // How long temporaries live in the source and in fields with attributes
-//     (`tests/editions` checks the same in Rust 2024)
 // ---------------------------------------------------------------------------
 
 mod borrowed_sources_and_prepared_temporaries {

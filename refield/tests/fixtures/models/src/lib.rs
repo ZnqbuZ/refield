@@ -121,6 +121,17 @@ pub fn build_prepared(raw: PreparedRaw) -> PreparedModel {
     })
 }
 
+/// `gen` is a name like any other in this crate, but a keyword since Rust 2024.
+#[derive(Refield, Debug, Clone, PartialEq, Eq)]
+pub struct Generation {
+    pub gen: u8,
+}
+
+pub fn build_generation(gen: u8) -> Generation {
+    let raw = refield::refield!(Generation { gen });
+    refield::refield!(Generation { ..raw })
+}
+
 /// Because of `#[non_exhaustive]`, only this crate can construct this struct, also with
 /// `refield!`. The edition case `target_diagnostics` checks the error in another crate.
 #[derive(Refield, Debug, Clone, PartialEq, Eq)]

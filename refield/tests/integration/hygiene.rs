@@ -66,6 +66,7 @@ fn call_site_locals_named_like_macro_temporaries_do_not_collide() {
 /// Fields with the name of a keyword.
 mod keyword_names {
     use refield::{Refield, refield};
+    use refield_test_models::{Generation, build_generation};
 
     #[derive(Refield, Debug, PartialEq, Eq)]
     struct Keywords {
@@ -73,23 +74,18 @@ mod keyword_names {
         r#match: u8,
     }
 
-    // `gen` is a keyword in Rust 2024, but not in this crate, which uses Rust 2021.
-    #[derive(Refield, Debug, PartialEq, Eq)]
-    struct Generation {
-        gen: u8,
-    }
-
+    // `gen` is a keyword since Rust 2024. These tests also run as Rust 2024, so they write `r#gen`.
+    // `Generation` comes from a crate of Rust 2021, which writes `gen`.
     #[test]
-    fn a_name_can_be_a_keyword_of_a_later_edition() {
+    fn a_name_can_be_a_keyword_in_a_later_edition() {
         #[derive(Clone, Copy)]
         struct Raw {
-            gen: u8,
+            r#gen: u8,
         }
-        let raw = Raw { gen: 1 };
-        let expected = Generation { gen: 1 };
-        assert_eq!(refield!(Generation { ..raw }), expected);
-        assert_eq!(refield!(Generation { gen: 1, ..raw }), expected);
-        assert_eq!(refield!(Generation { r#gen: 1, ..raw }), expected);
+        let raw = Raw { r#gen: 1 };
+        assert_eq!(refield!(Generation { ..raw }).r#gen, 1);
+        assert_eq!(refield!(Generation { r#gen: 2, ..raw }).r#gen, 2);
+        assert_eq!(build_generation(3).r#gen, 3);
     }
 
     #[test]
