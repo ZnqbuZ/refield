@@ -59,7 +59,6 @@ macro_rules! parse {
     }};
 
     (@body $stream:ident ($($names:ident)*) $(,)?) => {{
-        $stream.parse::<Option<syn::Token![,]>>()?;
         Ok::<Self, syn::Error>(Self { $($names),* })
     }};
     (@body $stream:ident ($($names:ident)*) , $($rest:tt)+) => {{

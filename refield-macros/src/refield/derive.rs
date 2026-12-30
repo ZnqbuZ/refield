@@ -183,7 +183,7 @@ impl ToTokens for DerivedStruct {
                 where
                     Self: ::core::marker::Sized,
                 {
-                    ::core::panic!("refield: internal placeholder evaluated")
+                    loop {}
                 }
                 #(#helpers)*
             }
