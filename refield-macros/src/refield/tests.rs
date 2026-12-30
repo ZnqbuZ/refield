@@ -188,12 +188,12 @@ fn expand_refieldable(args: TokenStream, input: TokenStream) -> Result<TokenStre
 
 fn construct_input(body: TokenStream) -> TokenStream {
     quote! {
+        Sample,
         __refield_check_test,
         [
             { value, (false), (), false },
             { other, (false), (), false },
         ],
-        (Sample),
         (Sample),
         { #body }
     }
@@ -317,11 +317,10 @@ fn a_construction_in_a_block_follows_the_definitions_to_a_struct() {
         ("Projection", Some("Projection")),
         ("r#fn", Some("fn")),
     ] {
-        let construction = parse_fixture(&format!("{name}, (Self::{name}), (Alias), {{ ..raw }}"));
+        let construction = parse_fixture(&format!("{name}, (Alias, Self::{name}), {{ ..raw }}"));
         let output = context(quote! { [#types], #construction });
         let Some(unknown) = unknown else {
-            let call =
-                format!("module::Target!{{@__refield_call(Self::{name}),(Alias),{{..raw}}}}");
+            let call = format!("module::Target!{{@__refield_call(Alias,Self::{name}),{{..raw}}}}");
             assert_eq!(compact(output.unwrap()), call);
             continue;
         };
@@ -341,9 +340,36 @@ fn a_construction_in_a_block_follows_the_definitions_to_a_struct() {
     }
 }
 
+/// `<Self as Build>::Own` is not complete without its generic arguments. If they are left out, the
+/// struct literal has the path of the definition, which is then the last path.
+#[test]
+fn a_definition_completes_a_path_without_generic_arguments() {
+    let types = quote! {
+        (Self, Target),
+        (Plain, Model<u8>),
+        (Own<T>, Model<T>),
+        (Chained<T>, <Self as Build>::Own<T>),
+        (Short<T>, Self::Own<T>),
+    };
+    for (name, paths, definition) in [
+        ("Own", "<Self as Build>::Own", ", Model::<>"),
+        ("Own", "Alias, <Self as Build>::Own", ", Model::<>"),
+        ("Own", "<Self as Build>::Own::<u8>", ""),
+        ("Own", "Self::Own", ""),
+        ("Plain", "<Self as Build>::Plain", ""),
+        ("Chained", "<Self as Build>::Chained", ", Model::<>"),
+        ("Short", "<Self as Build>::Short", ", Self::Own::<>"),
+    ] {
+        let construction = parse_fixture(&format!("{name}, ({paths}), {{ ..raw }}"));
+        let output = compact(context(quote! { [#types], #construction }).unwrap());
+        let call = format!("Model!{{@__refield_call({paths}{definition}),{{..raw}}}}");
+        assert_eq!(output, call.replace(' ', ""));
+    }
+}
+
 #[test]
 fn the_compiler_applies_the_attributes_of_the_types_of_a_block() {
-    let construction = quote! { Output, (Self::Output), (Self::Output), { ..raw } };
+    let construction = quote! { Output, (Self::Output), { ..raw } };
     let output = compact(
         context(quote! { [(Self, Target), #[cfg(a)] (Output, Self)], #construction }).unwrap(),
     );
@@ -445,7 +471,7 @@ fn a_type_of_the_block_goes_to_the_macro_of_the_block() {
             compact(call(parse_fixture(&format!("{Type} {{ ..raw }}"))).unwrap()),
             compact(parse_fixture(&format!(
                 "__refield_self_requires_a_refieldable_impl! {{
-                    {name}, ({Type}), ({Type}), {{ ..raw }}
+                    {name}, ({Type}), {{ ..raw }}
                 }}"
             )))
         );
@@ -462,6 +488,31 @@ fn call_rejects_associated_types_without_schema() {
         call(quote! { Type::<T>::Assoc { ..raw } }),
         "associated types require an explicit schema",
     );
+}
+
+/// The struct literal has the last path. The compiler compares the others with it, also if they
+/// consist of the same tokens, because the `$crate` in two of them can be different crates.
+#[test]
+fn every_path_is_compared_with_the_last_one() {
+    for (paths, others) in [
+        ("Sample", &[][..]),
+        ("Alias, Sample", &["Alias"]),
+        ("Sample, Sample", &["Sample"]),
+        (
+            "Alias, <Self as Build>::Own, Sample",
+            &["Alias", "<Self as Build>::Own"],
+        ),
+    ] {
+        let input = format!("Sample, check, [], ({paths}), {{}}");
+        let output = compact(construct(parse_fixture(&input)).unwrap());
+        assert_eq!(output.matches("Sample::check(").count(), 1, "`{output}`");
+        let count = output.matches("::__REFIELD_TYPE]").count();
+        assert_eq!(count, others.len(), "`{output}`");
+        for Other in others {
+            let compared = format!(",{Other}::__REFIELD_TYPE]").replace(' ', "");
+            assert!(output.contains(&compared), "`{Other}`: `{output}`");
+        }
+    }
 }
 
 #[test]
@@ -606,9 +657,10 @@ fn construct_orders_the_literal_by_the_written_source_position() {
 fn a_placeholder_takes_the_default_that_the_field_declares() {
     let expand = |default: TokenStream, value: TokenStream| {
         construct(quote! {
+            Sample,
             __refield_check_test,
             [ { value, (false), (#default), false } ],
-            (Sample), (Sample), { value: #value, ..raw }
+            (Sample), { value: #value, ..raw }
         })
         .expect("the construction expands")
         .to_string()
@@ -1470,7 +1522,7 @@ fn call_diagnostic_spans() {
 #[test]
 fn nothing_can_follow_a_source_at_the_end() {
     for body in ["..source,", "..source, extra: 1"] {
-        let input = format!("__refield_check_test,\n[],\n(Sample),\n(Sample),\n{{ {body} }}\n");
+        let input = format!("Sample,\n__refield_check_test,\n[],\n(Sample),\n{{ {body} }}\n");
         let error = construct(parse_fixture(&input)).unwrap_err();
         assert_eq!(error_count(&error), 1, "`{body}`");
         assert_eq!(
@@ -1500,7 +1552,7 @@ fn the_entries_that_are_left_keep_their_attributes() {
     );
     assert!(
         output.contains("Sample::__refield_check_test"),
-        "the requested type is carried through: `{output}`"
+        "the path is carried through: `{output}`"
     );
 }
 

@@ -1133,10 +1133,10 @@
 //!
 //! This may find the wrong struct, if another trait has an associated type with the same name. But
 //! it is always an error and never constructs the wrong struct, because `refield!` checks that the
-//! requested type is the struct that it has found. For this, the derive adds a hidden method with a
-//! unique name to each struct. `refield!` calls this method on the requested type, in code that
-//! never runs, and only the right struct has it. In this example, `Output` is found in the block,
-//! but it is the `Output` of the other trait that is requested:
+//! type is the struct that it has found. For this, the derive adds a hidden method with a unique
+//! name to each struct. `refield!` calls this method on the type, in code that never runs, and only
+//! the right struct has it. In this example, `Output` is found in the block, but the type is the
+//! `Output` of the other trait:
 //!
 //! ```compile_fail
 //! use refield::{Refield, refield, refieldable};
@@ -1168,7 +1168,8 @@
 //! impl TraitTwo for Concrete { type Output = SecondConfig; }
 //! ```
 //!
-//! In the same way, it is an error to write the wrong struct after `as`.
+//! It is also an error to write the wrong struct after `as`, because the compiler compares it with
+//! the type in front of `as`.
 //!
 //! An `impl` block inside of a method can contain `refield!(Self { ... })` even if only the outer
 //! block is annotated. This works if both blocks are for the same type, such as an
@@ -1389,7 +1390,7 @@
 //! The type after `as` must be the struct that is constructed. Another struct is an error, even if
 //! both have the same fields:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0308
 //! use refield::{Refield, refield};
 //!
 //! struct Raw {
@@ -1406,7 +1407,7 @@
 //!     value: u8,
 //! }
 //!
-//! // error: `WrongTarget` is not `OtherTarget`
+//! // error: expected `*const OtherTarget`, found `*const WrongTarget`
 //! let target = refield!(WrongTarget as OtherTarget { ..Raw { value: 1 } });
 //! ```
 //!

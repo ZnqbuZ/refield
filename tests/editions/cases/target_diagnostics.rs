@@ -90,6 +90,14 @@ trait Build {
     fn build() -> u16;
 }
 
+trait Other {
+    type Own<T>;
+}
+
+impl Other for Raw {
+    type Own<T> = model::Target;
+}
+
 #[refieldable]
 impl Build for Raw {
     type Own<T> = Generic<T>;
@@ -98,6 +106,10 @@ impl Build for Raw {
         // The argument is the one that is written, and not the one that fits the value.
         #[cfg(other_value)]
         let _ = refield!(Generic as Self::Own<u16> { value: 1u8 });
+        // This is the `Own` of another trait. It has to be the same struct as well, although the
+        // type in front of `as` says which one is meant.
+        #[cfg(another_trait)]
+        let _ = refield!(Generic as <Self as Other>::Own { value: 1 });
         refield!(Self::Own<u16> { value: 1 }).value
     }
 }

@@ -1,4 +1,4 @@
-use proc_macro2::{Group, Span, TokenStream, TokenTree};
+use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
@@ -6,8 +6,9 @@ use syn::{
     Attribute, Error, ImplItem, ItemImpl, PathSegment, Result, Token, Type, TypePath, parenthesized,
 };
 
-use super::call::Callee;
+use super::call::{Callee, Paths};
 use super::common::{bare, parse, qs};
+use super::construct::ends;
 
 /// A type of an `impl` block, such as `(View<'a>, Model<'a>)` for `type View<'a> = Model<'a>`, or
 /// `(Self, Model)` for the type of the block.
@@ -50,8 +51,7 @@ pub struct Context {
     /// The name of the type, which is `Self`, or `Assoc` for `Self::Assoc` and
     /// `<Self as Trait>::Assoc`.
     name: PathSegment,
-    Requested: Group,
-    Schema: TypePath,
+    paths: Paths,
     body: TokenTree,
 }
 
@@ -60,8 +60,7 @@ impl Parse for Context {
         parse!(input =>
             [types: Vec<Definition>],
             name: PathSegment,
-            Requested: Group,
-            (Schema: TypePath),
+            paths: Paths,
             body: TokenTree,
         )
     }
@@ -93,13 +92,9 @@ impl Context {
     /// Returns the input without the types.
     pub fn construction(&self) -> TokenStream {
         let Self {
-            name,
-            Requested,
-            Schema,
-            body,
-            ..
+            name, paths, body, ..
         } = self;
-        quote! { #name, #Requested, (#Schema), #body }
+        quote! { #name, #paths, #body }
     }
 
     /// Generates the call of the companion macro of the struct that the type stands for.
@@ -107,8 +102,7 @@ impl Context {
         let Self {
             mut types,
             name,
-            Requested,
-            mut Schema,
+            mut paths,
             body,
         } = self;
         let name = name.ident.unraw();
@@ -117,31 +111,35 @@ impl Context {
         // type of another trait, leads back to itself. Each definition is used only once, so this
         // ends as well.
         let mut next = name.clone();
-        let mut complete = false;
+        let mut Constructor = None::<TypePath>;
+        let mut incomplete = true;
         while let Some(index) = types
             .iter()
             .position(|Definition { name, .. }| name.ident.unraw() == next)
         {
             let Definition { name, Type, .. } = types.swap_remove(index);
-            // The struct literal has the path `Schema`. It only contains `<Self as Trait>::Assoc` as
-            // a type, which is not complete without its generic arguments. As long as they are left
-            // out, the path of the definition takes its place, and the compiler infers them. The
-            // macro cannot write a `_` for each of them instead, because it does not know how many
-            // there are: `Assoc` can also be the type of another trait.
-            complete |= Schema.qself.is_none()
-                || name.arguments.is_none()
-                || Schema
-                    .path
-                    .segments
-                    .last()
-                    .is_some_and(|last| !last.arguments.is_none());
-            if !complete {
-                Schema = bare(&Type).unwrap_or(Schema);
+            // The struct literal has the last path. It only contains `<Self as Trait>::Assoc` as a
+            // type, which is not complete without its generic arguments. As long as they are left
+            // out, the path of the definition is `Constructor`, the new last path, and the compiler
+            // infers them. The macro cannot write a `_` for each of them instead, because it does
+            // not know how many there are: `Assoc` can also be the type of another trait.
+            incomplete &= !name.arguments.is_none()
+                && matches!(
+                    Constructor.as_ref().or(paths.list.last()),
+                    Some(TypePath { qself: Some(_), path, .. })
+                        if path.segments.last().is_some_and(|last| last.arguments.is_none())
+                );
+            if incomplete {
+                Constructor = bare(&Type);
             }
             match Callee::new(&Type) {
                 Some(Callee::Context(other)) => next = other.unraw(),
                 Some(companion) => {
-                    return Ok(companion.call(&quote! { #Requested, (#Schema), #body }));
+                    if let Some(Constructor) = Constructor {
+                        let (first, last) = ends(paths.list.last());
+                        paths.add(Constructor, first, last)?;
+                    }
+                    return Ok(companion.call(&paths, &body));
                 }
                 None => break,
             }

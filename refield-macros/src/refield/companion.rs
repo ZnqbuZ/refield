@@ -54,13 +54,12 @@ impl ToTokens for Companion {
         );
         let arms = {
             // The call of `construct!`. The arms only differ in what follows the schema: the
-            // type of the value, the path of the struct literal, and the body. `Target! { ... }`
-            // names no type.
+            // paths of the type, and the body. `Target! { ... }` names no type.
             let construct = |call| {
-                qs! { span => $crate::construct! { #check, [ #schema ], #call } }
+                qs! { span => $crate::construct! { #ident, #check, [ #schema ], #call } }
             };
             let call = construct(qs! { span => $($call)* });
-            let direct = construct(qs! { span => (), (#ident), { $($body)* } });
+            let direct = construct(qs! { span => (), { $($body)* } });
 
             // The arms are for `refield!(Target { ... })`, for `#[refieldable]` on an alias of the
             // type, and for `Target! { ... }`.

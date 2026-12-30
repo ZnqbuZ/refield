@@ -4,10 +4,9 @@ use std::collections::HashSet;
 use syn::parse::discouraged::Speculative;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{
-    Error, Expr, ExprRange, FieldValue, Member, RangeLimits, Result, Token, TypePath, parse2,
-};
+use syn::{Error, Expr, ExprRange, FieldValue, Member, RangeLimits, Result, Token};
 
+use super::call::Paths;
 use super::common::{Errors, ToStringExt, is_name, parse, qs, reread};
 use super::entry::Entry;
 use super::schema::{DefaultValue, FieldIr, Schema};
@@ -109,20 +108,15 @@ impl Parse for ConstructBody {
 
 /// The input of `construct!`: a construction, together with the schema of the struct.
 pub struct ConstructInput {
+    /// The name of the struct, or of the alias with the schema.
+    ident: Ident,
     /// The name of the method that identifies the struct. See
     /// [`DerivedStruct`](super::derive::DerivedStruct).
     check: Ident,
     schema: Schema,
-    /// The type of the value, as the user has written it. It is in parentheses, which have the
-    /// location of the whole `refield!(...)`.
-    ///
-    /// `Target! { ... }` names no type, so the parentheses are empty in the input. The type is
-    /// then the path of the struct literal, at the location of the body.
-    Requested: Group,
-    /// The path of the struct literal. This is the type that says which struct it is: the one after
-    /// `as`, if there is one. For `<Self as Trait>::Assoc` without its generic arguments, it is the
-    /// path of the definition.
-    Constructor: TypePath,
+    /// `Target! { ... }` names no type, so there are no paths in the input. The path is then
+    /// `ident`, at the location of the body.
+    paths: Paths,
     pub body: ConstructBody,
 }
 
@@ -135,24 +129,26 @@ impl ConstructInput {
         let Self {
             check,
             schema,
-            Requested,
-            Constructor,
+            paths: Paths { outer, list },
             body,
+            ..
         } = self;
-        // The parentheses around the type belong to `refield!`, which the user has called. So does
-        // the generated code that errors point to: the name of the method `check`, the code that
-        // reads the source, and the braces of the literal. Its locations are in the code of the
-        // user. If one of them is in a macro of another crate, the compiler shows the call of the
-        // macro that the code belongs to instead. For code of `construct!`, this would be the
-        // definition of the struct, which is the location of the companion macro.
-        let outer = Requested.span();
-        let Requested = Requested.stream();
+        // The span `outer` belongs to `refield!`, which the user has called. So does the generated
+        // code that errors point to: the name of the method `check`, the code that reads the
+        // source, and the braces of the literal. Its locations are in the code of the user. If one
+        // of them is in a macro of another crate, the compiler shows the call of the macro that the
+        // code belongs to instead. For code of `construct!`, this would be the definition of the
+        // struct, which is the location of the companion macro.
+        let outer = *outer;
         let check = Ident::new(&check.to_string(), outer);
+        let (Constructor, others) = list
+            .split_last()
+            .expect("`parse` adds a path if there is none");
 
-        // The argument for all methods of the struct, a `PhantomData` of the struct. The call
-        // of `check` on the requested type determines its generic arguments. The methods that
-        // return defaults get the same variable, so the compiler knows the generic arguments
-        // there, even if the user has not written them.
+        // The argument for all methods of the struct, a `PhantomData` of the struct. The code that
+        // never runs determines its generic arguments: it calls `check` and compares the types that
+        // the user has written. The methods that return defaults get the same variable, so the
+        // compiler knows the generic arguments there, even if the user has not written them.
         //
         // The type is `PhantomData<fn() -> Self>`, which is always `Send`. A written field can
         // contain an `await`, and the future then holds this variable. With `PhantomData<Self>`,
@@ -166,31 +162,36 @@ impl ConstructInput {
             span = Span::mixed_site().located_at(outer)
         );
 
-        let (first, last) = ends(&Requested);
+        // The compiler compares the other paths with the struct. If `Alias` in `Alias as Target` is
+        // another type, this is an ordinary error: "expected `*const Target`, found `*const Other`".
+        //
+        // The user can leave out the generic arguments of such a type. The compiler only infers them
+        // in an expression such as `Alias::NAME`, so a trait gives every type a constant. This is a
+        // pointer, because there is no value of the type.
+        let others = others.iter().map(|Other| {
+            qs! { outer =>
+                {
+                    trait __RefieldType: ::core::marker::Sized {
+                        const __REFIELD_TYPE: *const Self = ::core::ptr::null();
+                    }
+                    impl<T> __RefieldType for T {}
+                    let _ = [&raw const #base.0, #Other::__REFIELD_TYPE];
+                }
+            }
+        });
+
         // Rust has no struct literal for `<T as Trait>::Assoc { ... }` (E0658). But an alias is a
-        // valid path whatever it stands for, so this is `Alias::<<T as Trait>::Assoc> { ... }`.
+        // valid path whatever it stands for, so this is `Alias::<<T as Trait>::Assoc> { ... }`. It
+        // starts and ends where the type does, for errors about the literal.
         let (alias, path) = if Constructor.qself.is_some() {
+            let (first, last) = ends(Constructor);
+            let close = qs! { last => > };
             (
                 Some(qs! { first => type __RefieldAlias<T> = T; }),
-                qs! { first => __RefieldAlias::<#Constructor> },
+                qs! { first => __RefieldAlias::<#Constructor #close },
             )
         } else {
             (None, Constructor.to_token_stream())
-        };
-        // The path of the literal may come from the definition of an associated type. But an
-        // error about the literal, such as a missing field, has to point to the type that the
-        // user has written, so the path starts and ends there. The tokens in between stay where
-        // they are, because the compiler would report an error in a generic argument once for
-        // each location.
-        let Constructor = {
-            let mut path = path.into_iter().collect::<Vec<_>>();
-            if let Some(tree) = path.last_mut() {
-                tree.set_span(tree.span().located_at(last));
-            }
-            if let Some(tree) = path.first_mut() {
-                tree.set_span(tree.span().located_at(first));
-            }
-            path.into_iter().collect::<TokenStream>()
         };
 
         // How the fields read the source:
@@ -359,11 +360,13 @@ impl ConstructInput {
             }
         };
 
-        // `..base.0` checks that the schema belongs to the requested type. The literal has the
-        // same type as `base.0`, and `base` is the tuple that the method `check` of the requested
-        // type returns. Only the struct that the schema belongs to has this method, so another
-        // struct after `as` is an error, even if it has the same fields. If the literal were
-        // the argument of a function instead, its temporaries would be dropped too early.
+        // Only the struct that the schema belongs to has the method `check`. So it is an error if the
+        // path of the literal is another struct, even if this has the same fields.
+        //
+        // `check` returns a tuple with the struct, and `..base.0` gives the literal the same type. So
+        // the generic arguments of all types that the user has written apply to the literal. If the
+        // literal were the argument of a function instead, its temporaries would be dropped too
+        // early.
         //
         // `base` never has a value: it is only assigned in dead code, and the literal does not
         // read it, because it contains every field. So a `const fn` does not have to drop it.
@@ -375,7 +378,7 @@ impl ConstructInput {
             .all(Option::is_some)
             .then(|| quote_spanned! { outer => ..#base.0 });
         let literal = quote_spanned! { outer =>
-            #Constructor {
+            #path {
                 #(#fields,)*
                 #update
             }
@@ -394,7 +397,8 @@ impl ConstructInput {
                 let #base;
                 if false {
                     #mention
-                    #base = #Requested::#check(#marker);
+                    #base = #Constructor::#check(#marker);
+                    #(#others)*
                     loop {}
                 }
                 #bind
@@ -409,7 +413,7 @@ impl ConstructInput {
 
     /// Returns the code for the default of `field`, or `None` if the field has no default.
     fn default(&self, marker: &Ident, field: &FieldIr) -> Option<TokenStream> {
-        let Requested = self.Requested.stream();
+        let Constructor = self.paths.list.last();
         Some(match field.default.as_ref()? {
             DefaultValue::Trait(span) => qs! { *span => ::core::default::Default::default() },
             DefaultValue::Helper(helper) => {
@@ -419,7 +423,7 @@ impl ConstructInput {
                 // has to belong to `construct!`, like the argument.
                 let span = helper.span();
                 let helper = Ident::new(&helper.to_string(), Span::mixed_site().located_at(span));
-                qs! { span => #Requested::#helper(#marker) }
+                qs! { span => #Constructor::#helper(#marker) }
             }
         })
     }
@@ -428,23 +432,23 @@ impl ConstructInput {
 impl Parse for ConstructInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         let mut construct = parse!(input =>
+            ident: Ident,
             check: Ident,
             [schema: Schema],
-            Requested: Group,
-            (Constructor: TypePath),
+            paths: Paths,
             {body: ConstructBody},
         )?;
-        if construct.Requested.stream().is_empty() {
-            // The path is from the companion macro, so it has the location of the struct
+        if construct.paths.list.is_empty() {
+            // The name is from the companion macro, so it has the location of the struct
             // definition. But an error should point to the construction. The companion macro does
             // not know where it is called, only the tokens of the body have a location there. So
-            // the type starts in front of the first token of the body and ends behind the last
-            // one. For this, it needs a second token, which it gets from `::<>`.
+            // the path starts in front of the first token of the body and ends behind the last
+            // one.
             //
             // Both locations are empty. If the name of the struct had the location of a token, an
             // editor that looks up this token would find the struct as well.
             //
-            // The type belongs to `construct!`. If it belonged to the companion macro, which can be
+            // The path belongs to `construct!`. If it belonged to the companion macro, which can be
             // in the same crate as the body, the compiler would suggest changes to the body, such
             // as `Some(a: 1)`.
             let (first, last) = construct.body.ends;
@@ -455,14 +459,10 @@ impl Parse for ConstructInput {
                 (first, last)
             };
             let mixed = Span::mixed_site();
-            let mut ident = construct.Constructor.path.require_ident()?.clone();
-            ident.set_span(mixed.located_at(start));
-            construct.Constructor = parse2(qs! { end => #ident::<> })?;
-            construct.Requested = Group::new(
-                Delimiter::Parenthesis,
-                construct.Constructor.to_token_stream(),
-            );
-            construct.Requested.set_span(mixed.located_at(end));
+            let mut ident = construct.ident.clone();
+            ident.set_span(mixed);
+            construct.paths.outer = mixed.located_at(end);
+            construct.paths.add(ident, start, end)?;
         }
         Ok(construct)
     }
@@ -474,7 +474,7 @@ impl Parse for ConstructInput {
 /// The compiler cannot show an error that reaches from one file to another. This would happen if
 /// the first token is in a macro of the user, and the last one in the call of this macro. Both
 /// locations are then the location of the first token.
-fn ends(tokens: impl ToTokens) -> (Span, Span) {
+pub fn ends(tokens: impl ToTokens) -> (Span, Span) {
     let mut spans = tokens
         .into_token_stream()
         .into_iter()

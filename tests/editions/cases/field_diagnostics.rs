@@ -15,6 +15,8 @@ struct Target {
     b: u8,
 }
 
+type Alias = Target;
+
 fn main() {
     let raw = Raw { a: 1, b: 2 };
     #[cfg(unknown)]
@@ -46,6 +48,9 @@ fn main() {
     let _: u8 = Target! { b: 1, ..raw };
     #[cfg(missing_direct)]
     let _ = Target! { a: 1 };
+    // The struct literal has the path after `as`, so this is where a field is missing.
+    #[cfg(missing_as)]
+    let _ = refield!(Alias as Target { a: 1 });
     let target = refield!(Target { raw.., a: 3 });
     assert_eq!((target.a, target.b), (3, 2));
     println!("field_diagnostics ok");
@@ -53,16 +58,23 @@ fn main() {
 
 trait Build {
     type Output;
+    type Generic<'a>;
     fn build() -> Self::Output;
 }
 
-/// If a field is missing, the error is not at the definition of the associated type.
-#[cfg(missing_in_impl)]
+/// If a field is missing, the error is not at the definition of the associated type, also if the
+/// struct literal has the path that is written there.
+#[cfg(any(missing_in_impl, missing_omitted))]
 #[refield::refieldable]
 impl Build for Raw {
     type Output = Target;
+    type Generic<'a> = Target;
 
     fn build() -> Self::Output {
-        refield!(<Self as Build>::Output { a: 1 })
+        #[cfg(missing_omitted)]
+        let _ = refield!(<Self as Build>::Generic { a: 1 });
+        #[cfg(missing_in_impl)]
+        let _ = refield!(<Self as Build>::Output { a: 1 });
+        Target { a: 1, b: 2 }
     }
 }

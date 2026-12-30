@@ -16,7 +16,7 @@ use syn::{
 };
 
 use args::AliasArgs;
-use call::{CallInput, Callee};
+use call::{CallInput, Callee, Paths};
 use common::{Errors, UniqueId, attributed, is_own, merge, qs, turbofish};
 use companion::Companion;
 use construct::{ConstructInput, PreparedConstruct};
@@ -164,10 +164,17 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
             "associated types require an explicit schema `refield!(<Type as Trait>::Assoc as Schema { ... })` or an enclosing `#[refieldable] impl` block",
         ));
     };
-    // `construct!` calls methods of the type, as in `Model::<u8>::method()`, where generic
-    // arguments need the `::`.
-    let (Requested, Schema) = (turbofish(Requested), turbofish(Schema));
-    Ok(callee.call(&quote! { (#Requested), (#Schema), #body }))
+    let paths = Paths {
+        outer: Span::call_site(),
+        // `construct!` calls methods of the type, as in `Model::<u8>::method()`, where generic
+        // arguments need the `::`.
+        list: Requested
+            .into_iter()
+            .chain([Schema])
+            .map(turbofish)
+            .collect(),
+    };
+    Ok(callee.call(&paths, &body))
 }
 
 /// Finds the struct for a construction that names a type of the annotated `impl` block around it.
