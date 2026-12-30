@@ -64,6 +64,7 @@ impl Callee {
             // A type that comes from a fragment of a `macro_rules!`, such as `$Type:ty`, is in a
             // group without visible delimiters.
             Type::Group(group) => return Self::new(&group.elem),
+            Type::Paren(paren) => return Self::new(&paren.elem),
             _ => return None,
         };
         let path = &Type.path;

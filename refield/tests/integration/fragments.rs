@@ -117,6 +117,60 @@ mod type_fragments {
 
 // Defaults that start with a block. They are the body of a method, where a `match` at the
 // beginning would be a statement of its own. So the generated code needs parentheses.
+/// Parentheses around a type mean nothing in Rust, except for a warning. So a macro can put them
+/// around a type that it receives as tokens.
+#[allow(unused_parens)]
+mod types_in_parentheses {
+    use super::*;
+
+    struct Raw {
+        a: u8,
+    }
+
+    #[derive(Refield, Debug, PartialEq)]
+    struct Target<T> {
+        a: T,
+    }
+
+    trait Build {
+        type Output;
+        fn build(self) -> Self::Output;
+    }
+
+    macro_rules! define {
+        ($Alias:ident = $($Type:tt)+) => {
+            #[refieldable]
+            type $Alias = ($($Type)+);
+
+            #[refieldable]
+            impl ($($Type)+) {
+                fn new(raw: Raw) -> Self {
+                    refield!(Self { ..raw })
+                }
+            }
+
+            #[refieldable]
+            impl Build for Raw {
+                type Output = ($($Type)+);
+
+                fn build(self) -> Self::Output {
+                    refield!(<(Self) as Build>::Output { ..self })
+                }
+            }
+        };
+    }
+
+    define!(Alias = Target<u8>);
+
+    #[test]
+    fn a_type_can_be_in_parentheses_wherever_it_is_named() {
+        let target = Target { a: 1 };
+        assert_eq!(refield!(Alias { ..Raw { a: 1 } }), target);
+        assert_eq!(Target::<u8>::new(Raw { a: 1 }), target);
+        assert_eq!(Raw { a: 1 }.build(), target);
+    }
+}
+
 mod expressions_that_start_with_a_block {
     use super::*;
 
