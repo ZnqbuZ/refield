@@ -221,7 +221,7 @@ mod expressions_from_fragments {
     }
 
     #[test]
-    fn a_place_is_read_in_place() {
+    fn a_name_is_read_in_place() {
         struct Holder {
             raw: Raw,
         }

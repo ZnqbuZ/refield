@@ -101,7 +101,7 @@ impl ServiceTrait for () {
 }
 
 #[test]
-fn refieldable_impl_rewrites_associated_type_constructors() {
+fn an_impl_block_finds_the_struct_of_its_associated_type() {
     let config = Service::build(ServiceRaw {
         port: 1,
         host: "impl".into(),

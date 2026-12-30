@@ -1307,7 +1307,7 @@ fn type_alias_diagnostic_spans() {
 }
 
 #[test]
-fn type_alias_as_path_is_validated_at_the_definition_site() {
+fn type_alias_as_path_is_checked_at_the_alias() {
     for args in ["as = Self", "as = Self::Assoc", "as = Type::<T>::Assoc"] {
         let error = proc(
             parse_fixture(args),

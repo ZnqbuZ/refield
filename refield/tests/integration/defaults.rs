@@ -163,7 +163,7 @@ struct CrossModRaw {
 }
 
 #[test]
-fn private_helper_functions_resolve_at_the_definition_site() {
+fn a_default_uses_the_private_functions_of_its_module() {
     let raw = CrossModRaw { tag: "node".into() };
     let config = refield!(private_helpers::CrossModConfig { port: _, ..raw });
     assert_eq!(
@@ -308,7 +308,7 @@ struct CrossCrateRaw<T> {
 }
 
 #[test]
-fn cross_crate_private_helpers_and_generic_defaults_resolve_at_definition_site() {
+fn a_default_uses_the_private_functions_of_its_crate() {
     // With the generic argument, and without a source.
     let model = refield!(models::CrossCrateModel::<Vec<u8>> {
         host: "cache.example".into(),

@@ -177,7 +177,7 @@ fn cfg_disabled_explicit_fields_let_the_automatic_field_apply() {
 }
 
 #[test]
-fn mutually_exclusive_explicit_candidates_keep_one_initializer() {
+fn cfg_keeps_one_of_two_values_for_a_field() {
     // The field is written twice, and the `cfg` attributes leave one of them.
     let target = refield!(CfgFieldTarget {
         CfgFieldRaw { value: 7, other: 2 }..,
@@ -394,7 +394,7 @@ fn nested_cfg_attr_and_multiple_cfg_predicates_follow_rustc() {
 }
 
 #[test]
-fn mutually_exclusive_cfg_attr_candidates_keep_one_initializer() {
+fn cfg_attr_keeps_one_of_two_values_for_a_field() {
     let target = refield!(PreparedTarget {
         prepared_raw()..,
         #[cfg_attr(all(), cfg(all()))]
@@ -583,7 +583,7 @@ mod prepared_flow {
         }
     }
 
-    // A construction with attributes and a default in a `const fn`.
+    // A construction with attributes in a `const fn`.
     pub const fn build_const(raw: PreparedRaw) -> PreparedTarget {
         refield!(PreparedTarget {
             #[cfg(all())]

@@ -70,7 +70,7 @@ fn works_in_const_fn() {
 }
 
 #[test]
-fn attributes_keep_a_place_source_usable_after_a_partial_move() {
+fn attributes_keep_a_name_usable_after_a_partial_move() {
     let raw = RawMove {
         id: NonClone("id-002".into()),
         name: NonClone("gateway".into()),
@@ -108,7 +108,7 @@ struct BoxSource {
 }
 
 #[test]
-fn boxed_rest_supports_partial_move_and_spread() {
+fn fields_are_moved_out_of_a_box_one_by_one() {
     let boxed_raw = Box::new(BoxSource {
         a: 1,
         b: "boxed".into(),
@@ -207,7 +207,7 @@ struct NoRestTarget {
 }
 
 #[test]
-fn defaults_fill_fields_when_rest_is_omitted() {
+fn defaults_fill_fields_without_a_source() {
     // There is no source, so `b` and `c` get their defaults.
     let target = refield!(NoRestTarget { a: 1 });
     assert_eq!(
@@ -222,7 +222,7 @@ fn defaults_fill_fields_when_rest_is_omitted() {
 
 #[test]
 #[deny(unused_variables)]
-fn fully_overridden_place_rest_stays_warning_free() {
+fn a_name_is_used_even_if_no_field_is_read_from_it() {
     let raw = FullyOverriddenRaw {
         a: 1,
         b: 2,
@@ -402,7 +402,7 @@ fn shared_reference_source_copies_copy_fields_by_dot_projection() {
 struct CastRestTarget;
 
 #[test]
-fn cast_expression_in_rest_position_is_a_value_source() {
+fn a_cast_is_a_value() {
     // In `..1u8 as u16`, `as` belongs to the expression, and `u16` is not a schema.
     let target = refield!(CastRestTarget { ..1u8 as u16 });
     assert_eq!(target, CastRestTarget);
@@ -420,7 +420,7 @@ struct PlaceDropRaw {
 }
 
 #[test]
-fn local_place_source_keeps_remaining_fields_until_the_local_drops() {
+fn a_name_keeps_its_unread_fields_until_it_is_dropped() {
     thread_local!(static PLACE_LOG: Events = const { Events::new(Vec::new()) });
     let log = &PLACE_LOG;
 

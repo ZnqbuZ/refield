@@ -29,7 +29,7 @@ struct OrderTarget {
 }
 
 #[test]
-fn evaluation_and_drop_order_for_place_and_value_rest_expressions() {
+fn evaluation_and_drop_order_with_names_and_values() {
     let log = Rc::new(RefCell::new(Vec::new()));
 
     let make_raw = || {
@@ -49,8 +49,8 @@ fn evaluation_and_drop_order_for_place_and_value_rest_expressions() {
     //
     // 1. `make_raw()` is evaluated once, before everything else.
     // 2. The field `c`, which is not written, is moved out of it.
-    // 3. `a` and `b` are evaluated, in the order in which they are written. 4. `_guard`, which
-    //    is left in the source, is dropped at the end of the construction.
+    // 3. `a` and `b` are evaluated, in the order in which they are written.
+    // 4. `_guard`, which is left in the source, is dropped at the end of the construction.
     let target = refield!(OrderTarget {
         make_raw()..,
         a: {
@@ -148,7 +148,7 @@ struct DeferredTarget {
 }
 
 #[test]
-fn value_rest_is_dropped_after_defaults_run() {
+fn a_value_is_dropped_after_the_defaults_run() {
     LOG.take();
 
     // No field is read from the source. It is evaluated first all the same, and dropped after
@@ -171,7 +171,7 @@ fn value_rest_is_dropped_after_defaults_run() {
 }
 
 #[test]
-fn value_rest_with_attributes_keeps_evaluation_and_drop_order() {
+fn attributes_keep_the_evaluation_and_drop_order_of_a_value() {
     LOG.take();
 
     let target = refield!(DeferredTarget {
@@ -266,7 +266,7 @@ mod source_position {
     }
 
     #[test]
-    fn a_front_place_keeps_its_unread_fields() {
+    fn a_name_in_front_keeps_its_unread_fields() {
         let raw = Raw {
             auto: 1,
             written: NonClone("from raw".into()),
@@ -286,7 +286,7 @@ mod source_position {
     }
 
     #[test]
-    fn a_back_place_lets_written_fields_borrow_the_whole_source() {
+    fn written_fields_can_borrow_a_name_that_is_written_last() {
         fn describe(raw: &Raw) -> NonClone {
             NonClone(format!("{}+{}", raw.written.0, raw.spare.0))
         }
