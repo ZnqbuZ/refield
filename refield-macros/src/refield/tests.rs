@@ -34,10 +34,6 @@ fn derive(input: TokenStream) -> Result<TokenStream> {
     reported(super::derive(input))
 }
 
-fn prepare(input: &TokenStream) -> Result<TokenStream> {
-    reported(super::prepare(input.clone()))
-}
-
 fn error_message<T, E: std::fmt::Display>(result: std::result::Result<T, E>) -> String {
     match result {
         Ok(_) => panic!("expected an error"),
@@ -188,12 +184,10 @@ fn attributed(output: TokenStream) -> Option<(String, TokenStream)> {
 }
 
 /// Does what the compiler does for `#[refieldable(args)] input`: it calls `proc`, and then the
-/// derive that `proc` has put on its output, which is `Refield` for a struct and `Prepare` for
-/// an `impl` block.
+/// derive that `proc` has put on its output, if there is one.
 fn expand_refieldable(args: TokenStream, input: TokenStream) -> Result<TokenStream> {
     let expanded = proc(args, &input)?;
     match attributed(expanded.clone()) {
-        Some((attrs, item)) if attrs.contains("#[derive($crate::Prepare)]") => prepare(&item),
         Some((_, item)) => derive(item),
         None => Ok(expanded),
     }
@@ -283,109 +277,92 @@ fn type_aliases_accept_as() {
 }
 
 #[test]
-fn an_associated_type_is_enough_for_an_impl() {
-    let output = expand_refieldable(
-        TokenStream::new(),
-        quote! {
-            impl Trait for () {
-                type Config = Target;
-                fn build() -> Self::Config {
-                    refield!(Self::Config { ..raw })
-                }
-            }
-        },
-    )
-    .expect("associated type definitions provide the schema")
-    .to_string();
-    assert!(
-        output.contains("macro_rules ! __refield_self_requires_a_refieldable_impl"),
-        "expected a local context macro, got `{output}`"
-    );
-    assert!(
-        output.contains("(Config $ Requested") && !output.contains("(Self $ Requested"),
-        "the macro knows `Config`, but not `Self`, which is no struct: `{output}`"
-    );
-    assert!(
-        output.contains("cannot resolve struct schema from `Self` when the `impl` target type"),
-        "a construction of `Self` gets an error that says so: `{output}`"
-    );
-    assert!(
-        output.contains("Target ! { @ __refield_call"),
-        "the macro forwards to the schema's companion macro: `{output}`"
-    );
-    assert!(
-        output.contains("const _ : () = {"),
-        "expected the impl to be wrapped in an anonymous const: `{output}`"
-    );
+fn an_impl_block_stays_as_it_is() {
+    let block = quote! {
+        impl<'a> Trait for Raw<'a> {
+            #[cfg(all())]
+            type View = Model;
+            fn build(self) -> Self::View { refield!(<Self as Trait>::View { ..self }) }
+        }
+    };
+    let output = compact(expand_refieldable(TokenStream::new(), block.clone()).unwrap());
+    // The macro in front of the block knows the types.
+    let types = "$crate::context!{[(Self,Raw<'a>),#[cfg(all())](View,Model)],$($construction)*}";
+    assert!(output.contains(types), "`{output}`");
+    let end = format!("{}}};", compact(block));
+    assert!(output.ends_with(&end), "`{output}`");
 }
 
 #[test]
-fn a_type_that_leads_to_no_struct_is_left_out() {
-    let output = expand_refieldable(
-        TokenStream::new(),
-        quote! {
-            impl Trait for Target {
-                type Output = Self;
-                type Chained = Self::Output;
-                type Same = <Self as Other>::Same;
-                type First = <Self as Other>::Second;
-                type Second = <Self as Other>::First;
-                type Unknown = <Self as Other>::Elsewhere;
-            }
-        },
-    )
-    .expect("the block is for a struct")
-    .to_string();
-    for (name, known) in [
-        ("Self", true),
-        ("Output", true),
-        ("Chained", true),
-        // The macro finds types by their names alone. So these types of another trait lead back
-        // to themselves, or to a type that the block does not define.
-        ("Same", false),
-        ("First", false),
-        ("Second", false),
-        ("Unknown", false),
+fn a_construction_in_a_block_follows_the_definitions_to_a_struct() {
+    let types = quote! {
+        (Self, module::Target<u8>),
+        (Output, Self),
+        (Chained, (Self::Output)),
+        // The types are found by their names alone. So these types of another trait lead back to
+        // themselves, or to a type that the block does not define.
+        (Same, <Self as Other>::Same),
+        (First, <Self as Other>::Second),
+        (Second, <Self as Other>::First),
+        (Unknown, <Self as Other>::Elsewhere),
+        (Tuple, (u8, u8)),
+        (Projection, <T as Other>::Type),
+        (r#type, Self),
+    };
+    for (name, expected) in [
+        ("Self", Ok("(Self)")),
+        ("Output", Ok("(module::Target)")),
+        ("Chained", Ok("(module::Target)")),
+        ("r#type", Ok("(module::Target)")),
+        // The name that has no definition, or none that is left.
+        ("Same", Err("Same")),
+        ("First", Err("First")),
+        ("Second", Err("Second")),
+        ("Unknown", Err("Elsewhere")),
+        ("Tuple", Err("Tuple")),
+        ("Projection", Err("Projection")),
+        ("r#fn", Err("fn")),
     ] {
-        let arm = format!("({name} $ Requested");
-        assert_eq!(output.contains(&arm), known, "`{name}`: `{output}`");
+        let construction = parse_fixture(&format!("{name}, (<T>::{name}), (Self), {{ ..raw }}"));
+        let output = context(quote! { [#types], #construction });
+        match expected {
+            Ok(constructor) => assert_eq!(
+                compact(output.unwrap()),
+                format!("module::Target!{{@__refield_call(<T>::{name}),{constructor},{{..raw}}}}")
+            ),
+            Err(next) => {
+                let error = output.unwrap_err();
+                let shown = name.trim_start_matches("r#");
+                assert_eq!(
+                    error.to_string(),
+                    format!(
+                        "cannot find the struct that `{shown}` stands for, because this \
+                        `#[refieldable] impl` block does not define `{next}` as a struct or a \
+                        type alias; specify `as Schema`"
+                    )
+                );
+                // The error is at the name that the user has written.
+                let span = ((1, 0), (1, name.len()));
+                assert_eq!(token_span(&error.to_compile_error()), span);
+            }
+        }
     }
 }
 
 #[test]
-fn an_impl_resolves_every_form_of_an_associated_type() {
-    let output = expand_refieldable(
-        TokenStream::new(),
-        quote! {
-            impl Trait for Service {
-                type Config = Target;
-                fn build() -> Self::Config {
-                    let a = refield!(<Self as Trait>::Config { ..raw });
-                    let b = refield!(Self::Config { ..raw });
-                    refield!(Self::Config { ..raw })
-                }
-            }
-        },
-    )
-    .expect("associated types are collected")
-    .to_string();
-    // The body of the method stays as it is. The compiler expands the `refield!` in it later,
-    // and `refield!` then calls the macro that is defined next to the block.
-    assert!(
-        output.contains("refield ! (< Self as Trait > :: Config {"),
-        "the qualified invocation must stay intact: `{output}`"
+fn the_compiler_applies_the_attributes_of_the_types_of_a_block() {
+    let construction = quote! { Output, (Self::Output), (Self::Output), { ..raw } };
+    let output = compact(
+        context(quote! { [(Self, Target), #[cfg(a)] (Output, Self)], #construction }).unwrap(),
     );
     assert!(
-        output.contains("refield ! (Self :: Config {"),
-        "the `Self::Config` invocation must stay intact: `{output}`"
+        output.contains("((Self,Target),#[cfg(a)](Output,Self));"),
+        "the carrier has the types with their attributes: `{output}`"
     );
+    let input = format!("!{{context{}}}}}", compact(construction));
     assert!(
-        output.contains("(Config $ Requested"),
-        "expected a single arm for both spellings: `{output}`"
-    );
-    assert!(
-        output.contains("Target ! { @ __refield_call"),
-        "expected both arms to forward to `Target!`, got `{output}`"
+        output.ends_with(&input),
+        "the callback receives the construction: `{output}`"
     );
 }
 
@@ -437,7 +414,7 @@ fn an_invalid_argument_leaves_the_others_alone() {
             quote! { unknown },
             &block,
             "`refieldable` takes no arguments on `impl` blocks",
-            "struct__RefieldCarrier([();{implTarget{}0}]);",
+            "implTarget{}",
         ),
         // The missing target is not reported, because the invalid argument may be what names
         // it.
@@ -466,18 +443,21 @@ fn messages_name_members_without_the_raw_prefix() {
 }
 
 #[test]
-fn call_defers_bare_self_to_the_type_checker() {
-    let output = call(quote! { Self { ..raw } })
-        .expect("bare `Self` is deferred to the type checker")
-        .to_string();
-    assert!(
-        output.contains("__refield_self_requires_a_refieldable_impl"),
-        "expected the context macro, got `{output}`"
-    );
-    assert!(
-        output.contains("{ Self (Self) , (Self) ,"),
-        "expected the name, the type, and the path of the literal, got `{output}`"
-    );
+fn a_type_of_the_block_goes_to_the_macro_of_the_block() {
+    for (Type, name) in [
+        ("Self", "Self"),
+        ("Self::Config", "Config"),
+        ("<Self as Trait>::Config", "Config"),
+    ] {
+        assert_eq!(
+            compact(call(parse_fixture(&format!("{Type} {{ ..raw }}"))).unwrap()),
+            compact(parse_fixture(&format!(
+                "__refield_self_requires_a_refieldable_impl! {{
+                    {name}, ({Type}), ({Type}), {{ ..raw }}
+                }}"
+            )))
+        );
+    }
 }
 
 #[test]
@@ -530,32 +510,6 @@ fn schema_field_parses_back_into_the_shared_model() {
 // A carrier for `impl` blocks, and none for type aliases
 // -----------------------------------------------------------------------
 
-#[test]
-fn type_aliases_are_expanded_without_the_carrier() {
-    let output = proc(
-        quote! { as = Target },
-        &quote! {
-            type Alias = <T as Trait>::Assoc;
-        },
-    )
-    .expect("the alias expands directly")
-    .to_string();
-    assert!(
-        !output.contains("__RefieldCarrier"),
-        "an alias has no associated items to cfg-strip: `{output}`"
-    );
-    assert!(output.contains("@ __refield_alias"), "`{output}`");
-
-    // For an `impl` block, there is a carrier.
-    let carrier = proc(
-        TokenStream::new(),
-        &quote! { impl Target { fn sample() {} } },
-    )
-    .expect("the impl block is wrapped")
-    .to_string();
-    assert!(carrier.contains("__RefieldCarrier"), "`{carrier}`");
-}
-
 // -----------------------------------------------------------------------
 // The statements in front of the struct literal
 // -----------------------------------------------------------------------
@@ -589,12 +543,10 @@ fn construct_emits_exactly_one_marker_binding() {
 
 #[test]
 fn a_callback_has_nothing_that_the_user_wrote() {
-    let carrier = quote! {
-        struct __cb([(); { __RefieldEntries { #[allow(lint)] 0: (), 2: () }; 0 }]);
-    };
+    let carrier = quote! { struct __cb(#[allow(lint)] _0, _2); };
     assert_eq!(
-        compact(prepare(&carrier).expect("the carrier is prepared")),
-        "macro_rules!__cb{($($request:tt)*)=>{$crate::prepared!{[0,2],$($request)*}};}"
+        compact(prepare(carrier).expect("the carrier is prepared")),
+        "macro_rules!__cb{($next:ident$($request:tt)*)=>{$crate::$next!{[_0,_2],$($request)*}};}"
     );
 }
 
@@ -819,12 +771,12 @@ fn an_attributed_construction_keeps_the_source_position() {
         "the callback receives the request as it was: `{output}`"
     );
     assert!(
-        output.contains("__RefieldEntries { # [cfg (all ())] 0 : () }"),
+        output.contains("(# [cfg (all ())] _0) ;"),
         "`rustc` only sees the attributes: `{output}`"
     );
 
     let request = construct_input(quote! { make_raw().., #[cfg(all())] other: 2 });
-    let rendered = prepared(quote! { [0], #request })
+    let rendered = prepared(quote! { [_0], #request })
         .expect("the construction is expanded")
         .to_string();
     let source = rendered.find("let __refield_source = make_raw () ;");
@@ -1552,7 +1504,8 @@ fn the_entries_that_are_left_keep_their_attributes() {
         #[cfg(any())] value: 1,
         #[cfg_attr(all(), allow(lint))] other: 2,
     });
-    let output = compact(prepared(quote! { [1], #request }).expect("the construction is expanded"));
+    let output =
+        compact(prepared(quote! { [_1], #request }).expect("the construction is expanded"));
     assert!(
         output.contains("Sample{#[cfg_attr(all(),allow(lint))]other:2,}"),
         "`{output}`"

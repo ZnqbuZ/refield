@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use syn::parse::discouraged::Speculative;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Error, Expr, ExprRange, FieldValue, Index, Member, RangeLimits, Result, Token, parse2};
+use syn::{Error, Expr, ExprRange, FieldValue, Member, RangeLimits, Result, Token, parse2};
 
 use super::common::{Errors, ToStringExt, is_name, parse, qs, reread};
 use super::entry::Entry;
@@ -466,15 +466,15 @@ fn ends(tokens: impl ToTokens) -> (Span, Span) {
     (first, last.unwrap_or(first))
 }
 
-/// The input of `prepared!`: the indices of the entries that are left after the compiler has
+/// The input of `prepared!`: the names of the entries that are left after the compiler has
 /// applied their attributes, and the input of `construct!`, with all entries.
 pub struct PreparedConstruct {
-    pub left: Vec<Index>,
+    pub left: Vec<Ident>,
     pub construct: ConstructInput,
 }
 
 impl Parse for PreparedConstruct {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        parse!(input => [left: Vec<Index>], construct: ConstructInput)
+        parse!(input => [left: Vec<Ident>], construct: ConstructInput)
     }
 }

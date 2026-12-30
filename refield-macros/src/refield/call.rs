@@ -1,10 +1,10 @@
-use proc_macro2::{Ident, TokenTree};
-use syn::ext::IdentExt;
+use proc_macro2::{Ident, TokenStream, TokenTree};
+use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::token::Brace;
 use syn::{Path, Result, Token, Type, TypePath};
 
-use super::common::{bare, is_associated};
+use super::common::{bare, is_associated, qs};
 
 /// The input of `refield!`, such as `Alias as Schema { port: 80, ..raw }`.
 pub struct CallInput {
@@ -68,14 +68,27 @@ impl Callee {
         match (&Type.qself, &segments[..]) {
             (None, [this]) if this.ident == "Self" => Some(Self::Context(this.ident.clone())),
             (None, [this, assoc]) if this.ident == "Self" => {
-                Some(Self::Context(assoc.ident.unraw()))
+                Some(Self::Context(assoc.ident.clone()))
             }
             (None, _) => (!is_associated(path)).then(|| Self::Companion(bare(path))),
             (Some(qself), _) => match (Self::new(&qself.ty)?, &segments[qself.position..]) {
                 (Self::Context(this), [assoc]) if this == "Self" => {
-                    Some(Self::Context(assoc.ident.unraw()))
+                    Some(Self::Context(assoc.ident.clone()))
                 }
                 _ => None,
+            },
+        }
+    }
+
+    /// Generates the call of this macro. `call` is the type of the value, the path of the struct
+    /// literal, and the body.
+    pub fn call(&self, call: &TokenStream) -> TokenStream {
+        match self {
+            Self::Companion(path) => quote! { #path! { @__refield_call #call } },
+            // If there is no annotated block, the compiler reports that it cannot find the macro.
+            // That is why the name of the macro says what is missing.
+            Self::Context(name) => qs! { name.span() =>
+                __refield_self_requires_a_refieldable_impl! { #name, #call }
             },
         }
     }

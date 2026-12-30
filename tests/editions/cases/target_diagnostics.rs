@@ -2,7 +2,7 @@
 //! The schema of another struct is an error as well. Each `--cfg` enables one such
 //! construction.
 #![allow(dead_code)]
-use refield::refield;
+use refield::{refield, refieldable};
 
 struct Raw {
     port: u16,
@@ -66,4 +66,21 @@ fn main() {
     assert_eq!(refield!(generated::WithArgument { value: 1 }).value, 1);
     assert_eq!(refield!(generated::WithoutArgument { value: 1 }).value, 1);
     println!("target_diagnostics ok");
+}
+
+/// The block does not define a struct for these names: the compiler removes `Disabled`, and `Item`
+/// is a tuple.
+#[refieldable]
+impl Iterator for Raw {
+    #[cfg(any())]
+    type Disabled = Generic<u8>;
+    type Item = (u16, u8);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        #[cfg(no_struct)]
+        let _ = refield!(Self::Disabled { value: 1 });
+        #[cfg(no_struct)]
+        let _ = refield!(<Self as Iterator>::Item { value: 1 });
+        None
+    }
 }

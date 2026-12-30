@@ -27,6 +27,14 @@ pub fn refield(input: TokenStream) -> TokenStream {
     output(refield::call(input.into()))
 }
 
+/// Finds the struct for `refield!(Self { ... })` or `refield!(Self::Assoc { ... })`. The macro of
+/// the annotated `impl` block around the construction calls this with the types of the block.
+#[doc(hidden)]
+#[proc_macro]
+pub fn context(input: TokenStream) -> TokenStream {
+    output(refield::context(input.into()))
+}
+
 /// Generates the struct literal of a construction. The companion macro of a struct calls this
 /// with the schema of the struct and the body that the user has written.
 #[doc(hidden)]
@@ -55,12 +63,14 @@ pub fn companion(input: TokenStream) -> TokenStream {
 /// at the code that contains them. A macro cannot do this itself, because it does not know
 /// which features are enabled.
 ///
-/// The compiler does this for the input of a derive. So `#[refieldable]` on an `impl` block,
-/// and `construct!` for a field with attributes, output a struct that contains the code, which
-/// is called a carrier. It has two attributes:
+/// The compiler does this for the input of a derive. So `construct!` and `context!` output a
+/// struct, which is called a carrier. It has a field for each written field of the construction, or
+/// for each type of the annotated `impl` block, with the same attributes. The carrier itself has
+/// two attributes:
 ///
 /// - `#[derive(Prepare)]` receives the struct after the compiler has applied the attributes in
-///   it, and generates what is really needed, such as the `impl` block.
+///   it. It defines a macro with the name of the struct. `name! { next ... }` calls the macro
+///   `next!` of this crate with the fields that are left, and with `...`.
 /// - `#[discard]` then deletes the struct.
 #[doc(hidden)]
 #[proc_macro_derive(Prepare)]

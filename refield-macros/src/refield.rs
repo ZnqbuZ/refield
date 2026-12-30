@@ -11,11 +11,13 @@ mod schema;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::spanned::Spanned;
-use syn::{Data, DeriveInput, Error, Expr, Index, Item, Result, Stmt, Type, parse_quote, parse2};
+use syn::{
+    Attribute, Data, DeriveInput, Error, Item, ItemStruct, Result, Type, parse_quote, parse2,
+};
 
 use args::AliasArgs;
 use call::{CallInput, Callee};
-use common::{Errors, UniqueId, attributed, carried, carry, is_own, merge, qs, turbofish};
+use common::{Errors, UniqueId, attributed, is_own, merge, qs, turbofish};
 use companion::Companion;
 use construct::{ConstructInput, PreparedConstruct};
 use context::Context;
@@ -83,7 +85,28 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
                     "`refieldable` takes no arguments on `impl` blocks",
                 ));
             }
-            carry(&format_ident!("__RefieldCarrier"), &quote! { #item })
+            // `#[refield(...)]` configures a struct or an alias, so it is an error on the block and
+            // in it. The compiler would suggest a missing `derive`. So the name gets a meaning
+            // here, `misplaced`, which reports the error. For a struct in the block that has a
+            // derive, the attribute of the derive hides this meaning.
+            //
+            // `$crate` needs a `macro_rules!`. For the compiler, its output is code of the user, so
+            // it would warn about a `use` in there that is unused. So there is a second `use`,
+            // which uses the first one. It is not in the output of a `macro_rules!`, and causes no
+            // warning if there is no such attribute in the block.
+            let misplaced = attributed(
+                &qs! { Span::call_site() => use $crate::misplaced as __refield_misplaced; },
+                &TokenStream::new(),
+            );
+            let context = Context::define(&item);
+            quote! {
+                const _: () = {
+                    #misplaced
+                    use __refield_misplaced as refield;
+                    #context
+                    #item
+                };
+            }
         }
         Ok(_) => {
             errors.push(Error::new(
@@ -150,56 +173,59 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
     // `<T as Trait>::Assoc { ... }` is unstable (E0658) and `T::Assoc { ... }` is ambiguous
     // (E0223). Whether both are the same type is checked with `Requested`.
     let (Requested, Constructor) = (turbofish(Requested), turbofish(Schema));
-    let call = quote! { (#Requested), (#Constructor), #body };
-    Ok(match callee {
-        Callee::Companion(path) => quote! { #path! { @__refield_call #call } },
-        // If there is no annotated block, the compiler reports that it cannot find the macro.
-        // That is why the name of the macro says what is missing.
-        Callee::Context(name) => qs! { name.span() =>
-            __refield_self_requires_a_refieldable_impl! { #name #call }
-        },
-    })
+    Ok(callee.call(&quote! { (#Requested), (#Constructor), #body }))
+}
+
+/// Finds the struct for a construction that names a type of the annotated `impl` block around it.
+pub fn context(input: TokenStream) -> Result<TokenStream> {
+    let context = parse2::<Context>(input)?;
+    let types = context
+        .types
+        .iter()
+        .map(|definition| (&*definition.attrs, definition));
+    applied(types, &quote! { context }, &context.construction())
+        .map_or_else(|| context.expand(), Ok)
 }
 
 pub fn construct(input: TokenStream) -> Result<TokenStream> {
     let construct = parse2::<ConstructInput>(input.clone())?;
-    let Some(attr) = construct
-        .body
-        .entries
-        .iter()
-        .find_map(|entry| entry.field.attrs.first())
-    else {
-        return Ok(construct.expand());
-    };
-
-    // Only the compiler knows which entries a `#[cfg(...)]` disables. So this outputs a carrier
-    // with a field for every entry, which has the attributes of the entry, and its index as the
-    // name. For the fields that are left, `Prepare` defines the macro `callback`, which calls
-    // `prepared!` with their indices and with `input`. The entries in `input` still have their
-    // attributes, since the struct literal needs them.
-    //
-    // The value of an entry can be a construction of the same struct, so the callback of each
-    // construction has a different name.
-    let callback = format_ident!(
-        "__refield_{}",
-        UniqueId::new(&Ident::new("callback", attr.span()), &input),
-        span = Span::mixed_site()
-    );
+    // The struct literal needs the attributes of the entries as well, for example for lints. So
+    // `prepared!` gets the names of the entries that are left, and all entries in `input`.
     let entries = construct
         .body
         .entries
         .iter()
         .enumerate()
-        .map(|(index, entry)| {
-            let attrs = &entry.field.attrs;
-            let index = Index::from(index);
-            quote! { #(#attrs)* #index: () }
-        });
-    let carrier = carry(&callback, &quote! { __RefieldEntries { #(#entries),* }; });
-    Ok(qs! { Span::call_site() =>
+        .map(|(index, entry)| (&*entry.field.attrs, format_ident!("_{index}")));
+    Ok(applied(entries, &quote! { prepared }, &input).unwrap_or_else(|| construct.expand()))
+}
+
+/// Lets the compiler apply the attributes of `items`, such as `#[cfg(...)]`. See `Prepare`.
+///
+/// Returns a call of the macro `next!` of this crate, with a list of the items that are left, and
+/// with `input`. Returns `None` if no item has an attribute.
+fn applied<'a>(
+    items: impl Iterator<Item = (&'a [Attribute], impl ToTokens)> + Clone,
+    next: &TokenStream,
+    input: &TokenStream,
+) -> Option<TokenStream> {
+    let attr = items.clone().find_map(|(attrs, _)| attrs.first())?;
+    // The value of an entry can be a construction of the same struct, so the callback of each
+    // construction has a different name.
+    let callback = format_ident!(
+        "__refield_{}",
+        UniqueId::new(&Ident::new("callback", attr.span()), input),
+        span = Span::mixed_site()
+    );
+    let items = items.map(|(attrs, item)| quote! { #(#attrs)* #item });
+    let carrier = attributed(
+        &qs! { Span::call_site() => #[derive($crate::Prepare)] #[$crate::discard] },
+        &quote! { struct #callback(#(#items),*); },
+    );
+    Some(qs! { Span::call_site() =>
         {
             #carrier
-            #callback! { #input }
+            #callback! { #next #input }
         }
     })
 }
@@ -211,11 +237,11 @@ pub fn prepared(input: TokenStream) -> Result<TokenStream> {
         left,
         mut construct,
     } = parse2(input)?;
-    let mut indices = (0..).map(Index::from);
+    let mut names = (0..).map(|index| format_ident!("_{index}"));
     construct
         .body
         .entries
-        .retain(|_| indices.next().is_some_and(|index| left.contains(&index)));
+        .retain(|_| names.next().is_some_and(|name| left.contains(&name)));
     Ok(construct.expand())
 }
 
@@ -223,49 +249,24 @@ pub fn companion(input: TokenStream) -> Result<TokenStream> {
     parse2::<Companion>(input).map(ToTokens::into_token_stream)
 }
 
-/// Generates what the code in a carrier is there for, after the compiler has applied the
-/// attributes in it: the callback of a construction, or an `impl` block with `#[refieldable]`.
+/// Defines the macro that calls another macro of this crate with what is left in a carrier.
 pub fn prepare(input: TokenStream) -> Result<TokenStream> {
-    match carried(parse2(input)?) {
-        // The code of the user is an argument of the callback, and not a part of its
-        // definition. The compiler parses what is inside of a `macro_rules!` in the edition of
-        // the macro and not in that of the user, and many lints ignore it.
-        Some((callback, Stmt::Expr(Expr::Struct(entries), _))) => {
-            let left = entries.fields.iter().map(|entry| &entry.member);
-            Ok(quote! {
-                macro_rules! #callback {
-                    ($($request:tt)*) => {
-                        $crate::prepared! { [#(#left),*], $($request)* }
-                    };
-                }
-            })
+    let ItemStruct {
+        ident: callback,
+        fields,
+        ..
+    } = parse2(input)?;
+    let left = fields.iter().map(|field| &field.ty);
+    // The code of the user is an argument of the callback, and not a part of its definition. The
+    // compiler parses what is inside of a `macro_rules!` in the edition of the macro and not in
+    // that of the user, and many lints ignore it.
+    Ok(quote! {
+        macro_rules! #callback {
+            ($next:ident $($request:tt)*) => {
+                $crate::$next! { [#(#left),*], $($request)* }
+            };
         }
-        Some((_, Stmt::Item(Item::Impl(item)))) => {
-            // `#[refield(...)]` configures a struct or an alias, so it is an error on the block and
-            // in it. The compiler would suggest a missing `derive`. So the name gets a meaning
-            // here, `misplaced`, which reports the error. For a struct in the block that has a
-            // derive, the attribute of the derive hides this meaning.
-            //
-            // `$crate` needs a `macro_rules!`. For the compiler, its output is code of the user, so
-            // it would warn about a `use` in there that is unused. So there is a second `use`,
-            // which uses the first one. It is not in the output of a `macro_rules!`, and causes no
-            // warning if there is no such attribute in the block.
-            let misplaced = attributed(
-                &qs! { Span::call_site() => use $crate::misplaced as __refield_misplaced; },
-                &TokenStream::new(),
-            );
-            let context = Context::new(&item);
-            Ok(quote! {
-                const _: () = {
-                    #misplaced
-                    use __refield_misplaced as refield;
-                    #context
-                    #item
-                };
-            })
-        }
-        _ => unreachable!("only `carry` writes a carrier"),
-    }
+    })
 }
 
 /// Reports a `#[refield(...)]` that configures nothing, and leaves the item as it is.

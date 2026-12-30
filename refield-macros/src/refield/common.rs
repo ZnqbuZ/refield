@@ -2,8 +2,7 @@
 //!
 //! `optionize` has such a file as well. An item that is in both files has to be the same in
 //! both, so change it in both. From the parent module, this file only uses `NAME`, the name of
-//! the attribute that configures the macros. [`carry`] also uses the macros `Prepare` and
-//! `discard` of this crate.
+//! the attribute that configures the macros.
 
 use darling::FromMeta;
 use darling::ast::NestedMeta;
@@ -19,8 +18,8 @@ use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{
-    Attribute, Data, DeriveInput, Error, Expr, Field, Index, Member, Meta, MetaList, Path,
-    PathArguments, Result, Stmt, Token, Type, TypePath, WherePredicate, parse_str, parse2,
+    Attribute, Error, Expr, Field, Index, Member, Meta, MetaList, Path, PathArguments, Result,
+    Stmt, Token, TypePath, WherePredicate, parse_str, parse2,
 };
 use unicode_ident::is_xid_continue;
 
@@ -253,34 +252,6 @@ pub fn attributed(attrs: &TokenStream, item: &TokenStream) -> TokenStream {
         }
         __refield_attributed! { #item }
     }
-}
-
-/// Returns a struct called `name` that contains the code `carried`, so that the compiler
-/// applies the attributes in the code. `Prepare` then receives the struct. See `Prepare` for
-/// more.
-///
-/// The code is a statement in the length of an array, since that can be any statement. The code
-/// does not have to compile, because `discard` deletes the struct before the compiler checks
-/// it.
-pub fn carry(name: &Ident, carried: &TokenStream) -> TokenStream {
-    attributed(
-        &qs! { Span::call_site() => #[derive($crate::Prepare)] #[$crate::discard] },
-        &quote! { struct #name([(); { #carried 0 }]); },
-    )
-}
-
-/// Returns the name and the statement that [`carry`] has put into a struct.
-pub fn carried(input: DeriveInput) -> Option<(Ident, Stmt)> {
-    let Data::Struct(data) = input.data else {
-        return None;
-    };
-    let Type::Array(array) = data.fields.into_iter().next()?.ty else {
-        return None;
-    };
-    let Expr::Block(block) = array.len else {
-        return None;
-    };
-    Some((input.ident, block.block.stmts.into_iter().next()?))
 }
 
 /// Whether `attrs` contains `#[deprecated]`.
