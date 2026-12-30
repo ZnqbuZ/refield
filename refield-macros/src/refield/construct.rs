@@ -205,9 +205,11 @@ impl ConstructInput {
         };
         let second = compared(Constructor, base.to_token_stream(), 1);
         let others = others.iter().map(|Other| {
-            let values =
-                quote_spanned! { outer => #Other::#check::<()>(::core::marker::PhantomData) };
-            compared(Other, values, 0)
+            compared(
+                Other,
+                quote_spanned! { outer => #Other::#check::<()>(::core::marker::PhantomData) },
+                0,
+            )
         });
 
         // Rust has no struct literal for `<T as Trait>::Assoc { ... }` (E0658). But an alias is a
@@ -508,8 +510,13 @@ fn ends(tokens: impl ToTokens) -> (Span, Span) {
         .into_iter()
         .map(|tree| tree.span());
     let first = spans.next().unwrap_or_else(Span::call_site);
-    let last = spans.last().filter(|last| last.file() == first.file());
-    (first, last.unwrap_or(first))
+    (
+        first,
+        spans
+            .last()
+            .filter(|last| last.file() == first.file())
+            .unwrap_or(first),
+    )
 }
 
 /// Returns the empty locations in front of the first token of `tokens` and behind the last one.

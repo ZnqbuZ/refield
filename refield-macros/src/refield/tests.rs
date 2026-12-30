@@ -3,6 +3,7 @@ use common::ToStringExt;
 use entry::Entry;
 use proc_macro2::{Delimiter, TokenTree};
 use quote::{ToTokens, quote};
+use schema::Schema;
 use std::str::FromStr;
 use syn::visit_mut::VisitMut;
 

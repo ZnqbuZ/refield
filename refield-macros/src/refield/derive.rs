@@ -1,140 +1,17 @@
 use darling::util::Override;
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
-use syn::{Attribute, Error, Field, Fields, Generics, Result};
+use syn::ext::IdentExt;
+use syn::parse::{Parse, ParseStream};
+use syn::spanned::Spanned;
+use syn::{
+    Attribute, Data, DataStruct, DeriveInput, Error, Field, Generics, Index, Member, Result,
+};
 
 use super::args::{FieldArgs, StructArgs, Thunk};
-use super::common::{
-    Bounded, Errors, ToStringExt, UniqueId, block, is_const, is_deprecated, lints, member, merge,
-};
+use super::common::{Bounded, Errors, ToStringExt, UniqueId, block, is_const, lints, merge};
 use super::companion::Companion;
 use super::schema::{DefaultValue, FieldIr, Schema};
-
-impl FieldIr {
-    /// Returns what the schema contains about `field`. `args` are the arguments of the struct,
-    /// which apply where the field has none.
-    ///
-    /// `errors` collects the errors in the attributes, and `helpers` the generated methods. If the
-    /// field has a default such as `default = make_port()`, a method that returns this value is
-    /// added. It becomes a method of the struct, so `make_port` has to be in scope where the struct
-    /// is defined, and not where it is constructed.
-    fn new(
-        field: &Field,
-        index: usize,
-        args: &StructArgs,
-        id: &UniqueId,
-        errors: &mut Errors,
-        helpers: &mut Vec<TokenStream>,
-    ) -> Self {
-        let Field {
-            attrs, ty: Type, ..
-        } = field;
-        let member = member(field, index);
-        let FieldArgs { r#ref, default } = merge(attrs, errors);
-
-        let default = default.map(|default| match &*default {
-            Override::Inherit => DefaultValue::Trait(default.span()),
-            Override::Explicit(Bounded {
-                bounds,
-                code: Thunk(value),
-            }) => {
-                let lints = lints(attrs);
-                let konst = is_const(value).then(|| quote! { const });
-                // Errors about this name point to the default that the user has written. Lints
-                // about names, such as `non_snake_case`, ignore it, because of `mixed_site`.
-                let helper = format_ident!(
-                    "__refield_default_{}__{}",
-                    member.to_string(),
-                    id,
-                    span = Span::mixed_site().located_at(default.span())
-                );
-                let body = block(value);
-                // The method is `pub` even if the field is private. Then the field itself is the
-                // error where it cannot be used, and not the method.
-                //
-                // Only a method that returns the field needs `Sized`. The struct does not:
-                // `struct Target<T: ?Sized> { value: T }` is valid. The parentheses around the
-                // type are for Clippy. Without them, it complains that `T` has bounds in two
-                // places, at the struct and here.
-                helpers.push(quote! {
-                    #[doc(hidden)]
-                    #[inline(always)]
-                    #(#lints)*
-                    pub #konst fn #helper(_: ::core::marker::PhantomData<fn() -> Self>) -> #Type
-                    where
-                        #(#bounds,)*
-                        (#Type): ::core::marker::Sized,
-                    {
-                        #body
-                    }
-                });
-                DefaultValue::Helper(helper)
-            }
-        });
-
-        Self {
-            member,
-            r#ref: Some(r#ref.unwrap_or(args.r#ref)),
-            default,
-            deprecated: is_deprecated(attrs),
-        }
-    }
-}
-
-impl Schema {
-    /// Returns the schema of a struct, and the methods that return the defaults of its fields.
-    ///
-    /// If `attrs`, the attributes of the struct, are invalid, the attributes of the fields are
-    /// checked all the same, so that the user sees all errors at once.
-    pub fn extract(
-        fields: &Fields,
-        attrs: &[Attribute],
-        id: &UniqueId,
-    ) -> Result<(Self, Vec<TokenStream>)> {
-        let mut errors = Errors::default();
-        let args = merge(attrs, &mut errors);
-        let mut helpers = Vec::new();
-        let fields = fields
-            .iter()
-            .enumerate()
-            .map(|(index, field)| FieldIr::new(field, index, &args, id, &mut errors, &mut helpers))
-            .collect();
-        errors.finish_with((Self { fields }, helpers))
-    }
-
-    /// Returns the schema of a struct with an invalid attribute. All fields get their values
-    /// from one method, since it is not known what the user wants.
-    ///
-    /// The return type of this method contains the error. The compiler reports it there, and
-    /// nothing more about the constructions, because it does not check a value whose type
-    /// contains an error.
-    pub fn invalid(fields: &Fields, id: &UniqueId, error: Error) -> (Self, Vec<TokenStream>) {
-        let invalid = format_ident!("__refield_invalid__{}", id, span = Span::mixed_site());
-        let error = error.into_compile_error();
-        (
-            Self {
-                fields: fields
-                    .iter()
-                    .enumerate()
-                    .map(|(index, field)| FieldIr {
-                        member: member(field, index),
-                        r#ref: None,
-                        default: Some(DefaultValue::Helper(invalid.clone())),
-                        deprecated: is_deprecated(&field.attrs),
-                    })
-                    .collect(),
-            },
-            vec![quote! {
-                #[doc(hidden)]
-                pub const fn #invalid(
-                    _: ::core::marker::PhantomData<fn() -> Self>,
-                ) -> [(); { #error 0 }] {
-                    loop {}
-                }
-            }],
-        )
-    }
-}
 
 /// Generates everything that `#[derive(Refield)]` adds to a struct: the method `check`, the
 /// methods in `helpers`, which return the defaults of the fields, and the companion macro.
@@ -148,10 +25,147 @@ impl Schema {
 /// The defaults are methods of the struct, so that they can use its generic parameters, and
 /// everything that is in scope at its definition, such as private functions.
 pub struct DerivedStruct {
-    pub attrs: Vec<Attribute>,
-    pub generics: Generics,
-    pub helpers: Vec<TokenStream>,
-    pub companion: Companion,
+    attrs: Vec<Attribute>,
+    generics: Generics,
+    helpers: Vec<TokenStream>,
+    companion: Companion,
+}
+
+/// Parses the struct that the derive is on.
+impl Parse for DerivedStruct {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let raw = input.cursor().token_stream();
+        let DeriveInput {
+            attrs,
+            vis,
+            ident,
+            generics,
+            data,
+        } = input.parse()?;
+        let Data::Struct(DataStruct { fields, .. }) = data else {
+            return Err(Error::new(
+                Span::call_site(),
+                "`#[derive(Refield)]` and `#[refieldable]` do not support enums and unions",
+            ));
+        };
+
+        let id = UniqueId::new(&ident, &raw);
+        // Collects the errors in the attributes of the struct and of all fields, so that the user
+        // sees all of them at once.
+        let mut errors = Errors::default();
+        let args = merge::<StructArgs>(&attrs, &mut errors);
+        let mut helpers = Vec::new();
+        let mut fields = fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                let Field {
+                    attrs,
+                    ident,
+                    ty: Type,
+                    ..
+                } = field;
+                let member = match ident {
+                    // The identifier is always raw. The struct and the literal may be in crates
+                    // with different editions, so the name can be a keyword in only one of them.
+                    Some(ident) => {
+                        Member::Named(Ident::new_raw(&ident.unraw().to_string(), ident.span()))
+                    }
+                    None => Member::Unnamed(Index {
+                        index: index as u32,
+                        span: Type.span(),
+                    }),
+                };
+                let FieldArgs { r#ref, default } = merge(attrs, &mut errors);
+
+                let default = default.map(|default| match &*default {
+                    Override::Inherit => DefaultValue::Trait(default.span()),
+                    Override::Explicit(Bounded {
+                        bounds,
+                        code: Thunk(value),
+                    }) => {
+                        let lints = lints(attrs);
+                        let konst = is_const(value).then(|| quote! { const });
+                        // Errors about this name point to the default that the user has written.
+                        // Lints about names, such as `non_snake_case`, ignore it, because of
+                        // `mixed_site`.
+                        let helper = format_ident!(
+                            "__refield_default_{}__{}",
+                            member.to_string(),
+                            id,
+                            span = Span::mixed_site().located_at(default.span())
+                        );
+                        let body = block(value);
+                        // The method is `pub` even if the field is private. Then the field itself
+                        // is the error where it cannot be used, and not the method.
+                        //
+                        // Only a method that returns the field needs `Sized`. The struct does not:
+                        // `struct Target<T: ?Sized> { value: T }` is valid. The parentheses around
+                        // the type are for Clippy. Without them, it complains that `T` has bounds
+                        // in two places, at the struct and here.
+                        helpers.push(quote! {
+                            #[doc(hidden)]
+                            #[inline(always)]
+                            #(#lints)*
+                            pub #konst fn #helper(_: ::core::marker::PhantomData<fn() -> Self>) -> #Type
+                            where
+                                #(#bounds,)*
+                                (#Type): ::core::marker::Sized,
+                            {
+                                #body
+                            }
+                        });
+                        DefaultValue::Helper(helper)
+                    }
+                });
+
+                FieldIr {
+                    member,
+                    r#ref: Some(r#ref.unwrap_or(args.r#ref)),
+                    default,
+                    deprecated: attrs.iter().any(|attr| attr.path().is_ident("deprecated")),
+                }
+            })
+            .collect::<Vec<_>>();
+
+        // If an attribute is invalid, it is not known what the user wants. So all fields get their
+        // values from one method instead, and the errors are in its return type. The compiler
+        // reports them there, and nothing more about the constructions, because it does not check
+        // a value whose type contains an error.
+        if let Err(error) = errors.finish_with(()) {
+            let invalid = format_ident!("__refield_invalid__{}", id, span = Span::mixed_site());
+            for field in &mut fields {
+                field.r#ref = None;
+                field.default = Some(DefaultValue::Helper(invalid.clone()));
+            }
+            let error = error.into_compile_error();
+            helpers = vec![quote! {
+                #[doc(hidden)]
+                pub const fn #invalid(
+                    _: ::core::marker::PhantomData<fn() -> Self>,
+                ) -> [(); { #error 0 }] {
+                    loop {}
+                }
+            }];
+        }
+
+        Ok(Self {
+            attrs,
+            generics,
+            helpers,
+            companion: Companion {
+                vis,
+                ident: ident.clone(),
+                Struct: ident,
+                check: format_ident!(
+                    "__refield_requires_the_struct__{}",
+                    id,
+                    span = Span::mixed_site()
+                ),
+                schema: Schema { fields },
+            },
+        })
+    }
 }
 
 impl ToTokens for DerivedStruct {

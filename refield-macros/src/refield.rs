@@ -10,36 +10,41 @@ mod schema;
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
+use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{
-    Attribute, Data, DeriveInput, Error, Item, ItemStruct, Result, Type, parse_quote, parse2,
+    Attribute, Error, ImplItem, Item, ItemStruct, PathArguments, Result, Type, TypePath,
+    parse_quote, parse2,
 };
 
 use args::AliasArgs;
 use call::{CallInput, Callee, Paths};
-use common::{Errors, UniqueId, attributed, is_own, merge, qs, turbofish};
+use common::{Errors, UniqueId, attributed, bare, is_own, merge, qs};
 use companion::Companion;
-use construct::{ConstructInput, PreparedInput};
-use context::ContextInput;
+use construct::{ConstructInput, PreparedInput, around};
+use context::{ContextInput, Definition};
 use derive::DerivedStruct;
-use schema::Schema;
 
 /// The name of the attribute that configures the macros, as in `#[refield(default)]`.
 const NAME: &str = "refield";
 
 pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
-    let mut errors = Errors::default();
-    let output = match parse2(input.clone()) {
+    let (output, error) = match parse2(input.clone()) {
         // If the arguments are invalid, the derive reports that, together with the errors in the
         // attributes of the fields. It also reports an enum or a union.
-        Ok(Item::Struct(_) | Item::Enum(_) | Item::Union(_)) => attributed(
-            &qs! { Span::call_site() => #[derive($crate::Refield)] },
-            &quote! { #[refield(#args)] #input },
+        Ok(Item::Struct(_) | Item::Enum(_) | Item::Union(_)) => (
+            attributed(
+                &qs! { Span::call_site() => #[derive($crate::Refield)] },
+                &quote! { #[refield(#args)] #input },
+            ),
+            None,
         ),
         Ok(Item::Type(mut alias)) => {
             // An alias has no derive, so the attributes are read and removed here.
             alias.attrs.insert(0, parse_quote! { #[refield(#args)] });
+            let mut errors = Errors::default();
             let AliasArgs { r#as } = merge(&alias.attrs, &mut errors);
+            let mut error = errors.finish_with(()).err();
             alias.attrs.retain(|attr| !is_own(attr));
             // The generic arguments in `as = Target<u32>` are not needed: the struct literal is
             // written with the alias, and a macro has none. If there is an error in the
@@ -52,13 +57,13 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
                 .find_map(|Type| match Callee::new(Type) {
                     Some(Callee::Companion(path)) => Some(path),
                     _ => {
-                        if errors.is_empty() {
-                            errors.push(Error::new_spanned(
+                        error.get_or_insert_with(|| {
+                            Error::new_spanned(
                                 Type,
                                 "`refieldable` type aliases must alias a struct or type alias path, \
                                 or specify `#[refieldable(as = Schema)]`",
-                            ));
-                        }
+                            )
+                        });
                         None
                     }
                 });
@@ -76,15 +81,9 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
                     }
                 }
             });
-            quote! { #alias #companion }
+            (quote! { #alias #companion }, error)
         }
         Ok(Item::Impl(item)) => {
-            if !args.is_empty() {
-                errors.push(Error::new_spanned(
-                    &args,
-                    "`refieldable` takes no arguments on `impl` blocks",
-                ));
-            }
             // `#[refield(...)]` configures a struct or an alias, so it is an error on the block and
             // in it. The compiler would suggest a missing `derive`. So the name gets a meaning
             // here, `misplaced`, which reports the error. For a struct in the block that has a
@@ -98,63 +97,55 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
                 &qs! { Span::call_site() => use $crate::misplaced as __refield_misplaced; },
                 &TokenStream::new(),
             );
-            let context = ContextInput::define(&item);
-            quote! {
-                const _: () = {
-                    #misplaced
-                    use __refield_misplaced as refield;
-                    #context
-                    #item
-                };
-            }
+            // The macro that calls `context!` with the types of the block. It is defined next to the
+            // block, where only the code in the block can call it.
+            let context = {
+                let This = &item.self_ty;
+                let types = item.items.iter().filter_map(|item| match item {
+                    ImplItem::Type(item) => {
+                        let (attrs, ident, Type) = (&item.attrs, &item.ident, &item.ty);
+                        let (_, parameters, _) = item.generics.split_for_impl();
+                        Some(quote! { #(#attrs)* (#ident #parameters, #Type) })
+                    }
+                    _ => None,
+                });
+                qs! { Span::call_site() =>
+                    macro_rules! __refield_self_requires_a_refieldable_impl {
+                        ($($construction:tt)*) => {
+                            $crate::context! { [(Self, #This), #(#types),*], $($construction)* }
+                        };
+                    }
+                }
+            };
+            (
+                quote! {
+                    const _: () = {
+                        #misplaced
+                        use __refield_misplaced as refield;
+                        #context
+                        #item
+                    };
+                },
+                (!args.is_empty()).then(|| {
+                    Error::new_spanned(&args, "`refieldable` takes no arguments on `impl` blocks")
+                }),
+            )
         }
-        Ok(_) => {
-            errors.push(Error::new(
+        Ok(_) => (
+            input,
+            Some(Error::new(
                 Span::call_site(),
                 "`refieldable` can only be applied to structs, type aliases, or `impl` blocks",
-            ));
-            input
-        }
-        Err(error) => {
-            errors.push(error);
-            input
-        }
+            )),
+        ),
+        Err(error) => (input, Some(error)),
     };
-    let error = errors.finish_with(()).err().map(Error::into_compile_error);
+    let error = error.map(Error::into_compile_error);
     quote! { #output #error }
 }
 
 pub fn derive(input: TokenStream) -> Result<TokenStream> {
-    let raw = input.clone();
-    let input = parse2::<DeriveInput>(input)?;
-    let Data::Struct(data) = &input.data else {
-        return Err(Error::new(
-            Span::call_site(),
-            "`#[derive(Refield)]` and `#[refieldable]` do not support enums and unions",
-        ));
-    };
-
-    let id = UniqueId::new(&input.ident, &raw);
-    let (schema, helpers) = Schema::extract(&data.fields, &input.attrs, &id)
-        .unwrap_or_else(|error| Schema::invalid(&data.fields, &id, error));
-
-    Ok(DerivedStruct {
-        attrs: input.attrs,
-        generics: input.generics,
-        helpers,
-        companion: Companion {
-            vis: input.vis,
-            ident: input.ident.clone(),
-            Struct: input.ident,
-            check: format_ident!(
-                "__refield_requires_the_struct__{}",
-                id,
-                span = Span::mixed_site()
-            ),
-            schema,
-        },
-    }
-    .into_token_stream())
+    parse2::<DerivedStruct>(input).map(ToTokens::into_token_stream)
 }
 
 pub fn call(input: TokenStream) -> Result<TokenStream> {
@@ -169,53 +160,123 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
             "associated types require an explicit schema `refield!(<Type as Trait>::Assoc as Schema { ... })` or an enclosing `#[refieldable] impl` block",
         ));
     };
-    let paths = Paths {
+    let mut paths = Paths {
         outer: Span::call_site(),
-        // `construct!` calls methods of the type, as in `Model::<u8>::method()`, where generic
-        // arguments need the `::`.
-        list: Requested
-            .into_iter()
-            .chain([Schema])
-            .map(turbofish)
-            .collect(),
+        list: Requested.into_iter().chain([Schema]).collect(),
     };
+    // `construct!` calls methods of the types, as in `Model::<u8>::method()`, where generic
+    // arguments need the `::`. In `<Model<u8> as Trait>::Assoc`, everything between the outer `<`
+    // and `>` stays as it is, because this part is written as a type in an expression, too.
+    for TypePath { qself, path, .. } in &mut paths.list {
+        for segment in path
+            .segments
+            .iter_mut()
+            .skip(qself.as_ref().map_or(0, |qself| qself.position))
+        {
+            if let PathArguments::AngleBracketed(arguments) = &mut segment.arguments {
+                arguments.colon2_token.get_or_insert_with(Default::default);
+            }
+        }
+    }
     Ok(callee.call(&paths, &body))
 }
 
 /// Finds the struct for a construction that names a type of the annotated `impl` block around it.
 pub fn context(input: TokenStream) -> Result<TokenStream> {
-    let context = parse2::<ContextInput>(input)?;
-    let types = context
-        .types
+    let ContextInput {
+        mut types,
+        name,
+        mut paths,
+        body,
+    } = parse2(input)?;
+    if let Some(output) = applied(
+        types.iter().map(|definition| &definition.attrs),
+        types
+            .iter()
+            .map(|Definition { name, Type, .. }| quote! { (#name, #Type) }),
+        &quote! { context },
+        &quote! { #name, #paths, #body },
+    ) {
+        return Ok(output);
+    }
+
+    let name = name.ident.unraw();
+    // Follows definitions by other types of the block, such as `type Output = Self`. The types
+    // are found by their names alone, so `type Config = <Self as Base>::Config`, which is a
+    // type of another trait, leads back to itself. Each definition is used only once, so this
+    // ends as well.
+    let mut next = name.clone();
+    let mut Constructor = None::<TypePath>;
+    let mut incomplete = true;
+    while let Some(index) = types
         .iter()
-        .map(|definition| (&*definition.attrs, definition));
-    applied(types, &quote! { context }, &context.construction())
-        .map_or_else(|| context.expand(), Ok)
+        .position(|Definition { name, .. }| name.ident.unraw() == next)
+    {
+        let Definition { name, Type, .. } = types.swap_remove(index);
+        // The struct literal has the last path. It only contains `<Self as Trait>::Assoc` as a
+        // type, which is not complete without its generic arguments. As long as they are left
+        // out, the path of the definition is `Constructor`, the new last path, and the compiler
+        // infers them. The macro cannot write a `_` for each of them instead, because it does
+        // not know how many there are: `Assoc` can also be the type of another trait.
+        incomplete &= !name.arguments.is_none()
+            && matches!(
+                Constructor.as_ref().or(paths.list.last()),
+                Some(TypePath { qself: Some(_), path, .. })
+                    if path.segments.last().is_some_and(|last| last.arguments.is_none())
+            );
+        if incomplete {
+            Constructor = bare(&Type);
+        }
+        match Callee::new(&Type) {
+            Some(Callee::Context(other)) => next = other.unraw(),
+            Some(companion) => {
+                if let Some(Constructor) = Constructor {
+                    let (start, end) = around(paths.list.last());
+                    paths.add(Constructor, start, end)?;
+                }
+                return Ok(companion.call(&paths, &body));
+            }
+            None => break,
+        }
+    }
+    Err(Error::new_spanned(
+        &name,
+        format!(
+            "cannot find the struct that `{name}` stands for, because this `#[refieldable] impl` \
+            block does not define `{next}` as a struct or a type alias; specify `as Schema`"
+        ),
+    ))
 }
 
 pub fn construct(input: TokenStream) -> Result<TokenStream> {
     let construct = parse2::<ConstructInput>(input.clone())?;
     // The struct literal needs the attributes of the entries as well, for example for lints. So
     // `prepared!` gets the names of the entries that are left, and all entries in `input`.
-    let entries = construct
-        .body
-        .entries
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| (&*entry.field.attrs, format_ident!("_{index}")));
-    Ok(applied(entries, &quote! { prepared }, &input).unwrap_or_else(|| construct.expand()))
+    Ok(applied(
+        construct
+            .body
+            .entries
+            .iter()
+            .map(|entry| &entry.field.attrs),
+        (0..).map(|index| format_ident!("_{index}")),
+        &quote! { prepared },
+        &input,
+    )
+    .unwrap_or_else(|| construct.expand()))
 }
 
-/// Lets the compiler apply the attributes of `items`, such as `#[cfg(...)]`. See `Prepare`.
+/// Lets the compiler apply the attributes of `items`, such as `#[cfg(...)]`. `attrs` contains the
+/// attributes of each item. See `Prepare`.
 ///
 /// Returns a call of the macro `next!` of this crate, with a list of the items that are left, and
 /// with `input`. Returns `None` if no item has an attribute.
 fn applied<'a>(
-    items: impl Iterator<Item = (&'a [Attribute], impl ToTokens)> + Clone,
+    attrs: impl Iterator<Item = &'a Vec<Attribute>> + Clone,
+    items: impl Iterator<Item = impl ToTokens>,
     next: &TokenStream,
     input: &TokenStream,
 ) -> Option<TokenStream> {
-    let attr = items.clone().find_map(|(attrs, _)| attrs.first())?;
+    let attr = attrs.clone().flatten().next()?;
     // The value of an entry can be a construction of the same struct, so the callback of each
     // construction has a different name.
     let callback = format_ident!(
@@ -223,7 +284,9 @@ fn applied<'a>(
         UniqueId::new(&Ident::new("callback", attr.span()), input),
         span = Span::mixed_site()
     );
-    let items = items.map(|(attrs, item)| quote! { #(#attrs)* #item });
+    let items = attrs
+        .zip(items)
+        .map(|(attrs, item)| quote! { #(#attrs)* #item });
     let carrier = attributed(
         &qs! { Span::call_site() => #[derive($crate::Prepare)] #[$crate::discard] },
         &quote! { struct #callback(#(#items),*); },

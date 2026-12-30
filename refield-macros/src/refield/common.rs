@@ -16,10 +16,9 @@ use std::sync::Mutex;
 use std::{env, mem};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
-use syn::spanned::Spanned;
 use syn::{
-    Attribute, Error, Expr, Field, Index, Member, Meta, MetaList, PathArguments, Result, Stmt,
-    Token, Type, TypePath, WherePredicate, parse_str, parse2,
+    Attribute, Error, Expr, Member, Meta, MetaList, PathArguments, Result, Stmt, Token, Type,
+    TypePath, WherePredicate, parse_str, parse2,
 };
 use unicode_ident::is_xid_continue;
 
@@ -132,10 +131,6 @@ impl Errors {
         result.map_err(|error| self.push(error)).ok()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_none()
-    }
-
     /// Returns `value`, or all collected errors if there are any.
     pub fn finish_with<T>(self, value: T) -> Result<T> {
         match self.0 {
@@ -228,14 +223,14 @@ pub fn merge<Args: FromMeta + Default>(attrs: &[Attribute], errors: &mut Errors)
         .flatten()
         .collect::<Vec<_>>();
     errors.handle(Args::from_list(&metas)).unwrap_or_else(|| {
-        let valid = metas.into_iter().fold(Vec::new(), |mut valid, meta| {
+        Args::from_list(&metas.into_iter().fold(Vec::new(), |mut valid, meta| {
             valid.push(meta);
             if Args::from_list(&valid).is_err() {
                 valid.pop();
             }
             valid
-        });
-        Args::from_list(&valid).unwrap_or_default()
+        }))
+        .unwrap_or_default()
     })
 }
 
@@ -252,11 +247,6 @@ pub fn attributed(attrs: &TokenStream, item: &TokenStream) -> TokenStream {
         }
         __refield_attributed! { #item }
     }
-}
-
-/// Whether `attrs` contains `#[deprecated]`.
-pub fn is_deprecated(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| attr.path().is_ident("deprecated"))
 }
 
 /// Returns the attributes among `attrs` that set lint levels, such as `#[allow(...)]`, for use
@@ -330,27 +320,6 @@ pub fn block(expr: &Expr) -> TokenStream {
     }
 }
 
-/// Returns `text` as a token, which is an identifier or a number. A keyword becomes a raw
-/// identifier.
-fn token(text: &str, span: Span) -> Result<TokenTree> {
-    let mut token = parse_str::<TokenTree>(text)
-        .map_err(|_| Error::new(span, format!("`{text}` is neither a name nor a number")))?;
-    if let TokenTree::Ident(ident) = &mut token {
-        match text {
-            // These cannot be raw identifiers. The compiler reports them if they are not
-            // allowed.
-            "self" | "Self" | "super" | "crate" | "_" => {}
-            // `gen` is a keyword since Rust 2024, which `syn` does not know.
-            _ if text == "gen" || parse_str::<Ident>(text).is_err() => {
-                *ident = Ident::new_raw(text, span);
-            }
-            _ => {}
-        }
-    }
-    token.set_span(span);
-    Ok(token)
-}
-
 /// Splits `name` at each `var` in it that is a whole word. The words of a name are separated by
 /// `_`: with `X` as `var`, `new_X` becomes `new_` and an empty string, but `MAX` stays as it
 /// is.
@@ -371,42 +340,48 @@ pub fn split<'a>(name: &'a str, var: &str) -> Vec<&'a str> {
 }
 
 /// Replaces `var` by `text` in all identifiers in `tokens`. As in [`split`], `var` has to be a
-/// whole word: with `host` for `X`, `raw.old_X` becomes `raw.old_host`.
+/// whole word: with `host` for `X`, `raw.old_X` becomes `raw.old_host`. The result can also be a
+/// number: with `0` for `X`, `raw.X` becomes `raw.0`.
 pub fn replace(tokens: TokenStream, var: &str, text: &str) -> Result<TokenStream> {
     tokens
         .into_iter()
         .map(|tree| {
-            Ok(match tree {
+            let span = tree.span();
+            let mut tree = match tree {
                 TokenTree::Group(group) => {
-                    let mut replaced =
-                        Group::new(group.delimiter(), replace(group.stream(), var, text)?);
-                    replaced.set_span(group.span());
-                    TokenTree::Group(replaced)
+                    Group::new(group.delimiter(), replace(group.stream(), var, text)?).into()
                 }
-                TokenTree::Ident(ident) => {
-                    let name = ident.unraw().to_string();
-                    match &split(&name, var)[..] {
-                        [_] => TokenTree::Ident(ident),
-                        parts => token(&parts.join(text), ident.span())?,
+                TokenTree::Ident(ident) => match &split(&ident.unraw().to_string(), var)[..] {
+                    [_] => ident.into(),
+                    parts => {
+                        let name = parts.join(text);
+                        match (parse_str(&name), &*name) {
+                            // These cannot be raw identifiers. The compiler reports them if they
+                            // are not allowed.
+                            (Ok(token), "self" | "Self" | "super" | "crate" | "_") => token,
+                            // Any other keyword becomes a raw identifier. `gen` is a keyword since
+                            // Rust 2024, which `syn` does not know.
+                            (Ok(TokenTree::Ident(_)), _)
+                                if name == "gen" || parse_str::<Ident>(&name).is_err() =>
+                            {
+                                Ident::new_raw(&name, span).into()
+                            }
+                            (Ok(token), _) => token,
+                            (Err(_), _) => {
+                                return Err(Error::new(
+                                    span,
+                                    format!("`{name}` is neither a name nor a number"),
+                                ));
+                            }
+                        }
                     }
-                }
+                },
                 tree => tree,
-            })
+            };
+            tree.set_span(span);
+            Ok(tree)
         })
         .collect()
-}
-
-/// Returns the name of `field`, or its `index` in a tuple struct, for use in a struct literal.
-pub fn member(field: &Field, index: usize) -> Member {
-    match &field.ident {
-        // The identifier is always raw. The struct and the literal may be in crates with
-        // different editions, so the name can be a keyword in only one of them.
-        Some(ident) => Member::Named(Ident::new_raw(&ident.unraw().to_string(), ident.span())),
-        None => Member::Unnamed(Index {
-            index: index as u32,
-            span: field.ty.span(),
-        }),
-    }
 }
 
 /// Adds `to_string` to types of syn that do not implement `Display`.
@@ -441,25 +416,6 @@ pub fn bare(Type: &Type) -> Option<TypePath> {
         last.arguments = PathArguments::None;
     }
     Some(Type)
-}
-
-/// Returns `Type` as it is written in an expression, with `::` in front of generic arguments,
-/// such as `Model::<u8>` for `Model<u8>`.
-///
-/// In `<Model<u8> as Trait>::Assoc`, everything between the outer `<` and `>` stays as it is,
-/// because this part is written as a type in an expression, too.
-pub fn turbofish(mut Type: TypePath) -> TypePath {
-    for segment in Type
-        .path
-        .segments
-        .iter_mut()
-        .skip(Type.qself.as_ref().map_or(0, |qself| qself.position))
-    {
-        if let PathArguments::AngleBracketed(arguments) = &mut segment.arguments {
-            arguments.colon2_token.get_or_insert_with(Default::default);
-        }
-    }
-    Type
 }
 
 // region id
