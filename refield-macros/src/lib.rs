@@ -74,3 +74,12 @@ pub fn prepare(input: TokenStream) -> TokenStream {
 pub fn discard(_: TokenStream, _: TokenStream) -> TokenStream {
     TokenStream::new()
 }
+
+/// The meaning of `#[refield(...)]` in an `impl` block with `#[refieldable]`, which is an error.
+/// A struct that is defined in the block and has a derive is not affected, because the attribute
+/// of the derive hides this one there.
+#[doc(hidden)]
+#[proc_macro_attribute]
+pub fn misplaced(_: TokenStream, item: TokenStream) -> TokenStream {
+    refield::misplaced(item.into()).into()
+}

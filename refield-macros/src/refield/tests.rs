@@ -276,20 +276,6 @@ fn type_aliases_accept_as() {
 }
 
 #[test]
-fn impls_reject_refield_attributes() {
-    assert_error(
-        expand_refieldable(
-            TokenStream::new(),
-            quote! {
-                #[refield(as = Target)]
-                impl Sample { fn sample() {} }
-            },
-        ),
-        "`refield` attributes are not supported on `impl` blocks",
-    );
-}
-
-#[test]
 fn an_associated_type_is_enough_for_an_impl() {
     let output = expand_refieldable(
         TokenStream::new(),
@@ -1377,7 +1363,7 @@ fn item_level_diagnostic_spans_skip_doc_comments() {
 }
 
 #[test]
-fn type_alias_and_impl_diagnostic_spans() {
+fn type_alias_diagnostic_spans() {
     let error = proc(
         TokenStream::new(),
         &parse_fixture("#[refield(ref)]\ntype Alias = Target;\n"),
@@ -1389,19 +1375,6 @@ fn type_alias_and_impl_diagnostic_spans() {
         "Unknown field: `ref`. Available values: `as`"
     );
     assert_eq!(token_span(&error.to_compile_error()), ((1, 10), (1, 13)));
-
-    // The error is at the attribute in the `impl` block, and not at the whole block.
-    let error = expand_refieldable(
-        TokenStream::new(),
-        parse_fixture("impl Target {\n    #[refield(ref)]\n    fn sample() {}\n}\n"),
-    )
-    .unwrap_err();
-    assert_eq!(error_count(&error), 1);
-    assert_eq!(
-        error.to_string(),
-        "`refield` attributes are not supported inside an `impl` block"
-    );
-    assert_eq!(token_span(&error.to_compile_error()), ((2, 4), (2, 19)));
 }
 
 #[test]
@@ -1524,81 +1497,6 @@ fn multiple_field_errors_accumulate_without_duplicates() {
         error_spans(&error),
         [((2, 19), (2, 28)), ((4, 14), (4, 21))]
     );
-}
-
-#[test]
-fn impl_attributes_report_every_offending_site() {
-    // One error is at the `impl` block, and the other at an item in it. Both are reported.
-    let source = "#[refield(ref)]\nimpl Target {\n    #[refield(ref)]\n    fn sample() {}\n}\n";
-    let error = expand_refieldable(TokenStream::new(), parse_fixture(source)).unwrap_err();
-    assert_eq!(error_count(&error), 2);
-    assert_eq!(
-        error_messages(&error),
-        [
-            "`refield` attributes are not supported on `impl` blocks",
-            "`refield` attributes are not supported inside an `impl` block",
-        ]
-    );
-    assert_eq!(error_spans(&error), [((1, 0), (1, 15)), ((3, 4), (3, 19))]);
-}
-
-#[test]
-fn an_attribute_is_rejected_wherever_an_impl_accepts_one() {
-    let input = quote! {
-        impl<#[refield(ref)] 'a, #[refield(ref)] T> Trait for Target<'a, T> {
-            #[refield(ref)]
-            const VALUE: u8 = 1;
-            #[refield(ref)]
-            type Assoc = Other;
-            #[refield(ref)]
-            fn sample<#[refield(ref)] U>(#[refield(ref)] &self, #[refield(ref)] value: U) {}
-            #[refield(ref)]
-            items!();
-        }
-    };
-    let error = expand_refieldable(TokenStream::new(), input.clone()).unwrap_err();
-    let message = "`refield` attributes are not supported inside an `impl` block";
-    assert_eq!(error_messages(&error), [message; 9]);
-    let (_, carrier) = attributed(proc(TokenStream::new(), &input).unwrap()).unwrap();
-    let output = super::prepare(carrier).unwrap();
-    assert!(!compact(output).contains("refield("));
-
-    // The attributes of a struct in the body of a method stay, because its own derive reads
-    // them.
-    let input = quote! {
-        impl Target {
-            fn sample() {
-                #[derive(Refield)]
-                struct Local { #[refield(default = kept())] a: u8 }
-            }
-        }
-    };
-    let output = expand_refieldable(TokenStream::new(), input).expect("nothing is misplaced");
-    assert!(compact(output).contains("#[refield(default=kept())]"));
-}
-
-#[test]
-fn an_impl_with_a_rejected_attribute_keeps_its_context_macro() {
-    // Besides the error for the attribute, the output contains the block and its macro, so
-    // `refield!(Self { ... })` in the block causes no other error.
-    let output = proc(
-        TokenStream::new(),
-        &quote! {
-            impl Target {
-                #[refield(ref)]
-                fn sample() {}
-            }
-        },
-    )
-    .unwrap();
-    let (_, carrier) = attributed(output).unwrap();
-    prepare(&carrier).unwrap_err();
-    let output = super::prepare(carrier).unwrap().to_string();
-    assert!(
-        output.contains("macro_rules ! __refield_self_requires_a_refieldable_impl"),
-        "`{output}`"
-    );
-    assert!(!output.contains("# [refield (ref)]"), "`{output}`");
 }
 
 #[test]

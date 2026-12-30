@@ -11,9 +11,7 @@ mod schema;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::spanned::Spanned;
-use syn::{
-    Attribute, Data, DeriveInput, Error, Expr, Index, Item, Result, Stmt, Type, parse_quote, parse2,
-};
+use syn::{Data, DeriveInput, Error, Expr, Index, Item, Result, Stmt, Type, parse_quote, parse2};
 
 use args::AliasArgs;
 use call::{CallInput, Callee};
@@ -245,37 +243,42 @@ pub fn prepare(input: TokenStream) -> Result<TokenStream> {
                 }
             })
         }
-        Some((_, Stmt::Item(Item::Impl(mut item)))) => {
-            // `#[refield(...)]` has no meaning in an `impl` block, so it is reported and
-            // removed. The block and the constructions in it then compile, and cause no more
-            // errors. The compiler would reject the attribute as well, but it suggests a
-            // missing `derive` instead of `#[refieldable(...)]`.
-            let mut errors = Errors::default();
-            let mut reject = |attr: &Attribute, place| {
-                if is_own(attr) {
-                    errors.push(Error::new_spanned(
-                        attr,
-                        format!("`refield` attributes are not supported {place}"),
-                    ));
-                }
-                !is_own(attr)
-            };
-            item.attrs.retain(|attr| reject(attr, "on `impl` blocks"));
-            let mut block = Item::Impl(item.clone());
-            retain(&mut block, |attr| reject(attr, "inside an `impl` block"));
-
+        Some((_, Stmt::Item(Item::Impl(item)))) => {
+            // `#[refield(...)]` configures a struct or an alias, so it is an error on the block and
+            // in it. The compiler would suggest a missing `derive`. So the name gets a meaning
+            // here, `misplaced`, which reports the error. For a struct in the block that has a
+            // derive, the attribute of the derive hides this meaning.
+            //
+            // `$crate` needs a `macro_rules!`. For the compiler, its output is code of the user, so
+            // it would warn about a `use` in there that is unused. So there is a second `use`,
+            // which uses the first one. It is not in the output of a `macro_rules!`, and causes no
+            // warning if there is no such attribute in the block.
+            let misplaced = attributed(
+                &qs! { Span::call_site() => use $crate::misplaced as __refield_misplaced; },
+                &TokenStream::new(),
+            );
             let context = Context::new(&item);
-            let error = errors.finish_with(()).err().map(Error::into_compile_error);
             Ok(quote! {
-                #error
                 const _: () = {
+                    #misplaced
+                    use __refield_misplaced as refield;
                     #context
-                    #block
+                    #item
                 };
             })
         }
         _ => unreachable!("only `carry` writes a carrier"),
     }
+}
+
+/// Reports a `#[refield(...)]` that configures nothing, and leaves the item as it is.
+pub fn misplaced(item: TokenStream) -> TokenStream {
+    let error = Error::new(
+        Span::call_site(),
+        "`refield` attributes belong to a struct or a type alias, below its `#[derive(Refield)]` or `#[refieldable]`",
+    )
+    .into_compile_error();
+    quote! { #error #item }
 }
 
 #[cfg(test)]
