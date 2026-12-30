@@ -3,11 +3,12 @@ use quote::{ToTokens, quote};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::{
-    Attribute, Error, ImplItem, ItemImpl, PathSegment, Result, Token, Type, TypePath, parenthesized,
+    Attribute, Error, GenericArgument, ImplItem, ItemImpl, PathArguments, PathSegment, Result,
+    Token, Type, TypePath, parenthesized, parse_quote,
 };
 
 use super::call::Callee;
-use super::common::{bare, parse, qs};
+use super::common::{parse, qs};
 
 /// A type of an `impl` block, such as `(View<'a>, Model<'a>)` for `type View<'a> = Model<'a>`, or
 /// `(Self, Model)` for the type of the block.
@@ -122,17 +123,26 @@ impl Context {
             .position(|Definition { name, .. }| name.ident.unraw() == next)
         {
             let Definition { name, Type, .. } = types.swap_remove(index);
-            // The path of a struct literal can leave out generic arguments, but
-            // `<Self as Trait>::Assoc` cannot, because the literal only contains it as a type. So
-            // without them, the literal has the path of the definition.
-            let omitted = !name.arguments.is_none()
+            // `<Self as Trait>::Assoc` cannot start a struct literal (E0658), and the alias
+            // that lets it do so needs its generic arguments. A struct literal path can leave
+            // them out, but this type cannot, so omitted arguments become `_`.
+            if Schema.qself.is_some()
                 && Schema
                     .path
                     .segments
                     .last()
-                    .is_some_and(|last| last.arguments.is_none());
-            if Schema.qself.is_some() && omitted {
-                Schema = bare(&Type).unwrap_or(Schema);
+                    .is_some_and(|last| last.arguments.is_none())
+            {
+                if let PathArguments::AngleBracketed(arguments) = &name.arguments {
+                    if let Some(last) = Schema.path.segments.last_mut() {
+                        let placeholders = arguments.args.iter().map(|argument| match argument {
+                            GenericArgument::Lifetime(_) => quote!('_),
+                            _ => quote!(_),
+                        });
+                        let ident = last.ident.clone();
+                        *last = parse_quote!(#ident<#(#placeholders),*>);
+                    }
+                }
             }
             match Callee::new(&Type) {
                 Some(Callee::Context(other)) => next = other.unraw(),

@@ -349,6 +349,18 @@ fn a_construction_in_a_block_follows_the_definitions_to_a_struct() {
 }
 
 #[test]
+fn an_omitted_generic_argument_of_an_associated_type_is_a_placeholder() {
+    let construction = quote! { Any, (<Self as Trait>::Any), (<Self as Trait>::Any), { ..raw } };
+    let output = compact(
+        context(quote! { [(Self, Target), (Any<T, V>, Target<T, V>)], #construction }).unwrap(),
+    );
+    assert_eq!(
+        output,
+        "Target!{@__refield_call(<SelfasTrait>::Any),(<SelfasTrait>::Any<_,_>),{..raw}}"
+    );
+}
+
+#[test]
 fn the_compiler_applies_the_attributes_of_the_types_of_a_block() {
     let construction = quote! { Output, (Self::Output), (Self::Output), { ..raw } };
     let output = compact(
