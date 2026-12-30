@@ -369,6 +369,67 @@ fn nested_impl_blocks_override_or_inherit_the_enclosing_context() {
 }
 
 // ---------------------------------------------------------------------------
+// Names that mean something else in a method
+// ---------------------------------------------------------------------------
+
+#[derive(Refield, Debug, PartialEq, Eq)]
+struct Shadowed<T> {
+    a: T,
+}
+
+trait BuildShadowed: Sized {
+    type Output;
+    fn build(a: u8) -> (Self, Self::Output);
+}
+
+// The types of the block do not change in a method. Here, the methods define a type with the name
+// of the struct, and a block that cannot use the parameter `T`.
+#[refieldable]
+impl<T: From<u8>> BuildShadowed for Shadowed<T> {
+    type Output = Shadowed<u16>;
+
+    fn build(a: u8) -> (Self, Self::Output) {
+        struct Shadowed {
+            a: u8,
+        }
+        let raw = Shadowed { a };
+        (
+            refield!(Self { a: raw.a.into() }),
+            refield!(Self::Output { a: raw.a.into() }),
+        )
+    }
+}
+
+#[refieldable]
+impl<T: From<u32>> Shadowed<T> {
+    fn sum(self, other: Shadowed<u32>) -> Self
+    where
+        Self: Into<Shadowed<u32>>,
+    {
+        #[allow(non_local_definitions)]
+        impl core::ops::Add for Shadowed<u32> {
+            type Output = Self;
+
+            fn add(self, other: Self) -> Self {
+                refield!(Self {
+                    a: self.a + other.a
+                })
+            }
+        }
+        let sum: Shadowed<u32> = self.into() + other;
+        refield!(Self { a: sum.a.into() })
+    }
+}
+
+#[test]
+fn the_types_of_a_block_do_not_change_in_a_method() {
+    let (own, output) = Shadowed::<u32>::build(1);
+    assert_eq!(own, Shadowed { a: 1u32 });
+    assert_eq!(output, Shadowed { a: 1u16 });
+    assert_eq!(own.sum(Shadowed { a: 2 }), Shadowed { a: 3u32 });
+}
+
+// ---------------------------------------------------------------------------
 // A derive in an `impl` block with `#[refieldable]`
 // ---------------------------------------------------------------------------
 

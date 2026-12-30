@@ -53,18 +53,18 @@ impl Paths {
     /// this path.
     ///
     /// An error about the literal, such as a missing field, reaches from the first token of its
-    /// path to the last one, so these get the locations `first` and `last`. The last token comes
+    /// path to the last one, so these get the locations `start` and `end`. The last token comes
     /// from `::<>`, because a name is only one token. It belongs to the same macro as the first
     /// one. Otherwise, the error would only reach to the end of the first token.
     ///
     /// All others stay where they are, because the compiler would report an error in a generic
     /// argument once for each location.
-    pub fn add(&mut self, path: impl ToTokens, first: Span, last: Span) -> Result<()> {
+    pub fn add(&mut self, path: impl ToTokens, start: Span, end: Span) -> Result<()> {
         let mut path = path.into_token_stream().into_iter().collect::<Vec<_>>();
-        if let Some(start) = path.first_mut() {
-            let span = start.span();
-            start.set_span(span.located_at(first));
-            path.extend(quote_spanned! { span.located_at(last) => ::<> });
+        if let Some(first) = path.first_mut() {
+            let span = first.span();
+            first.set_span(span.located_at(start));
+            path.extend(quote_spanned! { span.located_at(end) => ::<> });
         }
         self.list.push(parse2(path.into_iter().collect())?);
         Ok(())

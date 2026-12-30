@@ -144,7 +144,8 @@ pub fn derive(input: TokenStream) -> Result<TokenStream> {
         helpers,
         companion: Companion {
             vis: input.vis,
-            ident: input.ident,
+            ident: input.ident.clone(),
+            Struct: input.ident,
             check: format_ident!(
                 "__refield_requires_the_struct__{}",
                 id,

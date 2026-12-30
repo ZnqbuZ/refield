@@ -120,3 +120,12 @@ impl Build for Raw {
 fn no_constructor() -> Generic<u8> {
     Generic::new()
 }
+
+/// The alias has the schema of a struct that it does not stand for. The error is at the
+/// construction, and the compiler also shows the struct that the schema belongs to.
+#[cfg(wrong_alias)]
+fn wrong_alias() {
+    #[refieldable(as = Generic)]
+    type Alias = model::Target;
+    let _ = refield!(Alias { value: 1 });
+}

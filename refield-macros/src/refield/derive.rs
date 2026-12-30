@@ -141,8 +141,9 @@ impl Schema {
 ///
 /// The method `check` identifies the struct. Its name is unique, so a type with this method is
 /// the struct that the schema belongs to. `construct!` calls it, so that the schema of another
-/// struct is an error. The compiler then shows the name of the method that is missing. That is why
-/// the name says what the schema requires.
+/// struct is an error. See [`ConstructInput::expand`](super::construct::ConstructInput::expand).
+/// The compiler shows the name of the method in some notes. That is why the name says what the
+/// schema requires.
 ///
 /// The defaults are methods of the struct, so that they can use its generic parameters, and
 /// everything that is in scope at its definition, such as private functions.
@@ -173,18 +174,17 @@ impl ToTokens for DerivedStruct {
         };
         // The parameter carries the generic arguments of the struct. See `marker` in
         // [`ConstructInput::expand`](super::construct::ConstructInput::expand). The method
-        // never runs. It is only called in dead code, where its return type matters.
-        //
-        // This is `(Self,)`, because the compiler takes every function that returns `Self` for a
-        // constructor. If the user calls a `Target::new` that does not exist, the compiler would
-        // advise to call this method instead.
+        // never runs. It is only called in dead code, where its return type matters. The type
+        // parameter has a hidden name, because the struct can have one with any other name.
         tokens.extend(quote! {
             #[automatically_derived]
             #(#lints)*
             impl #impl_generics #Target #type_generics #where_clause {
                 #[doc(hidden)]
                 #[inline(always)]
-                pub const fn #check(_: ::core::marker::PhantomData<fn() -> Self>) -> (Self,)
+                pub const fn #check<__RefieldAny>(
+                    _: ::core::marker::PhantomData<fn() -> Self>,
+                ) -> (Self, __RefieldAny)
                 where
                     Self: ::core::marker::Sized,
                 {

@@ -194,6 +194,7 @@ fn expand_refieldable(args: TokenStream, input: TokenStream) -> Result<TokenStre
 fn construct_input(body: TokenStream) -> TokenStream {
     quote! {
         Sample,
+        Sample,
         check,
         [
             { value, (false), (), false },
@@ -272,6 +273,22 @@ fn type_aliases_accept_as() {
         "the companion macro of the target gets the alias, got `{output}`"
     );
     assert!(output.contains("Target"), "got `{output}`");
+}
+
+/// If an alias is another type, the error says which struct the schema belongs to. So the companion
+/// macro of the alias, and that of an alias of the alias, has the name of the struct.
+#[test]
+fn the_companion_macro_of_an_alias_keeps_the_name_of_the_struct() {
+    let output = compact(companion(quote! { (pub), Alias, Target, check, [] }).unwrap());
+    let direct = "$crate::construct!{Alias,Target,check,[],(),{$($body)*}}";
+    assert!(output.contains(direct), "`{output}`");
+    let alias = "$crate::companion!{($($vis)*),$ident,Target,check,[]}";
+    assert!(output.contains(alias), "`{output}`");
+
+    let input = quote! { Alias, Target, check, [], (Alias), {} };
+    let output = compact(construct(input).unwrap());
+    let compared = "{structSchemaOfTarget;let_:SchemaOfTarget=(__refield_base).1;}";
+    assert!(output.contains(compared), "`{output}`");
 }
 
 #[test]
@@ -508,15 +525,16 @@ fn every_path_is_compared_with_the_last_one() {
             &["Alias", "<Self as Build>::Own"],
         ),
     ] {
-        let input = format!("Sample, check, [], ({paths}), {{}}");
+        let input = format!("Sample, Sample, check, [], ({paths}), {{}}");
         let output = compact(construct(parse_fixture(&input)).unwrap());
         assert_eq!(output.matches("Sample::check(").count(), 1, "`{output}`");
-        let count = output.matches("::__REFIELD_TYPE]").count();
-        assert_eq!(count, others.len(), "`{output}`");
-        for Other in others {
-            let compared = format!(",{Other}::__REFIELD_TYPE]").replace(' ', "");
-            assert!(output.contains(&compared), "`{Other}`: `{output}`");
-        }
+        let values = others
+            .iter()
+            .map(|Other| format!("({Other}::check::<()>(::core::marker::PhantomData)).0"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let compared = format!("match[__refield_base.0,{values}]").replace(' ', "");
+        assert!(output.contains(&compared), "`{compared}`: `{output}`");
     }
 }
 
@@ -569,7 +587,7 @@ fn construct_emits_exactly_one_marker_binding() {
         "one marker binding per expansion: `{output}`"
     );
     assert_eq!(
-        output.matches("PhantomData").count(),
+        output.matches("PhantomData ;").count(),
         1,
         "one `PhantomData` construction per expansion: `{output}`"
     );
@@ -662,6 +680,7 @@ fn construct_orders_the_literal_by_the_written_source_position() {
 fn a_placeholder_takes_the_default_that_the_field_declares() {
     let expand = |default: TokenStream, value: TokenStream| {
         construct(quote! {
+            Sample,
             Sample,
             check,
             [ { value, (false), (#default), false } ],
@@ -1527,7 +1546,7 @@ fn call_diagnostic_spans() {
 #[test]
 fn nothing_can_follow_a_source_at_the_end() {
     for body in ["..source,", "..source, extra: 1"] {
-        let input = format!("Sample,\ncheck,\n[],\n(Sample),\n{{ {body} }}\n");
+        let input = format!("Sample,\nSample, check,\n[],\n(Sample),\n{{ {body} }}\n");
         let error = construct(parse_fixture(&input)).unwrap_err();
         assert_eq!(error_count(&error), 1, "`{body}`");
         assert_eq!(

@@ -11,6 +11,8 @@ use super::schema::Schema;
 pub struct Companion {
     pub vis: Visibility,
     pub ident: Ident,
+    /// The name of the struct. This is `ident`, except for an alias.
+    pub Struct: Ident,
     /// The name of the method that identifies the struct. See
     /// [`DerivedStruct`](super::derive::DerivedStruct).
     pub check: Ident,
@@ -22,6 +24,7 @@ impl Parse for Companion {
         parse!(input =>
             (vis: Visibility),
             ident: Ident,
+            Struct: Ident,
             check: Ident,
             [schema: Schema],
         )
@@ -33,6 +36,7 @@ impl ToTokens for Companion {
         let Self {
             vis,
             ident,
+            Struct,
             check,
             schema,
         } = self;
@@ -56,7 +60,9 @@ impl ToTokens for Companion {
             // The call of `construct!`. The arms only differ in what follows the schema: the
             // paths of the type, and the body. `Target! { ... }` names no type.
             let construct = |call| {
-                qs! { span => $crate::construct! { #ident, #check, [ #schema ], #call } }
+                qs! { span =>
+                    $crate::construct! { #ident, #Struct, #check, [ #schema ], #call }
+                }
             };
             let call = construct(qs! { span => $($call)* });
             let direct = construct(qs! { span => (), { $($body)* } });
@@ -71,6 +77,7 @@ impl ToTokens for Companion {
                     $crate::companion! {
                         ($($vis)*),
                         $ident,
+                        #Struct,
                         #check,
                         [ #schema ]
                     }

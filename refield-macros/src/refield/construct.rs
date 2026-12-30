@@ -4,7 +4,9 @@ use std::collections::HashSet;
 use syn::parse::discouraged::Speculative;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Error, Expr, ExprRange, FieldValue, Member, RangeLimits, Result, Token};
+use syn::{
+    Error, Expr, ExprRange, FieldValue, Index, Member, RangeLimits, Result, Token, TypePath,
+};
 
 use super::call::Paths;
 use super::common::{Errors, ToStringExt, is_name, parse, qs, reread};
@@ -13,8 +15,8 @@ use super::schema::{DefaultValue, FieldIr, Schema};
 
 /// The body of a construction, which is what the user has written between the braces.
 pub struct ConstructBody {
-    /// The locations of the first and the last token.
-    ends: (Span, Span),
+    /// The locations in front of the first token and behind the last one. See [`around`].
+    around: (Span, Span),
     pub entries: Vec<Entry>,
     /// The source, which is written first, as `source..`, or last, as `..source`.
     pub source: Option<Expr>,
@@ -51,7 +53,7 @@ impl ConstructBody {
 
 impl Parse for ConstructBody {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let ends = ends(input.cursor().token_stream());
+        let around = around(input.cursor().token_stream());
         let mut source = Self::source(input);
         let front = source.is_some();
         if front && !input.is_empty() {
@@ -98,7 +100,7 @@ impl Parse for ConstructBody {
             ));
         }
         Ok(Self {
-            ends,
+            around,
             entries,
             source,
             front,
@@ -110,6 +112,8 @@ impl Parse for ConstructBody {
 pub struct ConstructInput {
     /// The name of the struct, or of the alias with the schema.
     ident: Ident,
+    /// The name of the struct that the schema belongs to, at the location of its definition.
+    Struct: Ident,
     /// The name of the method that identifies the struct. See
     /// [`DerivedStruct`](super::derive::DerivedStruct).
     check: Ident,
@@ -127,6 +131,7 @@ impl ConstructInput {
     /// entries, they have to be removed from `body` first. See [`PreparedConstruct`].
     pub fn expand(&self) -> TokenStream {
         let Self {
+            Struct,
             check,
             schema,
             paths: Paths { outer, list },
@@ -134,11 +139,11 @@ impl ConstructInput {
             ..
         } = self;
         // The span `outer` belongs to `refield!`, which the user has called. So does the generated
-        // code that errors point to: the name of the method `check`, the code that reads the
-        // source, and the braces of the literal. Its locations are in the code of the user. If one
-        // of them is in a macro of another crate, the compiler shows the call of the macro that the
-        // code belongs to instead. For code of `construct!`, this would be the definition of the
-        // struct, which is the location of the companion macro.
+        // code that errors point to: the name of the method `check`, the comparison of the types,
+        // the code that reads the source, and the braces of the literal. Its locations are in the
+        // code of the user. If one of them is in a macro of another crate, the compiler shows the
+        // call of the macro that the code belongs to instead. For code of `construct!`, this would
+        // be the definition of the struct, which is the location of the companion macro.
         let outer = *outer;
         let check = Ident::new(&check.to_string(), outer);
         let (Constructor, others) = list
@@ -162,33 +167,58 @@ impl ConstructInput {
             span = Span::mixed_site().located_at(outer)
         );
 
-        // The compiler compares the other paths with the struct. If `Alias` in `Alias as Target` is
-        // another type, this is an ordinary error: "expected `*const Target`, found `*const Other`".
+        // Returns `tokens` in parentheses, for an error that starts at the location `start`.
+        let parens = |start: Span, tokens: TokenStream| {
+            let mut group = Group::new(Delimiter::Parenthesis, tokens);
+            group.set_span(outer.located_at(start));
+            group
+        };
+
+        // Every type that the user has written has to be the struct that the schema belongs to.
+        // Only this struct has the method `check`. The trait `__RefieldFallback` gives all types a
+        // method with the same name, and the compiler only uses it for a type that does not have
+        // its own.
         //
-        // The user can leave out the generic arguments of such a type. The compiler only infers them
-        // in an expression such as `Alias::NAME`, so a trait gives every type a constant. This is a
-        // pointer, because there is no value of the type.
+        // Both methods have the same parameters and return two values. The first one is a `Self`.
+        // The second one can have any type if it comes from the method of the struct, and is
+        // another `Self` if it comes from the method of the trait. So a wrong type is an ordinary
+        // error:
+        //
+        // - The second value for the type of the literal has to be a `SchemaOfTarget`, an empty
+        //   struct that only exists for the error: "expected `SchemaOfTarget`, found `Other`". Its
+        //   name has the location of the struct definition, so the compiler shows this as well.
+        // - The first values have to have the same type. For `Alias as Target`, the error is
+        //   "expected `Target`, found `Other`". If only the generic arguments are different, it is
+        //   "expected `Target<u8>`, found `Target<u16>`".
+        //
+        // The user can leave out generic arguments. The compiler only infers them in an expression
+        // such as `Alias::check`, so the types are compared by the values of this method.
+        let Expected = format_ident!("SchemaOf{}", Struct, span = outer.located_at(Struct.span()));
+        let compared = |Type: &TypePath, values: TokenStream, index| {
+            let (start, end) = around(Type);
+            let values = parens(start, values);
+            let index = Index {
+                index,
+                span: outer.located_at(end),
+            };
+            quote_spanned! { outer => #values.#index }
+        };
+        let second = compared(Constructor, base.to_token_stream(), 1);
         let others = others.iter().map(|Other| {
-            qs! { outer =>
-                {
-                    trait __RefieldType: ::core::marker::Sized {
-                        const __REFIELD_TYPE: *const Self = ::core::ptr::null();
-                    }
-                    impl<T> __RefieldType for T {}
-                    let _ = [&raw const #base.0, #Other::__REFIELD_TYPE];
-                }
-            }
+            let values =
+                quote_spanned! { outer => #Other::#check::<()>(::core::marker::PhantomData) };
+            compared(Other, values, 0)
         });
 
         // Rust has no struct literal for `<T as Trait>::Assoc { ... }` (E0658). But an alias is a
         // valid path whatever it stands for, so this is `Alias::<<T as Trait>::Assoc> { ... }`. It
         // starts and ends where the type does, for errors about the literal.
         let (alias, path) = if Constructor.qself.is_some() {
-            let (first, last) = ends(Constructor);
-            let close = qs! { last => > };
+            let (start, end) = around(Constructor);
+            let close = qs! { end => > };
             (
-                Some(qs! { first => type __RefieldAlias<T> = T; }),
-                qs! { first => __RefieldAlias::<#Constructor #close },
+                Some(qs! { start => type __RefieldAlias<T> = T; }),
+                qs! { start => __RefieldAlias::<#Constructor #close },
             )
         } else {
             (None, Constructor.to_token_stream())
@@ -209,15 +239,11 @@ impl ConstructInput {
                 // If a field cannot be read, for example because the source does not have it,
                 // the error has to point to the source that the user has written. So the code
                 // that reads a field starts with the location of the first token of the source,
-                // and ends with that of the last one.
+                // and ends with that of the last one. These are not the empty locations of
+                // [`around`], because the error is only at the name of the field.
                 let (open, close) = {
                     let (first, last) = ends(source);
                     (outer.located_at(first), outer.located_at(last))
-                };
-                let parens = |tokens| {
-                    let mut group = Group::new(Delimiter::Parenthesis, tokens);
-                    group.set_span(open);
-                    group
                 };
                 if is_name(source) {
                     // Fields can be moved out of a name one by one, so it is not bound to a
@@ -225,7 +251,7 @@ impl ConstructInput {
                     // it. The compiler also reports lints about the name there, such as a
                     // deprecated static, because the `#[allow(deprecated)]` on a field may hide
                     // them in the field.
-                    let name = parens(source.to_token_stream());
+                    let name = parens(open, source.to_token_stream());
                     (Some(quote! { let _ = #name; }), None, Some((name, close)))
                 } else {
                     // A value is also bound if no field reads it. So it is always evaluated
@@ -238,7 +264,7 @@ impl ConstructInput {
                     (
                         None,
                         Some(quote! { let #local = #source; }),
-                        Some((parens(local.into_token_stream()), close)),
+                        Some((parens(open, local.into_token_stream()), close)),
                     )
                 }
             }
@@ -360,16 +386,14 @@ impl ConstructInput {
             }
         };
 
-        // Only the struct that the schema belongs to has the method `check`. So it is an error if the
-        // path of the literal is another struct, even if this has the same fields.
-        //
-        // `check` returns a tuple with the struct, and `..base.0` gives the literal the same type. So
-        // the generic arguments of all types that the user has written apply to the literal. If the
-        // literal were the argument of a function instead, its temporaries would be dropped too
+        // The first value in `base` is the struct, and `..base.0` gives the literal the same type.
+        // So the generic arguments of all types that the user has written apply to the literal. If
+        // the literal were the argument of a function instead, its temporaries would be dropped too
         // early.
         //
         // `base` never has a value: it is only assigned in dead code, and the literal does not
-        // read it, because it contains every field. So a `const fn` does not have to drop it.
+        // read it, because it contains every field. So a `const fn` does not have to drop it. It
+        // cannot drop the compared values either, so they are in a `match` that never ends.
         //
         // If a field has no value, `..base.0` is left out. The compiler then reports the missing
         // field (E0063), and not that `base` has no value.
@@ -397,9 +421,22 @@ impl ConstructInput {
                 let #base;
                 if false {
                     #mention
+                    trait __RefieldFallback: ::core::marker::Sized {
+                        fn #check<Any>(
+                            _: ::core::marker::PhantomData<fn() -> Self>,
+                        ) -> (Self, Self) {
+                            loop {}
+                        }
+                    }
+                    impl<T> __RefieldFallback for T {}
                     #base = #Constructor::#check(#marker);
-                    #(#others)*
-                    loop {}
+                    {
+                        struct #Expected;
+                        let _: #Expected = #second;
+                    }
+                    match [#base.0, #(#others),*] {
+                        _ => loop {}
+                    }
                 }
                 #bind
                 #[allow(clippy::needless_update)]
@@ -433,6 +470,7 @@ impl Parse for ConstructInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         let mut construct = parse!(input =>
             ident: Ident,
+            Struct: Ident,
             check: Ident,
             [schema: Schema],
             paths: Paths,
@@ -445,19 +483,10 @@ impl Parse for ConstructInput {
             // the path starts in front of the first token of the body and ends behind the last
             // one.
             //
-            // Both locations are empty. If the name of the struct had the location of a token, an
-            // editor that looks up this token would find the struct as well.
-            //
             // The path belongs to `construct!`. If it belonged to the companion macro, which can be
             // in the same crate as the body, the compiler would suggest changes to the body, such
             // as `Some(a: 1)`.
-            let (first, last) = construct.body.ends;
-            // The unit tests do not run in the compiler, so they cannot create empty locations.
-            let (start, end) = if proc_macro::is_available() {
-                (first.unwrap().start().into(), last.unwrap().end().into())
-            } else {
-                (first, last)
-            };
+            let (start, end) = construct.body.around;
             let mixed = Span::mixed_site();
             let mut ident = construct.ident.clone();
             ident.set_span(mixed);
@@ -468,13 +497,12 @@ impl Parse for ConstructInput {
     }
 }
 
-/// Returns the locations of the first and the last token of `tokens`, for an error that reaches
-/// from one to the other.
+/// Returns the locations of the first and the last token of `tokens`.
 ///
 /// The compiler cannot show an error that reaches from one file to another. This would happen if
 /// the first token is in a macro of the user, and the last one in the call of this macro. Both
 /// locations are then the location of the first token.
-pub fn ends(tokens: impl ToTokens) -> (Span, Span) {
+fn ends(tokens: impl ToTokens) -> (Span, Span) {
     let mut spans = tokens
         .into_token_stream()
         .into_iter()
@@ -482,6 +510,21 @@ pub fn ends(tokens: impl ToTokens) -> (Span, Span) {
     let first = spans.next().unwrap_or_else(Span::call_site);
     let last = spans.last().filter(|last| last.file() == first.file());
     (first, last.unwrap_or(first))
+}
+
+/// Returns the empty locations in front of the first token of `tokens` and behind the last one.
+/// They are for generated code with an error that reaches from one to the other.
+///
+/// If such code had the location of a token, an editor that looks up this token would find the
+/// generated code as well.
+pub fn around(tokens: impl ToTokens) -> (Span, Span) {
+    let (first, last) = ends(tokens);
+    // The unit tests do not run in the compiler, so they cannot create empty locations.
+    if proc_macro::is_available() {
+        (first.unwrap().start().into(), last.unwrap().end().into())
+    } else {
+        (first, last)
+    }
 }
 
 /// The input of `prepared!`: the names of the entries that are left after the compiler has

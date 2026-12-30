@@ -1135,11 +1135,11 @@
 //! it is always an error and never constructs the wrong struct, because `refield!` checks that the
 //! type is the struct that it has found. For this, the derive adds a hidden method with a unique
 //! name to each struct. `refield!` calls this method on the type, in code that never runs, and only
-//! the right struct has it. The name of the method says which struct `refield!` has found, and the
-//! compiler shows this name if the method is missing. In this example, `Output` is found in the
-//! block, but the type is the `Output` of the other trait:
+//! the right struct has it. Every other type is an ordinary error: the compiler says that it
+//! expects `SchemaOf` and the name of the struct that `refield!` has found. In this example,
+//! `Output` is found in the block, but the type is the `Output` of the other trait:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0308
 //! use refield::{Refield, refield, refieldable};
 //!
 //! struct Raw { port: u16 }
@@ -1161,9 +1161,8 @@
 //!
 //!     fn build(raw: Raw) -> Self::Output {
 //!         // `TraitTwo::Output` is `SecondConfig`, but the `Output` of this block is
-//!         // `FirstConfig`. So the error is that `SecondConfig` does not have the method
-//!         // `__refield_requires_the_struct__FirstConfig__...`. Write
-//!         // `<Self as TraitTwo>::Output as SecondConfig` instead.
+//!         // `FirstConfig`. Write `<Self as TraitTwo>::Output as SecondConfig` instead.
+//!         // error: expected `SchemaOfFirstConfig`, found `SecondConfig`
 //!         refield!(<Self as TraitTwo>::Output { ..raw })
 //!     }
 //! }
@@ -1179,7 +1178,7 @@
 //! `impl Trait for Outer` inside of a `#[refieldable] impl Outer`. If the inner block is for
 //! another type, the check fails:
 //!
-//! ```compile_fail,E0599
+//! ```compile_fail,E0308
 //! use refield::{Refield, refield, refieldable};
 //!
 //! struct Raw { value: u8 }
@@ -1193,8 +1192,8 @@
 //! #[refieldable]
 //! impl Outer {
 //!     fn build(raw: Raw) -> u8 {
-//!         // This block is not annotated, so `refield!` finds `Outer`. But `Self` is `Other`,
-//!         // which does not have the method `__refield_requires_the_struct__Outer__...`.
+//!         // This block is not annotated, so `refield!` finds `Outer`. But `Self` is `Other`.
+//!         // error: expected `SchemaOfOuter`, found `Other`
 //!         #[allow(non_local_definitions)]
 //!         impl Other {
 //!             fn make(raw: Raw) -> Self {
@@ -1410,7 +1409,7 @@
 //!     value: u8,
 //! }
 //!
-//! // error: expected `*const OtherTarget`, found `*const WrongTarget`
+//! // error: expected `OtherTarget`, found `WrongTarget`
 //! let target = refield!(WrongTarget as OtherTarget { ..Raw { value: 1 } });
 //! ```
 //!

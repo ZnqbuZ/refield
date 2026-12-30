@@ -8,7 +8,7 @@ use syn::{
 
 use super::call::{Callee, Paths};
 use super::common::{bare, parse, qs};
-use super::construct::ends;
+use super::construct::around;
 
 /// A type of an `impl` block, such as `(View<'a>, Model<'a>)` for `type View<'a> = Model<'a>`, or
 /// `(Self, Model)` for the type of the block.
@@ -136,8 +136,8 @@ impl Context {
                 Some(Callee::Context(other)) => next = other.unraw(),
                 Some(companion) => {
                     if let Some(Constructor) = Constructor {
-                        let (first, last) = ends(paths.list.last());
-                        paths.add(Constructor, first, last)?;
+                        let (start, end) = around(paths.list.last());
+                        paths.add(Constructor, start, end)?;
                     }
                     return Ok(companion.call(&paths, &body));
                 }
