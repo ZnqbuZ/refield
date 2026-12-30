@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Formatter};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
-use std::{env, mem, slice};
+use std::{env, mem};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
@@ -204,21 +204,6 @@ impl<Code: Parse + From<Expr>> FromMeta for Bounded<Code> {
     }
 }
 
-/// Parses the arguments of an attribute macro.
-///
-/// If an argument is invalid, its error is added to `errors`, and the other arguments still
-/// apply. If they were ignored as well, the generated code would not be what the user expects,
-/// and cause more errors that have nothing to do with the actual mistake.
-pub fn read<Args: FromMeta + Default>(args: TokenStream, errors: &mut Errors) -> Args {
-    let mut metas = errors
-        .handle(NestedMeta::parse_meta_list(args))
-        .unwrap_or_default();
-    errors.handle(Args::from_list(&metas)).unwrap_or_else(|| {
-        metas.retain(|meta| Args::from_list(slice::from_ref(meta)).is_ok());
-        Args::from_list(&metas).unwrap_or_default()
-    })
-}
-
 /// Whether `attr` is the attribute that configures the macros of this crate.
 pub fn is_own(attr: &Attribute) -> bool {
     attr.path().is_ident(NAME)
@@ -226,8 +211,12 @@ pub fn is_own(attr: &Attribute) -> bool {
 
 /// Parses the attributes among `attrs` that configure the macros of this crate, as if their
 /// arguments were written in a single attribute.
-pub fn merge<Args: FromMeta + Default>(attrs: &[Attribute]) -> Result<Args> {
-    let mut errors = Errors::default();
+///
+/// If an argument is invalid, or repeats an argument in front of it, its error is added to
+/// `errors`, and the other arguments still apply. If they were ignored as well, the generated code
+/// would not be what the user expects, and cause more errors that have nothing to do with the
+/// actual mistake.
+pub fn merge<Args: FromMeta + Default>(attrs: &[Attribute], errors: &mut Errors) -> Args {
     let metas = attrs
         .iter()
         .filter(|attr| is_own(attr))
@@ -240,8 +229,16 @@ pub fn merge<Args: FromMeta + Default>(attrs: &[Attribute]) -> Result<Args> {
         })
         .flatten()
         .collect::<Vec<_>>();
-    let args = errors.handle(Args::from_list(&metas)).unwrap_or_default();
-    errors.finish_with(args)
+    errors.handle(Args::from_list(&metas)).unwrap_or_else(|| {
+        let valid = metas.into_iter().fold(Vec::new(), |mut valid, meta| {
+            valid.push(meta);
+            if Args::from_list(&valid).is_err() {
+                valid.pop();
+            }
+            valid
+        });
+        Args::from_list(&valid).unwrap_or_default()
+    })
 }
 
 /// Removes the attributes for which `keep` returns `false`, from `item` and from everything

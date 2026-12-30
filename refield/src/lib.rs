@@ -1647,7 +1647,8 @@ pub use refield_macros::refield;
 /// }
 /// ```
 ///
-/// `as` is only valid on type aliases, and is the only argument there.
+/// `as` is only valid on type aliases, and is the only argument there. It can also be written as
+/// `#[refield(as = Config)]` below `#[refieldable]`, like the argument of a struct.
 ///
 /// In an annotated `impl` block, `refield!(Self { ... })` constructs the type of the block. The
 /// associated types that the block defines can be constructed as well, with

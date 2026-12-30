@@ -17,7 +17,7 @@ use syn::{
 
 use args::AliasArgs;
 use call::{CallInput, Callee};
-use common::{Errors, UniqueId, attributed, carried, carry, is_own, qs, read, retain, turbofish};
+use common::{Errors, UniqueId, attributed, carried, carry, is_own, merge, qs, retain, turbofish};
 use companion::Companion;
 use construct::{ConstructInput, PreparedConstruct};
 use context::Context;
@@ -30,19 +30,17 @@ const NAME: &str = "refield";
 pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
     let mut errors = Errors::default();
     let output = match parse2(input.clone()) {
-        Ok(Item::Struct(mut item)) => {
-            if !args.is_empty() {
-                item.attrs.push(parse_quote! { #[refield(#args)] });
-            }
-            // If the arguments are invalid, the derive reports that, together with the errors
-            // in the attributes of the fields.
-            attributed(
-                &qs! { Span::call_site() => #[derive($crate::Refield)] },
-                &quote! { #item },
-            )
-        }
-        Ok(Item::Type(alias)) => {
-            let AliasArgs { r#as } = read(args, &mut errors);
+        // If the arguments are invalid, the derive reports that, together with the errors in the
+        // attributes of the fields.
+        Ok(Item::Struct(_)) => attributed(
+            &qs! { Span::call_site() => #[derive($crate::Refield)] },
+            &quote! { #[refield(#args)] #input },
+        ),
+        Ok(Item::Type(mut alias)) => {
+            // An alias has no derive, so the attributes are read and removed here.
+            alias.attrs.insert(0, parse_quote! { #[refield(#args)] });
+            let AliasArgs { r#as } = merge(&alias.attrs, &mut errors);
+            alias.attrs.retain(|attr| !is_own(attr));
             // The generic arguments in `as = Target<u32>` are not needed: the struct literal is
             // written with the alias, and a macro has none. If there is an error in the
             // arguments, the target may be missing because of it, so only the first error is
@@ -78,17 +76,7 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
                     }
                 }
             });
-            let mut item = Item::Type(alias);
-            retain(&mut item, |attr| {
-                if is_own(attr) {
-                    errors.push(Error::new_spanned(
-                        attr,
-                        "`refield` attributes are not supported on type aliases; pass arguments to `#[refieldable(...)]`",
-                    ));
-                }
-                !is_own(attr)
-            });
-            quote! { #item #companion }
+            quote! { #alias #companion }
         }
         Ok(Item::Impl(item)) => {
             if !args.is_empty() {

@@ -144,6 +144,11 @@ impl AliasAttrAssoc for AliasAttrService {
 #[cfg_attr(all(), refieldable(as = ServiceConfig))]
 pub(crate) type CfgAttrAlias = <AliasAttrService as AliasAttrAssoc>::Config;
 
+// The argument can be in a `#[refield(...)]`, like that of a struct.
+#[refieldable]
+#[cfg_attr(all(), refield(as = ServiceConfig))]
+pub(crate) type AttributeAlias = <AliasAttrService as AliasAttrAssoc>::Config;
+
 // The companion macro has the same visibility as the alias.
 #[refieldable]
 pub(crate) type RestrictedVisibilityAlias = ServiceConfig;
@@ -170,6 +175,9 @@ fn conditional_alias_attributes_and_restricted_visibility_work() {
     };
     assert_eq!(config.port, 3);
     assert_eq!(config.host, "companion");
+
+    let config = refield!(AttributeAlias { ..config });
+    assert_eq!(config.port, 3);
 
     let config = refield!(RestrictedVisibilityAlias {
         ..ServiceRaw {

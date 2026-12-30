@@ -14,22 +14,23 @@ impl FieldIr {
     /// Returns what the schema contains about `field`. `args` are the arguments of the struct,
     /// which apply where the field has none.
     ///
-    /// `helpers` collects the generated methods. If the field has a default such as
-    /// `default = make_port()`, a method that returns this value is added. It becomes a method
-    /// of the struct, so `make_port` has to be in scope where the struct is defined, and not
-    /// where it is constructed.
+    /// `errors` collects the errors in the attributes, and `helpers` the generated methods. If the
+    /// field has a default such as `default = make_port()`, a method that returns this value is
+    /// added. It becomes a method of the struct, so `make_port` has to be in scope where the struct
+    /// is defined, and not where it is constructed.
     fn new(
         field: &Field,
         index: usize,
         args: &StructArgs,
         check: &Ident,
+        errors: &mut Errors,
         helpers: &mut Vec<TokenStream>,
-    ) -> Result<Self> {
+    ) -> Self {
         let Field {
             attrs, ty: Type, ..
         } = field;
         let member = member(field, index);
-        let FieldArgs { r#ref, default } = merge(attrs)?;
+        let FieldArgs { r#ref, default } = merge(attrs, errors);
 
         let default = default.map(|default| match &*default {
             Override::Inherit => DefaultValue::Trait(default.span()),
@@ -70,12 +71,12 @@ impl FieldIr {
             }
         });
 
-        Ok(Self {
+        Self {
             member,
             r#ref: Some(r#ref.unwrap_or(args.r#ref)),
             default,
             deprecated: is_deprecated(attrs),
-        })
+        }
     }
 }
 
@@ -90,13 +91,13 @@ impl Schema {
         check: &Ident,
     ) -> Result<(Self, Vec<TokenStream>)> {
         let mut errors = Errors::default();
-        let args = errors.handle(merge(attrs)).unwrap_or_default();
+        let args = merge(attrs, &mut errors);
         let mut helpers = Vec::new();
         let fields = fields
             .iter()
             .enumerate()
-            .filter_map(|(index, field)| {
-                errors.handle(FieldIr::new(field, index, &args, check, &mut helpers))
+            .map(|(index, field)| {
+                FieldIr::new(field, index, &args, check, &mut errors, &mut helpers)
             })
             .collect();
         errors.finish_with((Self { fields }, helpers))

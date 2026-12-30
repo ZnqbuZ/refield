@@ -449,6 +449,12 @@ fn an_invalid_argument_leaves_the_others_alone() {
             "Schema!{@__refield_alias",
         ),
         (
+            quote! { as = Schema, as = Other },
+            &alias,
+            "Duplicate field `as`",
+            "Schema!{@__refield_alias",
+        ),
+        (
             quote! { unknown = 1 },
             &nominal,
             "Unknown field: `unknown`",
@@ -1393,9 +1399,9 @@ fn type_alias_and_impl_diagnostic_spans() {
     assert_eq!(error_count(&error), 1);
     assert_eq!(
         error.to_string(),
-        "`refield` attributes are not supported on type aliases; pass arguments to `#[refieldable(...)]`"
+        "Unknown field: `ref`. Available values: `as`"
     );
-    assert_eq!(token_span(&error.to_compile_error()), ((1, 0), (1, 15)));
+    assert_eq!(token_span(&error.to_compile_error()), ((1, 10), (1, 13)));
 
     // The error is at the attribute in the `impl` block, and not at the whole block.
     let error = expand_refieldable(
