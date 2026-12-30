@@ -19,8 +19,8 @@ use args::AliasArgs;
 use call::{CallInput, Callee, Paths};
 use common::{Errors, UniqueId, attributed, is_own, merge, qs, turbofish};
 use companion::Companion;
-use construct::{ConstructInput, PreparedConstruct};
-use context::Context;
+use construct::{ConstructInput, PreparedInput};
+use context::ContextInput;
 use derive::DerivedStruct;
 use schema::Schema;
 
@@ -98,7 +98,7 @@ pub fn proc(args: TokenStream, input: TokenStream) -> TokenStream {
                 &qs! { Span::call_site() => use $crate::misplaced as __refield_misplaced; },
                 &TokenStream::new(),
             );
-            let context = Context::define(&item);
+            let context = ContextInput::define(&item);
             quote! {
                 const _: () = {
                     #misplaced
@@ -184,7 +184,7 @@ pub fn call(input: TokenStream) -> Result<TokenStream> {
 
 /// Finds the struct for a construction that names a type of the annotated `impl` block around it.
 pub fn context(input: TokenStream) -> Result<TokenStream> {
-    let context = parse2::<Context>(input)?;
+    let context = parse2::<ContextInput>(input)?;
     let types = context
         .types
         .iter()
@@ -239,7 +239,7 @@ fn applied<'a>(
 /// Generates a construction from the entries that are left after the compiler has applied their
 /// attributes.
 pub fn prepared(input: TokenStream) -> Result<TokenStream> {
-    let PreparedConstruct {
+    let PreparedInput {
         left,
         mut construct,
     } = parse2(input)?;

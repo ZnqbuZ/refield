@@ -162,15 +162,15 @@ impl ToTokens for DerivedStruct {
             helpers,
             companion,
         } = self;
-        let Companion { ident, check, .. } = companion;
+        let Companion { Struct, check, .. } = companion;
         let lints = lints(attrs);
         let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
         // With this span, the compiler does not warn here if the struct is deprecated. The
         // built-in derives do the same.
-        let Target = {
-            let mut ident = ident.clone();
-            ident.set_span(Span::call_site().located_at(ident.span()));
-            ident
+        let Struct = {
+            let mut Struct = Struct.clone();
+            Struct.set_span(Span::call_site().located_at(Struct.span()));
+            Struct
         };
         // The parameter carries the generic arguments of the struct. See `marker` in
         // [`ConstructInput::expand`](super::construct::ConstructInput::expand). The method
@@ -179,7 +179,7 @@ impl ToTokens for DerivedStruct {
         tokens.extend(quote! {
             #[automatically_derived]
             #(#lints)*
-            impl #impl_generics #Target #type_generics #where_clause {
+            impl #impl_generics #Struct #type_generics #where_clause {
                 #[doc(hidden)]
                 #[inline(always)]
                 pub const fn #check<__RefieldAny>(

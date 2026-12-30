@@ -128,7 +128,7 @@ impl ConstructInput {
     /// Generates the construction, which is a block that ends with the struct literal.
     ///
     /// An entry counts as a written field whatever attributes it has. If a `cfg` disables
-    /// entries, they have to be removed from `body` first. See [`PreparedConstruct`].
+    /// entries, they have to be removed from `body` first. See [`PreparedInput`].
     pub fn expand(&self) -> TokenStream {
         let Self {
             Struct,
@@ -529,12 +529,12 @@ pub fn around(tokens: impl ToTokens) -> (Span, Span) {
 
 /// The input of `prepared!`: the names of the entries that are left after the compiler has
 /// applied their attributes, and the input of `construct!`, with all entries.
-pub struct PreparedConstruct {
+pub struct PreparedInput {
     pub left: Vec<Ident>,
     pub construct: ConstructInput,
 }
 
-impl Parse for PreparedConstruct {
+impl Parse for PreparedInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         parse!(input => [left: Vec<Ident>], construct: ConstructInput)
     }

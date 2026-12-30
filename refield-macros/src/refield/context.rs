@@ -46,7 +46,7 @@ impl ToTokens for Definition {
 
 /// The input of `context!`: the types of an `impl` block with `#[refieldable]`, and a construction
 /// in the block that names one of them.
-pub struct Context {
+pub struct ContextInput {
     pub types: Vec<Definition>,
     /// The name of the type, which is `Self`, or `Assoc` for `Self::Assoc` and
     /// `<Self as Trait>::Assoc`.
@@ -55,7 +55,7 @@ pub struct Context {
     body: TokenTree,
 }
 
-impl Parse for Context {
+impl Parse for ContextInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         parse!(input =>
             [types: Vec<Definition>],
@@ -66,7 +66,7 @@ impl Parse for Context {
     }
 }
 
-impl Context {
+impl ContextInput {
     /// Generates the macro of an `impl` block with `#[refieldable]`, which calls `context!` with
     /// the types of the block. It is defined next to the block, where only the code in the block
     /// can call it.
