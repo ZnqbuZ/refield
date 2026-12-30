@@ -868,52 +868,20 @@ fn an_attributed_construction_keeps_the_source_position() {
 // -----------------------------------------------------------------------
 
 #[test]
-fn helper_visibility_matches_the_field_visibility() {
+fn every_generated_method_is_public() {
     let file = derive_file(quote! {
-        pub struct Sample {
+        struct Sample {
             #[refield(default = 1)]
             a: u8,
             #[refield(default = 2)]
-            pub(crate) b: u8,
-            #[refield(default = 3)]
-            pub c: u8,
+            pub(super) b: u8,
         }
     });
-    let item_impl = derived_impl(&file);
-
-    let vis_of = |name: &str| compact(&helper_method(item_impl, name).vis);
-    assert_eq!(
-        vis_of("__refield_default_a"),
-        "",
-        "private field, private fn"
-    );
-    assert_eq!(vis_of("__refield_default_b"), "pub(crate)");
-    assert_eq!(vis_of("__refield_default_c"), "pub");
-
-    // The method `check` can be called from every crate, whatever the visibility of the fields
-    // is.
-    let check = check_method(item_impl);
-    assert!(matches!(check.vis, syn::Visibility::Public(_)));
-    assert!(
-        check.sig.constness.is_some(),
-        "`#check_ident` is `pub const fn`"
-    );
-}
-
-#[test]
-fn helper_visibility_covers_restricted_forms() {
-    let file = derive_file(quote! {
-        pub struct Sample {
-            #[refield(default = 1)]
-            pub(super) a: u8,
-            #[refield(default = 1)]
-            pub(in crate::nested) b: u8,
-        }
-    });
-    let item_impl = derived_impl(&file);
-    let vis_of = |name: &str| compact(&helper_method(item_impl, name).vis);
-    assert_eq!(vis_of("__refield_default_a"), "pub(super)");
-    assert_eq!(vis_of("__refield_default_b"), "pub(incrate::nested)");
+    let methods = impl_methods(derived_impl(&file));
+    assert_eq!(methods.len(), 3);
+    for method in methods {
+        assert!(matches!(method.vis, syn::Visibility::Public(_)));
+    }
 }
 
 #[test]

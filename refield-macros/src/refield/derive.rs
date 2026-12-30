@@ -26,10 +26,7 @@ impl FieldIr {
         helpers: &mut Vec<TokenStream>,
     ) -> Result<Self> {
         let Field {
-            attrs,
-            vis,
-            ty: Type,
-            ..
+            attrs, ty: Type, ..
         } = field;
         let member = member(field, index);
         let FieldArgs { r#ref, default } = merge(attrs)?;
@@ -50,6 +47,9 @@ impl FieldIr {
                     span = Span::mixed_site().located_at(default.span())
                 );
                 let body = block(value);
+                // The method is `pub` even if the field is private. Then the field itself is the
+                // error where it cannot be used, and not the method.
+                //
                 // Only a method that returns the field needs `Sized`. The struct does not:
                 // `struct Target<T: ?Sized> { value: T }` is valid. The parentheses around the
                 // type are for Clippy. Without them, it complains that `T` has bounds in two
@@ -58,7 +58,7 @@ impl FieldIr {
                     #[doc(hidden)]
                     #[inline(always)]
                     #(#lints)*
-                    #vis #konst fn #helper(_: ::core::marker::PhantomData<fn() -> Self>) -> #Type
+                    pub #konst fn #helper(_: ::core::marker::PhantomData<fn() -> Self>) -> #Type
                     where
                         #(#bounds,)*
                         (#Type): ::core::marker::Sized,

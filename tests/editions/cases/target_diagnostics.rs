@@ -13,6 +13,7 @@ mod model {
     #[derive(refield::Refield)]
     pub struct Target {
         pub port: u16,
+        #[refield(default = 1)]
         hidden: u8,
     }
 }
@@ -27,6 +28,8 @@ fn main() {
     let raw = Raw { port: 1, hidden: 2 };
     #[cfg(private_field)]
     let _ = refield!(model::Target { ..raw });
+    #[cfg(private_default)]
+    let _ = refield!(model::Target { port: 1 });
     #[cfg(non_exhaustive)]
     let _ = refield!(refield_test_models::NonExhaustiveModel { ..raw });
     // The name `WithArgument` is an alias of the struct in this crate, but the companion macro
